@@ -10,6 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+import agent
 from autonomous_loop import AutonomousLoop, ToolResult, Verification
 from loop_guard import LoopGuard
 from tool_registry import ToolRegistry, ToolSpec
@@ -220,6 +221,163 @@ class LoopGuardLoopTests(unittest.TestCase):
         self.assertEqual(result.status, "failed")
         self.assertIn("timeout", result.message.lower())
         self.assertEqual(execute.call_count, 1)
+
+
+class FastPathLoopGuardTests(unittest.TestCase):
+    def setUp(self):
+        agent._clear_turn_route()
+        self.addCleanup(agent._clear_turn_route)
+        for patcher in (
+                mock.patch.object(agent, "_generate_skill_from_turn",
+                                  return_value=""),
+                mock.patch("rag_tool.search_documents", return_value=""),
+                mock.patch.object(agent.verification_adapter, "build_engine",
+                                  return_value=object()),
+                mock.patch.object(agent.verification_adapter,
+                                  "reply_is_supported", return_value=True)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def run_turn(self, actions, *, execute=None, fallback="Fallback reply"):
+        actions = iter(actions)
+        contexts = []
+
+        def plan(_input, context):
+            contexts.append(context)
+            return next(actions)
+
+        def execute_action(action):
+            if execute is not None:
+                return execute(action)
+            return (f"AI: {action['input']}" if action["tool"] == "chat"
+                    else f"result:{action['tool']}")
+
+        with mock.patch.object(agent, "get_valid_action", side_effect=plan), \
+                mock.patch.object(agent, "execute_tool",
+                                  side_effect=execute_action) as executed, \
+                mock.patch.object(agent, "ask_llm_direct",
+                                  return_value=fallback):
+            log = agent._run_agent_turn_impl("go", [])
+        return log, executed, contexts
+
+    def test_three_identical_calls_execute_and_the_fourth_is_blocked(self):
+        repeated = ({"tool": "weather", "input": "same"}, None)
+        log, executed, contexts = self.run_turn(
+            [repeated] * 4 + [({"tool": "chat", "input": "done"}, None)])
+
+        self.assertEqual(executed.call_count, 4)
+        self.assertEqual(sum(
+            call.args[0]["tool"] == "weather"
+            for call in executed.call_args_list), 3)
+        self.assertIn("[GUARD]", contexts[-1])
+        self.assertIn("weather", contexts[-1])
+        self.assertTrue(any("[GUARD]" in line for line in log))
+
+    def test_three_guard_blocks_stop_the_turn(self):
+        repeated = ({"tool": "weather", "input": "same"}, None)
+        log, executed, contexts = self.run_turn([repeated] * 6)
+
+        self.assertEqual(executed.call_count, 3)
+        self.assertEqual(len(contexts), 6)
+        self.assertIn("three times without a strategy change", "\n".join(log))
+        self.assertIn("Fallback reply", "\n".join(log))
+
+    def test_alternating_pair_blocks_the_sixth_action(self):
+        steps = [
+            ({"tool": "weather", "input": "a"}, None),
+            ({"tool": "news", "input": "b"}, None),
+        ] * 3 + [({"tool": "chat", "input": "done"}, None)]
+        log, executed, contexts = self.run_turn(steps)
+
+        self.assertEqual(executed.call_count, 6)
+        self.assertEqual(sum(
+            call.args[0]["tool"] in {"weather", "news"}
+            for call in executed.call_args_list), 5)
+        self.assertIn("[GUARD]", contexts[-1])
+        self.assertTrue(any("[GUARD]" in line for line in log))
+
+    def test_polling_tool_runs_five_times_and_the_sixth_is_blocked(self):
+        repeated = ({"tool": "read_file", "input": "same.txt"}, None)
+        log, executed, contexts = self.run_turn(
+            [repeated] * 6 + [({"tool": "chat", "input": "done"}, None)])
+
+        self.assertEqual(executed.call_count, 6)
+        self.assertEqual(sum(
+            call.args[0]["tool"] == "read_file"
+            for call in executed.call_args_list), 5)
+        self.assertIn("[GUARD]", contexts[-1])
+        self.assertTrue(any("[GUARD]" in line for line in log))
+
+    def test_stationary_click_cluster_blocks_the_fourth_click(self):
+        steps = [
+            ({"tool": "click_coordinates", "input": point}, None)
+            for point in ("920,75", "920,71", "914,72", "915,70")
+        ] + [({"tool": "chat", "input": "done"}, None)]
+        log, executed, contexts = self.run_turn(steps)
+
+        self.assertEqual(executed.call_count, 4)
+        self.assertEqual(sum(
+            call.args[0]["tool"] == "click_coordinates"
+            for call in executed.call_args_list), 3)
+        self.assertIn("[GUARD]", contexts[-1])
+        self.assertTrue(any("[GUARD]" in line for line in log))
+
+    def test_repeated_batches_execute_three_times_and_the_fourth_blocks(self):
+        batch = [
+            {"tool": "weather", "input": "a"},
+            {"tool": "news", "input": "b"},
+        ]
+        steps = [(batch, None)] * 4 + [
+            ({"tool": "chat", "input": "done"}, None)]
+
+        with mock.patch.object(agent, "run_read_only_batch",
+                               return_value=(["a", "b"], None)) as run_batch:
+            log, executed, contexts = self.run_turn(steps)
+
+        self.assertEqual(run_batch.call_count, 3)
+        self.assertEqual(executed.call_count, 1)
+        self.assertIn("[GUARD]", contexts[-1])
+        self.assertTrue(any("[GUARD]" in line for line in log))
+
+    def test_queued_actions_use_the_same_guard(self):
+        steps = []
+        for index in range(4):
+            steps.append(({
+                "tool": "weather",
+                "input": f"main-{index}",
+                "_queued_actions": [{"tool": "news", "input": "same"}],
+            }, None))
+        steps.append(({"tool": "chat", "input": "done"}, None))
+
+        log, executed, contexts = self.run_turn(steps)
+        news_calls = [
+            call for call in executed.call_args_list
+            if call.args[0]["tool"] == "news"
+        ]
+
+        self.assertEqual(len(news_calls), 3)
+        self.assertEqual(executed.call_count, 8)
+        self.assertIn("[GUARD]", contexts[-1])
+        self.assertTrue(any("[GUARD]" in line for line in log))
+
+    def test_screenshot_tools_remain_repeatable(self):
+        for tool in ("screenshot_background", "analyze_screenshot"):
+            with self.subTest(tool=tool):
+                repeated = ({"tool": tool, "input": "same"}, None)
+                log, executed, _contexts = self.run_turn(
+                    [repeated] * 6 + [
+                        ({"tool": "chat", "input": "done"}, None)])
+
+                self.assertEqual(executed.call_count, 7)
+                self.assertFalse(any("[GUARD]" in line for line in log))
+
+    def test_request_tool_remains_exempt_from_the_guard(self):
+        grant = ({"tool": "request_tool", "input": "type_text"}, None)
+        log, executed, _contexts = self.run_turn(
+            [grant] * 4 + [({"tool": "chat", "input": "done"}, None)])
+
+        self.assertEqual(executed.call_count, 1)
+        self.assertFalse(any("[GUARD]" in line for line in log))
 
 
 if __name__ == "__main__":

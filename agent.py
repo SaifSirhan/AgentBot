@@ -53,6 +53,7 @@ import air_quality as air_quality_tool
 import threading as _threading
 import telegram_user
 import autonomous_loop as autonomous_engine
+from loop_guard import GuardVerdict, LoopGuard
 import prompt_catalog
 import prompt_router
 import native_tools
@@ -5672,12 +5673,12 @@ def browse_web(input_str):
         return f"ERROR: {exc}"
 
 
-REPEATABLE_OS_TOOLS = frozenset({"screenshot_background", "analyze_screenshot"})
-
-
-def _is_repeat_action(tool, inp, last_signature):
-    """True when the same action repeats, except fresh screenshot captures."""
-    return (tool, inp) == last_signature and tool not in REPEATABLE_OS_TOOLS
+FAST_PATH_GUARD_EXEMPT_TOOLS = frozenset({
+    "chat",
+    "screenshot_background",
+    "analyze_screenshot",
+    *autonomous_engine.CONTROL_TOOLS,
+})
 
 
 def _docx_input_error(message):
@@ -7413,7 +7414,11 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
     _raise_if_stopped(stop_event)
     _set_stop_event(stop_event)
     step_log = _StepLog(on_step)
-    last_signature = None
+    loop_guard = LoopGuard(
+        registry=TOOL_REGISTRY,
+        exempt_tools=FAST_PATH_GUARD_EXEMPT_TOOLS,
+    )
+    guard_blocks = 0
     reset_python_failures()
     _set_turn_route(user_input)
     _raise_if_stopped(stop_event)
@@ -7471,14 +7476,36 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
     tool_executions_this_turn = []
     verification_retries = 0
 
+    def _guard_block(target):
+        nonlocal guard_blocks
+        guard_blocks += 1
+        message = (
+            f"[GUARD] You are stuck in a loop repeating {target}. "
+            "You MUST change your strategy, use a different tool, "
+            "or ask the user for help."
+        )
+        print(f"\n{message}")
+        step_log.append("System: " + message)
+        if guard_blocks >= 3:
+            step_log.append(
+                "System: Progress guard: stuck in a loop repeating "
+                f"{target} three times without a strategy change.")
+            return True
+        return False
+
     def _run_queued(action):
         for qa in action.get('_queued_actions', []):
             _raise_if_stopped(stop_event)
             qtool = qa.get('tool')
             qinp = qa.get('input', '')
+            if loop_guard.check(qtool, qinp) == GuardVerdict.BLOCK:
+                if _guard_block(qtool):
+                    return False
+                continue
             try:
                 qout = execute_tool(qa)
                 _raise_if_stopped(stop_event)
+                loop_guard.record(qtool, qinp, qout)
                 if qtool != 'chat':
                     tool_executions_this_turn.append((qtool, qinp, qout))
                 print(f"\n{qout}")
@@ -7487,8 +7514,10 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
                 raise
             except Exception as e:
                 _raise_if_stopped(stop_event)
+                loop_guard.record(qtool, qinp, f"ERROR: {e}")
                 step_log.append(f"Action: {qtool}({qinp}) -> ERROR: {e}")
         _raise_if_stopped(stop_event)
+        return True
 
     def _reply_allowed(reply):
         _raise_if_stopped(stop_event)
@@ -7584,11 +7613,10 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
             batch_key = json.dumps(
                 [[item.get('tool'), item.get('input', '')] for item in action],
                 sort_keys=True, ensure_ascii=False)
-            if _is_repeat_action('batch', batch_key, last_signature):
-                print("\nDetected repeated batch - stopping.")
-                step_log.append("System: Repeated batch - stopped.")
-                break
-            last_signature = ('batch', batch_key)
+            if loop_guard.check('batch', batch_key) == GuardVerdict.BLOCK:
+                if _guard_block("the same tool batch"):
+                    break
+                continue
             _raise_if_stopped(stop_event)
             outputs, rejection = run_read_only_batch(action)
             _raise_if_stopped(stop_event)
@@ -7596,6 +7624,7 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
                 print(f"\n{rejection}")
                 step_log.append(f"Action: batch({batch_key}) -> Result: {rejection}")
                 continue
+            loop_guard.record('batch', batch_key, outputs)
             for item, output in zip(action, outputs):
                 qtool = item.get('tool')
                 qinp = item.get('input', '')
@@ -7628,24 +7657,24 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
             _raise_if_stopped(stop_event)
             granted_last, message = _grant_requested_tool(inp)
             _raise_if_stopped(stop_event)
+            loop_guard.record(tool, inp, message)
             if granted_last:
                 work_steps -= 1
             print(f"\n[Tool request] {message}")
             step_log.append("System: " + message)
             continue
 
-        signature = (tool, inp)
-        if _is_repeat_action(tool, inp, last_signature):
-            print("\nDetected repeated action - stopping.")
-            step_log.append("System: Repeated action - stopped.")
-            break
-        last_signature = signature
+        if loop_guard.check(tool, inp) == GuardVerdict.BLOCK:
+            if _guard_block(tool):
+                break
+            continue
 
         # Special-case: read_screen on step 0 forces a text reply next
         if tool == 'read_screen' and step == 0:
             _raise_if_stopped(stop_event)
             output = execute_tool(action)
             _raise_if_stopped(stop_event)
+            loop_guard.record(tool, inp, output)
             tool_executions_this_turn.append((tool, inp, output))
             print(f"\n{output}")
             step_log.append(f"Action: {tool}({inp}) -> Result: {output}")
@@ -7682,7 +7711,10 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
         if tool == 'chat':
             _raise_if_stopped(stop_event)
             output = execute_tool(action)
-            _run_queued(action)
+            _raise_if_stopped(stop_event)
+            loop_guard.record(tool, inp, output)
+            if not _run_queued(action):
+                break
             _raise_if_stopped(stop_event)
             if not _reply_allowed(inp):
                 if _retry_after_rejection():
@@ -7695,13 +7727,15 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
         _raise_if_stopped(stop_event)
         output = execute_tool(action)
         _raise_if_stopped(stop_event)
+        loop_guard.record(tool, inp, output)
         tool_executions_this_turn.append((tool, inp, output))
         print(f"\n{output}")
         step_log.append(f"Action: {tool}({inp}) -> Result: {output}")
         print(f"  [step {step+1} took {time.time()-step_start:.1f}s]")
 
         # Run any extra tool calls the LLM packed into the same response
-        _run_queued(action)
+        if not _run_queued(action):
+            break
         _raise_if_stopped(stop_event)
 
         # Otherwise: loop back, feed the tool result to the LLM,

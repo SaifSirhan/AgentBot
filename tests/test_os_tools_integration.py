@@ -132,15 +132,11 @@ class OSToolRegistryTests(unittest.TestCase):
         self.assertLess(
             flat.index(rubric), flat.index("ADAPTIVE DESKTOP CONTROL"))
 
-    def test_screenshots_can_repeat_but_clicks_cannot(self):
-        shot = ("screenshot_background", "Stremio")
-        self.assertFalse(
-            agent._is_repeat_action("screenshot_background", "Stremio", shot))
-        click = ("click_coordinates", "10,20")
-        self.assertTrue(
-            agent._is_repeat_action("click_coordinates", "10,20", click))
-        self.assertFalse(
-            agent._is_repeat_action("click_coordinates", "30,40", click))
+    def test_fast_path_guard_exempts_screenshots_but_not_clicks(self):
+        self.assertIn(
+            "screenshot_background", agent.FAST_PATH_GUARD_EXEMPT_TOOLS)
+        self.assertIn("analyze_screenshot", agent.FAST_PATH_GUARD_EXEMPT_TOOLS)
+        self.assertNotIn("click_coordinates", agent.FAST_PATH_GUARD_EXEMPT_TOOLS)
 
     def test_stream_media_is_constrained_to_urls_and_music(self):
         text = " ".join(agent.load_skill_tool("core_tools").split())
