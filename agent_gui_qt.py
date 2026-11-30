@@ -115,6 +115,10 @@ import kali_bus
 import screen_copilot
 import sprite_bus
 import task_ledger
+import capability_health
+from capability_health_qt import (
+    CapabilityHealthIndicator, CapabilityHealthRefresh,
+)
 from hud_core import PetWidget, ReactorHud
 from window_chrome import FramelessChrome
 
@@ -3264,6 +3268,8 @@ class StateBar(QFrame):
             row.addWidget(label)
             self.labels[state] = label
         row.addStretch(1)
+        self.health_button = CapabilityHealthIndicator()
+        row.addWidget(self.health_button)
         self.state = "IDLE"
         self.set_state("IDLE")
 
@@ -4680,6 +4686,7 @@ class AgentWindow(QMainWindow):
     _spontaneous_message = Signal(str)    # proactive observation (worker thread)
     _spontaneous_finished = Signal()      # worker done; clear the busy flag
     _preload_ready = Signal(str)          # a heavy module finished importing
+    _capability_health_requested = Signal()
     ledger_updated = Signal(object)  # shared Chat/TaskWorkspace ledger state
 
     def __init__(self, task_ledger_path=None):
@@ -4721,6 +4728,9 @@ class AgentWindow(QMainWindow):
         self._tts_ready = False
         self._agent_ready = False
         self._preload_errors = {}
+        self._preload_completed = set()
+        self._scheduler_thread = None
+        self._scheduler_failed = False
         self._voice_loading_notice_shown = False
         self._voice_error_shown = False
         self._f9_held = False
@@ -4756,7 +4766,9 @@ class AgentWindow(QMainWindow):
         self._telegram_results = None
         self._telegram_timer = None
         self._telegram_messages = []
+        self._telegram_health = "pending"
         self._event_bus = None
+        self._event_bus_health = "pending"
         # Section 4 — browser approval bridge (created after the chat view).
         self._browser_bridge = None
         self._copilot_bridge = None
@@ -4805,6 +4817,7 @@ class AgentWindow(QMainWindow):
         self._spontaneous_message.connect(self._on_spontaneous_message)
         self._spontaneous_finished.connect(self._on_spontaneous_finished)
         self._preload_ready.connect(self._on_preload_ready)
+        self._capability_health_requested.connect(self._request_capability_health)
         self._preload_started = False
         self._task_ledger_path = task_ledger_path
         self.task_ledger = None
@@ -4844,6 +4857,9 @@ class AgentWindow(QMainWindow):
         shell_row = zero_layout(QHBoxLayout(shell))
         self.nav_rail = NavRail()
         self.workspace = self._build_workspace()
+        self.state_bar.health_button.clicked.connect(self._request_capability_health)
+        self._capability_health_refresh = CapabilityHealthRefresh(
+            self.state_bar.health_button, self._collect_capability_health)
         self._load_task_ledger()
         shell_row.addWidget(self.nav_rail)
         shell_row.addWidget(self.workspace, 1)
@@ -5877,6 +5893,7 @@ class AgentWindow(QMainWindow):
         self.set_status("Ready", busy=False)
         # A scheduled task may have fired while this turn was running.
         self._drain_scheduled_queue()
+        self._request_capability_health()
 
     def _on_turn_completed(self, payload):
         message, step_log = payload
@@ -7376,6 +7393,7 @@ class AgentWindow(QMainWindow):
             except Exception:
                 pass
             os_control.add_kill_callback(screen_copilot.cancel_current_task)
+            os_control.add_kill_callback(self._capability_health_requested.emit)
             self._os_control = os_control
         except Exception as e:
             print(f"[os] OS control unavailable: {e}")
@@ -7852,6 +7870,190 @@ class AgentWindow(QMainWindow):
         self._spontaneous_busy = False
 
     # ------------------------------------------------------------------
+    # Passive capability health
+    # ------------------------------------------------------------------
+    def _request_capability_health(self):
+        if not self._shutting_down:
+            self._capability_health_refresh.request()
+
+    @staticmethod
+    def _health_service_check(check_id, label, state, reason, safe_action,
+                              critical=False):
+        return capability_health.HealthCheck(
+            id=check_id, label=label, group="Services", state=state,
+            reason=reason, safe_action=safe_action, critical=critical)
+
+    @staticmethod
+    def _health_snapshot_check(check_id, label, snapshot, critical=False):
+        try:
+            return capability_health.HealthCheck(
+                id=check_id, label=label, group="Services",
+                state=snapshot.get("state", "unavailable"),
+                reason=snapshot.get("reason", "Service state is unavailable."),
+                safe_action=snapshot.get(
+                    "safe_action", "Restart Kestrel, then refresh."),
+                critical=critical)
+        except Exception:
+            return capability_health.HealthCheck(
+                id=check_id, label=label, group="Services",
+                state=capability_health.HealthState.UNAVAILABLE,
+                reason="Service health could not be inspected.",
+                safe_action="Restart Kestrel, then refresh.", critical=critical)
+
+    def _capability_service_checks(self):
+        checks = []
+        if self._agent_ready:
+            checks.append(self._health_service_check(
+                "service:agent", "Agent runtime", "healthy",
+                "The agent runtime is loaded.", "No action needed."))
+        elif "agent" in self._preload_errors:
+            checks.append(self._health_service_check(
+                "service:agent", "Agent runtime", "unavailable",
+                "The agent runtime failed to load.",
+                "Check the installation and restart Kestrel, then refresh.",
+                critical=True))
+        else:
+            checks.append(self._health_service_check(
+                "service:agent", "Agent runtime", "degraded",
+                "The agent runtime is still loading.",
+                "Wait for startup to finish, then refresh."))
+
+        preloads = (
+            ("voice", "Voice input", self._voice_ready, self._voice_failed),
+            ("voice_output", "Speech output", self._tts_ready, False),
+            ("wake_word", "Wake word", self._wake_ready, self._wake_failed),
+            ("rag_tool", "Document indexing",
+             "rag_tool" in self._preload_completed, False),
+        )
+        for name, label, ready, failed in preloads:
+            if name in self._preload_errors or failed:
+                checks.append(self._health_service_check(
+                    f"service:{name}", label, "unavailable",
+                    f"{label} failed to load.",
+                    "Check the installation and restart Kestrel, then refresh."))
+            elif ready or (name == "wake_word" and not WAKE_WORD_STARTUP_ENABLED):
+                reason = ("Wake-word startup is disabled."
+                          if name == "wake_word" and not WAKE_WORD_STARTUP_ENABLED
+                          else f"{label} is ready.")
+                checks.append(self._health_service_check(
+                    f"service:{name}", label, "healthy", reason,
+                    "No action needed."))
+            else:
+                checks.append(self._health_service_check(
+                    f"service:{name}", label, "degraded",
+                    f"{label} is still loading.",
+                    "Wait for startup to finish, then refresh."))
+
+        if scheduler is None:
+            checks.append(self._health_service_check(
+                "service:scheduler", "Scheduler", "unavailable",
+                "The scheduler module is unavailable.",
+                "Install the scheduler dependency and restart Kestrel."))
+        elif self._scheduler_failed:
+            checks.append(self._health_service_check(
+                "service:scheduler", "Scheduler", "unavailable",
+                "The scheduler failed to start.",
+                "Check the scheduled tasks and restart Kestrel."))
+        elif (self._scheduler_thread is not None
+              and self._scheduler_thread.is_alive()):
+            checks.append(self._health_service_check(
+                "service:scheduler", "Scheduler", "healthy",
+                "The scheduler is running.", "No action needed."))
+        else:
+            checks.append(self._health_service_check(
+                "service:scheduler", "Scheduler", "unavailable",
+                "The scheduler is not running.",
+                "Restart Kestrel, then refresh."))
+
+        bus = self._event_bus
+        if bus is not None:
+            try:
+                snapshot = bus.health_snapshot()
+            except Exception:
+                snapshot = {
+                    "state": "unavailable",
+                    "reason": "Event-bus health could not be inspected.",
+                    "safe_action": "Restart Kestrel, then refresh.",
+                }
+            checks.append(self._health_snapshot_check(
+                "service:event_bus", "Event bus", snapshot))
+        elif self._event_bus_health == "disabled":
+            checks.append(self._health_service_check(
+                "service:event_bus", "Event bus", "healthy",
+                "No event triggers are configured.", "No action needed."))
+        elif self._event_bus_health == "pending":
+            checks.append(self._health_service_check(
+                "service:event_bus", "Event bus", "degraded",
+                "The event bus has not started yet.",
+                "Wait for startup to finish, then refresh."))
+        else:
+            checks.append(self._health_service_check(
+                "service:event_bus", "Event bus", "unavailable",
+                "The event bus is not running.",
+                "Check the trigger configuration and restart Kestrel."))
+
+        service = self._telegram_service
+        if service is not None:
+            try:
+                snapshot = service.health_snapshot()
+            except Exception:
+                snapshot = {
+                    "state": "unavailable",
+                    "reason": "Telegram listener health could not be inspected.",
+                    "safe_action": "Restart Kestrel, then refresh.",
+                }
+            checks.append(self._health_snapshot_check(
+                "service:telegram_docs", "Telegram documents", snapshot))
+        elif self._telegram_health == "disabled":
+            checks.append(self._health_service_check(
+                "service:telegram_docs", "Telegram documents", "healthy",
+                "The Telegram document listener is disabled.",
+                "No action needed."))
+        elif self._telegram_health == "pending":
+            checks.append(self._health_service_check(
+                "service:telegram_docs", "Telegram documents", "degraded",
+                "The Telegram document listener has not started yet.",
+                "Wait for startup to finish, then refresh."))
+        else:
+            checks.append(self._health_service_check(
+                "service:telegram_docs", "Telegram documents", "unavailable",
+                "The Telegram document listener is not running.",
+                "Check Telegram authorization and restart Kestrel."))
+
+        os_control = self._os_control or sys.modules.get("os_control")
+        if os_control is None:
+            checks.append(self._health_service_check(
+                "service:os_control", "OS control", "unavailable",
+                "OS control is not loaded.",
+                "Restart Kestrel after checking the installation."))
+        else:
+            try:
+                latched = os_control.kill_switch_active()
+            except Exception:
+                checks.append(self._health_service_check(
+                    "service:os_control", "OS control", "unavailable",
+                    "OS-control state could not be inspected.",
+                    "Restart Kestrel, then refresh."))
+            else:
+                if latched:
+                    checks.append(self._health_service_check(
+                        "service:os_control", "OS control", "unavailable",
+                        "The emergency kill switch is latched.",
+                        "Restart Kestrel to clear the latch."))
+                else:
+                    checks.append(self._health_service_check(
+                        "service:os_control", "OS control", "healthy",
+                        "The OS-control kill switch is available.",
+                        "No action needed."))
+        return checks
+
+    def _collect_capability_health(self):
+        agent_module = sys.modules.get("agent") if self._agent_ready else None
+        return capability_health.collect_health(
+            agent_module=agent_module,
+            service_checks=self._capability_service_checks())
+
+    # ------------------------------------------------------------------
     # Background services — tray, hotkey, scheduler
     # ------------------------------------------------------------------
     def start_services(self):
@@ -7865,8 +8067,10 @@ class AgentWindow(QMainWindow):
         """
         if scheduler is not None:
             try:
-                scheduler.start_scheduler(self._scheduled_triggered.emit)
+                self._scheduler_thread = scheduler.start_scheduler(
+                    self._scheduled_triggered.emit)
             except Exception as e:
+                self._scheduler_failed = True
                 print(f"[scheduler] failed to start: {e}")
         else:
             print("[scheduler] module unavailable; skipped")
@@ -7907,6 +8111,7 @@ class AgentWindow(QMainWindow):
         # Option A — proactive thoughts. Off by default (screenshots leave the
         # machine); a missing vision key simply produces no messages.
         self._start_spontaneous_thoughts()
+        self._request_capability_health()
 
     # -- Background preload (boot time) ---------------------------------
     def _start_background_preload(self):
@@ -7978,7 +8183,9 @@ class AgentWindow(QMainWindow):
                     self._tts_error_shown = True
                     self.chat.add_message(SystemMessage(
                         "Speech output unavailable — check the terminal."))
+            self._request_capability_health()
             return
+        self._preload_completed.add(name)
         if name == "voice":
             self._voice_ready = True
             print("[voice] ready")
@@ -8029,6 +8236,7 @@ class AgentWindow(QMainWindow):
                 self._start_wake_word_service()
             if self._voice_ready and not self._processing and not self._recording and not self._transcribing:
                 self.set_status("Ready", busy=False)
+        self._request_capability_health()
 
     # -- Telegram document listener (Section 2) -------------------------
     def _start_event_bus(self):
@@ -8039,11 +8247,17 @@ class AgentWindow(QMainWindow):
             bus = EventBus(on_result=self._event_result.emit)
             if bus.start():
                 self._event_bus = bus
+                self._event_bus_health = "running"
+            else:
+                self._event_bus_health = "disabled"
         except Exception as exc:
+            self._event_bus_health = "unavailable"
             self._show_event_result(f"Event bus not started: {exc}")
+            self._request_capability_health()
 
     def _on_about_to_quit(self):
         self._shutting_down = True
+        self._capability_health_refresh.close()
         self._cancel_voice(resume_wake=False)
         wake_service = self._wake_word_service
         self._wake_word_service = None
@@ -8079,29 +8293,40 @@ class AgentWindow(QMainWindow):
         try:
             import telegram_service
         except Exception as exc:
+            self._telegram_health = "unavailable"
             self.chat.add_message(UntrustedTextMessage(
                 f"listener unavailable: {type(exc).__name__}",
                 source="TELEGRAM DOCS"))
+            self._request_capability_health()
             return
 
         try:
             settings = telegram_service.load_settings()
             if not settings.enabled:
+                self._telegram_health = "disabled"
+                self._request_capability_health()
                 return
             service = telegram_service.TelegramDocService(settings)
             if not service.start():
+                self._telegram_health = "unavailable"
+                self._request_capability_health()
                 return
         except telegram_service.TelegramDocConfigError as exc:
+            self._telegram_health = "unavailable"
             self.chat.add_message(UntrustedTextMessage(
                 f"listener not started: {exc}", source="TELEGRAM DOCS"))
+            self._request_capability_health()
             return
         except Exception as exc:
+            self._telegram_health = "unavailable"
             self.chat.add_message(UntrustedTextMessage(
                 f"listener failed to start: {type(exc).__name__}",
                 source="TELEGRAM DOCS"))
+            self._request_capability_health()
             return
 
         self._telegram_service = service
+        self._telegram_health = "running"
         self._telegram_results = service.results
         timer = QTimer(self)
         timer.setInterval(telegram_service.RESULT_POLL_MS)
@@ -8162,6 +8387,8 @@ class AgentWindow(QMainWindow):
             service.stop()
             self._telegram_service = None
         self._telegram_results = None
+        self._telegram_health = "unavailable"
+        self._request_capability_health()
 
     # -- tray -----------------------------------------------------------
     def _make_tray_icon(self) -> QIcon:
@@ -8263,6 +8490,7 @@ class AgentWindow(QMainWindow):
         if self._shutting_down:
             return
         self._shutting_down = True
+        self._capability_health_refresh.close()
         self._cancel_voice(resume_wake=False)
         self._stop_requested = True
         self._stop_event.set()

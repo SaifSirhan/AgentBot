@@ -919,6 +919,20 @@ class TelegramDocService:
     def is_alive(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
+    def health_snapshot(self):
+        """Return passive listener health without draining results."""
+        if self.is_alive():
+            return {
+                "state": "healthy",
+                "reason": "The Telegram document listener is running.",
+                "safe_action": "No action needed.",
+            }
+        return {
+            "state": "unavailable",
+            "reason": "The Telegram document listener is not running.",
+            "safe_action": "Check Telegram authorization and restart Kestrel.",
+        }
+
     def drain(self, render_plain_text, limit: int = 20) -> None:
         drain_results(self.results, render_plain_text, limit)
 

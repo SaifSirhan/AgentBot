@@ -57,6 +57,23 @@ class EventBusTests(unittest.TestCase):
         thread.assert_not_called()
         bus.stop()
 
+    def test_health_snapshot_detects_dead_source_with_live_worker(self):
+        bus = event_bus.EventBus({"TRIGGERS": [
+            {"id": "battery", "type": "battery_watch", "target": 90,
+             "prompt": "Report battery status"},
+        ]})
+        bus._started = True
+        dead_source = mock.Mock()
+        dead_source.is_alive.return_value = False
+        live_worker = mock.Mock()
+        live_worker.is_alive.return_value = True
+        bus._threads = [dead_source, live_worker]
+
+        snapshot = bus.health_snapshot()
+
+        self.assertEqual(snapshot["state"], "unavailable")
+        self.assertIn("not running", snapshot["reason"])
+
     def test_matching_file_runs_isolated_turn_with_exact_path_and_text(self):
         path = self.root / "invoice.txt"
         path.write_text("Invoice total 42", encoding="utf-8")

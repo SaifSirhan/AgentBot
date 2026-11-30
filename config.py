@@ -110,6 +110,71 @@ def load_config():
     return cfg
 
 
+def _read_config_file(path=None):
+    target = os.fspath(path or CONFIG_PATH)
+    diagnostic = {
+        "status": "healthy",
+        "category": "ok",
+        "line": None,
+        "column": None,
+    }
+    try:
+        with open(target, "r", encoding="utf-8") as f:
+            values = json.load(f)
+    except FileNotFoundError:
+        diagnostic["category"] = "missing"
+        return {}, diagnostic
+    except PermissionError:
+        diagnostic.update(status="degraded", category="permission")
+        return {}, diagnostic
+    except UnicodeDecodeError:
+        diagnostic.update(status="degraded", category="decoding")
+        return {}, diagnostic
+    except json.JSONDecodeError as exc:
+        diagnostic.update(
+            status="degraded", category="json_syntax",
+            line=exc.lineno, column=exc.colno)
+        return {}, diagnostic
+    except OSError:
+        diagnostic.update(status="degraded", category="read_error")
+        return {}, diagnostic
+    if not isinstance(values, dict):
+        diagnostic.update(status="degraded", category="wrong_root")
+        return {}, diagnostic
+    return values, diagnostic
+
+
+def inspect_config(path=None):
+    """Return non-secret config diagnostics without creating directories."""
+    _values, diagnostic = _read_config_file(path)
+    return diagnostic
+
+
+def inspect_storage(memory_dir=None, config_path=None):
+    """Return AgentMemory accessibility diagnostics without writing."""
+    if memory_dir is None:
+        values, _diagnostic = _read_config_file(config_path)
+        configured = os.environ.get("AGENT_MEMORY_DIR") or values.get(
+            "AGENT_MEMORY_DIR") or ""
+        if not isinstance(configured, str):
+            return {"status": "unavailable", "category": "invalid_path"}
+        if configured.strip():
+            path = os.path.abspath(os.path.expandvars(
+                os.path.expanduser(configured.strip())))
+        else:
+            path = DEFAULT_MEMORY_DIR
+    else:
+        path = os.fspath(memory_dir)
+
+    if not os.path.exists(path):
+        return {"status": "degraded", "category": "missing"}
+    if not os.path.isdir(path):
+        return {"status": "unavailable", "category": "not_directory"}
+    if not os.access(path, os.R_OK | os.W_OK | os.X_OK):
+        return {"status": "unavailable", "category": "inaccessible"}
+    return {"status": "healthy", "category": "ok"}
+
+
 def save_config(cfg):
     """Write dict to disk."""
     _ensure_dir()

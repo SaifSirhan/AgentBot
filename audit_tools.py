@@ -4,6 +4,7 @@
 Prints one line per tool:
   [OK] name       implementation exists and is callable
   [MISSING] name  no dispatch target or target is not callable
+  [UNVERIFIED] name  target module is installed but not loaded
   [ERROR] name    import/probe failure
 
 Most tools map to a same-name function in agent.py. The exceptions are
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import contextlib
 import importlib
+import importlib.util
 import io
 import sys
 from pathlib import Path
@@ -130,6 +132,49 @@ def audit_tool(name: str, agent_module):
         if problem:
             return "ERROR", problem
     return "OK", ""
+
+
+def audit_wiring(name: str, agent_module):
+    """Check dispatch wiring without importing modules or running probes."""
+    for target in SPECIAL_TARGETS.get(name, (f"agent.{name}",)):
+        if target.startswith("agent."):
+            try:
+                implementation = getattr(agent_module, target.split(".", 1)[1])
+            except AttributeError:
+                implementation = None
+            if not callable(implementation) and target == f"agent.{name}":
+                registry = getattr(agent_module, "TOOL_REGISTRY", None)
+                spec = registry.get(name) if registry is not None else None
+                implementation = getattr(spec, "func", None)
+            if not callable(implementation):
+                return "MISSING", f"{target} is not callable"
+            continue
+
+        module_name, _, attribute = target.partition(".")
+        module = sys.modules.get(module_name)
+        if module is None:
+            try:
+                spec = importlib.util.find_spec(module_name)
+            except (ImportError, ValueError):
+                spec = None
+            if spec is None:
+                return "MISSING", f"{target} is not installed"
+            return "UNVERIFIED", f"{target} is not loaded"
+        try:
+            implementation = getattr(module, attribute)
+        except AttributeError:
+            return "MISSING", f"{target} is not callable"
+        if not callable(implementation):
+            return "MISSING", f"{target} is not callable"
+    return "OK", ""
+
+
+def audit_wiring_all(agent_module):
+    """Return sorted wiring results without import-time side effects."""
+    return [
+        (name, *audit_wiring(name, agent_module))
+        for name in sorted(agent_module.VALID_TOOLS)
+    ]
 
 
 def audit(agent_module):

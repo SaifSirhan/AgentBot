@@ -122,6 +122,31 @@ class EventBus:
             if thread is not threading.current_thread():
                 thread.join(timeout=max(0, deadline - time.monotonic()))
 
+    def health_snapshot(self):
+        """Return passive listener health without touching queues or threads."""
+        if not self.triggers:
+            return {
+                "state": "healthy",
+                "reason": "No event triggers are configured.",
+                "safe_action": "No action needed.",
+            }
+        threads_running = bool(self._threads) and all(
+            thread.is_alive() for thread in self._threads)
+        observer_running = (self._observer is None
+                            or self._observer.is_alive())
+        if (self.stop_event.is_set() or not self._started
+                or not threads_running or not observer_running):
+            return {
+                "state": "unavailable",
+                "reason": "The event bus is not running.",
+                "safe_action": "Restart Kestrel after checking the trigger configuration.",
+            }
+        return {
+            "state": "healthy",
+            "reason": "The event bus is running.",
+            "safe_action": "No action needed.",
+        }
+
     def publish(self, event_type, **data):
         if self.stop_event.is_set():
             return 0

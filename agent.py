@@ -57,6 +57,7 @@ import prompt_catalog
 import prompt_router
 import native_tools
 import verification_adapter
+import capability_health
 
 # MODULE GUIDE
 # 1. Configuration, persistent state, and LLM provider failover
@@ -586,22 +587,84 @@ def _call_deepseek_native(messages, tools, max_tokens=None):
 # ---------------------------
 def _get_brain_state(name):
     if name not in _brain_state:
-        _brain_state[name] = {"cooldown_until": 0.0, "dead": False}
+        _brain_state[name] = {
+            "cooldown_until": 0.0, "dead": False, "reason_code": "ready"}
     return _brain_state[name]
+
+
+def _error_reason_code(err_text):
+    text = (err_text or "").lower()
+    if "not set" in text:
+        return "missing_credential"
+    if "401" in text or "unauthorized" in text or "invalid key" in text or "invalid api" in text:
+        return "auth"
+    if "404" in text or "not found" in text or "does not exist" in text:
+        return "not_found"
+    if "429" in text or "rate limit" in text or "too many requests" in text or "quota" in text:
+        return "rate_limit"
+    if "402" in text or "payment" in text or "insufficient" in text or "credits" in text or "exceeded" in text:
+        return "billing"
+    if "403" in text or "forbidden" in text or "access" in text:
+        return "forbidden"
+    if any(value in text for value in ("500", "502", "503", "504", "server error")):
+        return "server"
+    if "timeout" in text or "timed out" in text:
+        return "timeout"
+    if "connection" in text or "connect" in text:
+        return "connection"
+    return "unknown"
 
 
 def _mark_cooled(name, seconds, reason=""):
     with _brain_lock:
         st = _get_brain_state(name)
         st["cooldown_until"] = time.time() + seconds
-        print(f"[BRAIN] {name} cooling {seconds}s — {reason[:80]}")
+        st["reason_code"] = _error_reason_code(reason)
+        print(f"[BRAIN] {name} cooling {seconds}s — {st['reason_code']}")
 
 
 def _mark_dead(name, reason=""):
     with _brain_lock:
         st = _get_brain_state(name)
         st["dead"] = True
-        print(f"[BRAIN] {name} marked DEAD — {reason[:80]}")
+        st["reason_code"] = _error_reason_code(reason)
+        print(f"[BRAIN] {name} marked DEAD — {st['reason_code']}")
+
+
+def provider_health_snapshot():
+    """Return passive provider state without inserting or probing anything."""
+    now = time.time()
+    snapshots = []
+    with _brain_lock:
+        for name in BRAIN_PRIORITY:
+            credential_present = bool(
+                DEEPSEEK_API_KEY.strip()) if name == "deepseek" else False
+            state = _brain_state.get(name)
+            dead = bool(state and state.get("dead"))
+            cooldown_until = float(state.get("cooldown_until", 0.0)) if state else 0.0
+            cooldown_seconds = max(0, int(cooldown_until - now))
+            if not credential_present:
+                health_state = "unavailable"
+                reason_code = "missing_credential"
+                cooldown_seconds = 0
+            elif dead:
+                health_state = "unavailable"
+                reason_code = (state.get("reason_code") or "dead") if state else "dead"
+                cooldown_seconds = 0
+            elif cooldown_seconds:
+                health_state = "degraded"
+                reason_code = (state.get("reason_code") or "unknown") if state else "unknown"
+            else:
+                health_state = "healthy"
+                reason_code = "ready"
+            snapshots.append({
+                "name": name,
+                "state": health_state,
+                "reason_code": reason_code,
+                "cooldown_seconds": cooldown_seconds,
+                "credential_present": credential_present,
+            })
+    return tuple(snapshots)
 
 
 def _classify_error(err_text):
@@ -771,6 +834,11 @@ def _call_llm(prompt, force_json=False, max_tokens=None, force_provider=None,
         LAST_BRAIN = name
         _LAST_PROVIDER = name
         _LAST_FAILURE_REASON = None
+        with _brain_lock:
+            st = _get_brain_state(name)
+            st["cooldown_until"] = 0.0
+            st["dead"] = False
+            st["reason_code"] = "ready"
         print(f"[BRAIN] OK: {name}")
         return result
 
@@ -1017,6 +1085,17 @@ def list_tasks(_input=""):
         return "Task list is empty."
     lines = [f"  * [{task['status']}] {task['title']}" for task in tasks]
     return "Tasks:\n" + "\n".join(lines)
+
+
+def capability_health_tool(_input=""):
+    try:
+        report = capability_health.collect_health(
+            agent_module=sys.modules[__name__])
+    except Exception:
+        return ("Capability health: UNAVAILABLE\n"
+                "Health diagnostics could not be collected. Safe action: "
+                "Restart Kestrel after checking the installation, then refresh.")
+    return capability_health.format_report(report)
 
 
 def _set_copilot_runtime(approval_handler=None, progress_handler=None):
@@ -5078,7 +5157,7 @@ VALID_TOOLS = {
     "send_maps_url",
     "weather", "air_quality", "news", "describe_screen",
     "set_name", "current_time", "send_telegram_message",
-    "add_task", "complete_task", "list_tasks",
+    "add_task", "complete_task", "list_tasks", "capability_health",
     "telegram_user_send", "telegram_user_delete", "telegram_user_edit", "send_image_telegram",
     "find_files", "move_files",
     "patch_file", "list_symbols", "repo_map",
@@ -5103,10 +5182,8 @@ _PROMPT_TOOL_NAMES = ", ".join(sorted(
     - {copilot_tool.SCREEN_COPILOT_TOOL}))
 TOOL_DESCRIPTIONS = (
     "AVAILABLE TOOLS: " + _PROMPT_TOOL_NAMES + ".\n"
-    "IMPORTANT: This is just a list of names. You MUST call "
-    'load_skill("local:core_tools") to read the exact instructions and '
-    "input formats for these tools BEFORE calling them. Do not guess the "
-    "input format.\n"
+    "IMPORTANT: Before calling a tool, load its exact input format with "
+    'load_skill("local:core_tools"). Do not guess.\n'
     "To call a tool, you MUST output a valid JSON block: "
     '{"tool": "tool_name", "input": "tool_input"}.\n'
     'Output ONLY valid JSON. NEVER write tool("arg") or XML.'
@@ -6181,6 +6258,14 @@ def _build_tool_registry():
             func=list_tasks,
         ),
         ToolSpec(
+            name="capability_health",
+            description="Read-only capability health and safe next actions.",
+            input_schema=_input_string(max_length=0),
+            effect_class="read_only",
+            timeout=5,
+            func=capability_health_tool,
+        ),
+        ToolSpec(
             name="remember",
             description=(
                 "Save a lasting personal fact with provenance. Input: a fact "
@@ -6358,7 +6443,6 @@ def _execute_tool_impl(action):
     folder = action.get('folder', None)
     if not _tool_allowed(tool):
         return f"ERROR: {_not_allowed_error(tool)}"
-    from rag_tool import index_documents, search_documents
     if GROUP_MODE and tool not in SAFE_GROUP_TOOLS:
         return (f"ERROR: Tool '{tool}' is disabled in group chats. "
                 f"You can only use: {', '.join(sorted(SAFE_GROUP_TOOLS))}. "
@@ -6374,6 +6458,8 @@ def _execute_tool_impl(action):
         if tool == "write_file":
             return _live_tool_func(spec.func)(inp, folder)
         return _live_tool_func(spec.func)(inp)
+
+    from rag_tool import index_documents, search_documents
 
     if inp is None:
         inp = ""
@@ -6551,6 +6637,8 @@ def _execute_tool_impl(action):
 def execute_tool(action):
     """Dispatch one tool call and feed the result into the mood state."""
     result = _execute_tool_impl(action)
+    if action.get("tool") == "capability_health":
+        return result
     try:
         note_tool_result(result)
     except Exception:

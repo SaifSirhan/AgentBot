@@ -6,6 +6,7 @@ import sys
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -50,6 +51,31 @@ class AuditToolTests(unittest.TestCase):
         module.remember_fact = lambda fact: "ok"
         self.assertEqual(
             audit_tools.audit_tool("remember", module), ("OK", ""))
+
+    def test_registry_wrapped_implementation_is_valid_wiring(self):
+        implementation = lambda: None
+        module = types.SimpleNamespace(
+            VALID_TOOLS={"wrapped"},
+            TOOL_REGISTRY={"wrapped": types.SimpleNamespace(func=implementation)},
+        )
+
+        self.assertEqual(audit_tools.audit_wiring("wrapped", module), ("OK", ""))
+
+    def test_unloaded_special_target_is_not_reported_ok(self):
+        module = fake_agent({"wrapped": lambda: None})
+        target_module = "_kestrel_unloaded_health_target_"
+        self.assertNotIn(target_module, sys.modules)
+
+        with mock.patch.dict(audit_tools.SPECIAL_TARGETS, {
+                "wrapped": (f"{target_module}.func",)}), \
+                mock.patch.object(
+                    audit_tools.importlib.util, "find_spec",
+                    return_value=object()) as find_spec:
+            status, detail = audit_tools.audit_wiring("wrapped", module)
+
+        self.assertEqual(status, "UNVERIFIED")
+        self.assertIn("not loaded", detail)
+        find_spec.assert_called_once_with(target_module)
 
     def test_special_target_missing_is_reported(self):
         module = fake_agent({"load_skill": None})

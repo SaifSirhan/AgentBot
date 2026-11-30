@@ -149,6 +149,7 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         "add_task",
         "complete_task",
         "list_tasks",
+        "capability_health",
     }
 
     def setUp(self):
