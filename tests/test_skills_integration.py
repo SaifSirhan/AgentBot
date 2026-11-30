@@ -119,6 +119,11 @@ class SkillIntegrationTests(unittest.TestCase):
             r"EXACT string in your script. Do not search other folders like "
             r"Telegram Desktop.", prompt)
 
+    def test_prompt_keeps_rag_search_and_citation_directive(self):
+        prompt = agent._build_plan_prompt("hello", "")
+        self.assertIn("use rag_search", prompt)
+        self.assertIn("cite the retrieved source", prompt)
+
     def test_prompt_enforces_media_control_and_music_honesty(self):
         prompt = agent._build_plan_prompt("hello", "")
         self.assertIn(

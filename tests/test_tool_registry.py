@@ -148,6 +148,8 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         "kali_scope",
         "add_task",
         "complete_task",
+        "focus_task",
+        "activate_task",
         "list_tasks",
         "capability_health",
     }
@@ -174,33 +176,52 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         registry = self.agent.TOOL_REGISTRY
         add = registry.get("add_task")
         complete = registry.get("complete_task")
+        focus = registry.get("focus_task")
+        activate = registry.get("activate_task")
         listed = registry.get("list_tasks")
 
+        self.assertIsNotNone(focus)
+        self.assertIsNotNone(activate)
         self.assertEqual(add.input_schema, {
             "type": "string", "minLength": 1, "maxLength": 200,
         })
-        self.assertEqual(complete.input_schema, add.input_schema)
+        for spec in (complete, focus, activate):
+            self.assertEqual(spec.input_schema, add.input_schema)
         self.assertEqual(listed.input_schema, {
             "type": "string", "maxLength": 0,
         })
-        self.assertEqual(add.effect_class, "write")
-        self.assertEqual(complete.effect_class, "write")
-        self.assertEqual(listed.effect_class, "read_only")
-        add.validate("Ship chat integration")
-        complete.validate("Ship chat integration")
-        listed.validate("")
-        for spec in (add, complete):
-            with self.subTest(tool=spec.name):
-                for value in ("", "x" * 201, None, 1):
+        for spec in (add, complete, focus, activate):
+            self.assertEqual(spec.effect_class, "write")
+            spec.validate("Ship chat integration")
+            for value in ("", "x" * 201, None, 1):
+                with self.subTest(tool=spec.name, value=value):
                     with self.assertRaises(InputValidationError):
                         spec.validate(value)
+        self.assertEqual(listed.effect_class, "read_only")
+        listed.validate("")
         with self.assertRaises(InputValidationError):
             listed.validate("ignored")
 
     def test_task_tool_descriptions_are_in_the_prompt_catalog(self):
-        for name in ("add_task", "complete_task", "list_tasks"):
+        for name in ("add_task", "complete_task", "focus_task",
+                     "activate_task", "list_tasks"):
             with self.subTest(tool=name):
                 self.assertIn(name, self.agent.TOOL_DESCRIPTIONS)
+
+    def test_lifecycle_tools_have_router_metadata(self):
+        import prompt_catalog
+
+        tools = {
+            tool.name: tool
+            for tool in prompt_catalog.build_tools(
+                frozenset(self.agent.VALID_TOOLS))
+        }
+        self.assertIn("focus_task", tools)
+        self.assertIn("activate_task", tools)
+        self.assertIn("exact title", tools["focus_task"].description)
+        self.assertIn("exact title", tools["activate_task"].description)
+        self.assertIn("focus", tools["focus_task"].keywords)
+        self.assertIn("activate", tools["activate_task"].keywords)
 
     def test_task_mutations_force_sequential_batches_but_listing_is_parallel(self):
         from tool_registry import (
@@ -210,7 +231,8 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         )
 
         registry = self.agent.TOOL_REGISTRY
-        for name in ("add_task", "complete_task"):
+        for name in ("add_task", "complete_task", "focus_task",
+                     "activate_task"):
             with self.subTest(tool=name):
                 mode, rejection = batch_execution_mode(
                     ["read_file", name], registry)

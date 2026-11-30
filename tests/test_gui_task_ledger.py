@@ -17,6 +17,7 @@ from PySide6.QtCore import QEvent, QPoint  # noqa: E402
 from PySide6.QtTest import QSignalSpy  # noqa: E402
 from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
+import agent  # noqa: E402
 import agent_gui_qt as g  # noqa: E402
 
 
@@ -156,6 +157,35 @@ class TaskLedgerGuiTests(unittest.TestCase):
             for button in window.task_workspace.ledger_buttons))
         self.assertEqual(window.task_ledger.list_tasks()[0]["title"],
                          "Added by agent")
+
+    def test_chat_lifecycle_tools_refresh_the_card_and_workspace(self):
+        window = self.open_window()
+        first = self.add_task("First")
+        second = self.add_task("Second")
+        agent._set_task_runtime(
+            window.task_ledger, window._on_worker_ledger_updated)
+        self.addCleanup(agent._clear_task_runtime)
+
+        activated = agent.execute_tool({
+            "tool": "activate_task", "input": "Second"})
+        focused = agent.execute_tool({
+            "tool": "focus_task", "input": "First"})
+        self.app.processEvents()
+
+        self.assertEqual(activated, "Activated task: Second [active]")
+        self.assertEqual(focused, "Focused task: First [planned]")
+        tasks = {task["id"]: task for task in window.task_ledger.list_tasks()}
+        self.assertEqual(tasks[first["id"]]["status"], "planned")
+        self.assertEqual(tasks[second["id"]]["status"], "active")
+        self.assertEqual(window.task_ledger.focused_task_id, first["id"])
+        self.assertEqual(self.card().focused_task_id, first["id"])
+        self.assertEqual(window.task_workspace.focused_task_id, first["id"])
+        self.assertIn("1 active", self.card().summary_label.text())
+        self.assertEqual(
+            window.task_workspace.ledger_buttons[0].property("taskId"),
+            first["id"])
+        self.assertTrue(
+            window.task_workspace.ledger_buttons[0].property("focused"))
 
     def test_cancelled_worker_mutation_still_refreshes_the_current_chat(self):
         window = self.open_window()

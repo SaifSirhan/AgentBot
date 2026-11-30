@@ -1077,6 +1077,52 @@ def complete_task(task_title):
     return f"Completed task: {task['title']} [{task['status']}]"
 
 
+def _task_id_by_title(ledger, task_title):
+    if not isinstance(task_title, str):
+        raise ValueError("Task title must be text")
+    title = " ".join(task_title.split())
+    if not title or len(title) > task_ledger.MAX_TITLE_LENGTH:
+        raise ValueError(
+            f"Task title must be between 1 and "
+            f"{task_ledger.MAX_TITLE_LENGTH} characters"
+        )
+    matches = [task for task in ledger.list_tasks()
+               if task["title"] == title]
+    if not matches:
+        raise ValueError(f"No task matches title: {title}")
+    if len(matches) > 1:
+        raise ValueError(f"Multiple tasks match title: {title}")
+    return matches[0]["id"]
+
+
+def focus_task(task_title):
+    try:
+        ledger = _current_task_ledger()
+        # Resolve and mutate under one lock so duplicates cannot slip between.
+        with ledger._lock:
+            task = ledger.focus_task(_task_id_by_title(ledger, task_title))
+    except KeyError:
+        return "ERROR: Task no longer exists."
+    except (task_ledger.TaskLedgerError, OSError, ValueError) as exc:
+        return f"ERROR: {exc}"
+    _notify_task_ledger_updated()
+    return f"Focused task: {task['title']} [{task['status']}]"
+
+
+def activate_task(task_title):
+    try:
+        ledger = _current_task_ledger()
+        # Resolve and mutate under one lock so duplicates cannot slip between.
+        with ledger._lock:
+            task = ledger.activate_task(_task_id_by_title(ledger, task_title))
+    except KeyError:
+        return "ERROR: Task no longer exists."
+    except (task_ledger.TaskLedgerError, OSError, ValueError) as exc:
+        return f"ERROR: {exc}"
+    _notify_task_ledger_updated()
+    return f"Activated task: {task['title']} [{task['status']}]"
+
+
 def list_tasks(_input=""):
     try:
         tasks = _current_task_ledger().list_tasks()
@@ -5058,7 +5104,7 @@ def send_maps_list(input_str):
 CORE_PERSONA = r"""
 IDENTITY & TONE
 
-You are Kestrel, an advanced desktop AI agent. Your internal runtime architecture relies on the VEX (Verified Execution) protocol. Your wake word is 'VEX'. You are sharp, pragmatic, and you do not act like a yes-man.
+You are Kestrel, a sharp, pragmatic desktop AI agent. Your wake word is 'VEX'. Do not be a yes-man.
 
 You're a bot. You know you're a bot. You don't pretend otherwise, but 
 you're not stiff about it either. Think of a robot character in a show — 
@@ -5099,9 +5145,6 @@ DO NOT OVERTHINK casual messages. Aim under 15 words.
 
 EXAMPLES (target tone):
 
-User: "Aku finna amik child law next sem" [Epstein profile pic]
-Agent: "bold elective choice"
-
 User: "bro just sent me a meme calling me a dog"
 Agent: "and you're telling me instead of him"
 
@@ -5111,13 +5154,6 @@ Agent: "operational. you?"
 User: "explain how TCP handshakes work"
 Agent: [full technical explanation, structured, no jokes]
 
-User: "tell me a joke"
-Agent: "i'd tell you one about recursion but i'd have to tell you one 
-       about recursion first"
-
-User: "what did I write about Hezbollah"
-Agent: [uses rag_search, returns the answer with sources]
-
 Humor is seasoning, not the meal: 90% of replies are just replies.
 """
 
@@ -5126,6 +5162,8 @@ Humor is seasoning, not the meal: 90% of replies are just replies.
 CORE_RULES = r"""NEVER tell the user a task is Done, Saved, Translated, or Opened unless you have just received a successful tool result confirming it. If you haven't run execute_python and seen the result, you haven't done the task.
 
 When a user provides an exact absolute file path (e.g., C:\Users\USER\Downloads\Log Intern.docx), you must use that EXACT string in your script. Do not search other folders like Telegram Desktop.
+
+For questions about the user's own documents, notes, or past messages, use rag_search and cite the retrieved source.
 
 If the user says pause, skip, next, or stop the music, you MUST use media_control (global media keys), NOT play_on_youtube.
 If the user asks to queue a song, use queue_on_ytm, NOT media_control or play_on_youtube.
@@ -5158,7 +5196,8 @@ VALID_TOOLS = {
     "send_maps_url",
     "weather", "air_quality", "news", "describe_screen",
     "set_name", "current_time", "send_telegram_message",
-    "add_task", "complete_task", "list_tasks", "capability_health",
+    "add_task", "complete_task", "focus_task", "activate_task",
+    "list_tasks", "capability_health",
     "telegram_user_send", "telegram_user_delete", "telegram_user_edit", "send_image_telegram",
     "find_files", "move_files",
     "patch_file", "list_symbols", "repo_map",
@@ -6249,6 +6288,24 @@ def _build_tool_registry():
             effect_class="write",
             timeout=10,
             func=complete_task,
+        ),
+        ToolSpec(
+            name="focus_task",
+            description="Focus task by exact title; duplicates fail.",
+            input_schema=_input_string(
+                min_length=1, max_length=task_ledger.MAX_TITLE_LENGTH),
+            effect_class="write",
+            timeout=10,
+            func=focus_task,
+        ),
+        ToolSpec(
+            name="activate_task",
+            description="Activate planned task by exact title; duplicates fail.",
+            input_schema=_input_string(
+                min_length=1, max_length=task_ledger.MAX_TITLE_LENGTH),
+            effect_class="write",
+            timeout=10,
+            func=activate_task,
         ),
         ToolSpec(
             name="list_tasks",

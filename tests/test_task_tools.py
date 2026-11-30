@@ -17,6 +17,29 @@ from autonomous_loop import AutonomousLoop, ToolResult, Verification
 import task_ledger
 
 
+class _ObservedLock:
+    def __init__(self):
+        self._lock = threading.RLock()
+        self.owner = None
+        self.depth = 0
+
+    def __enter__(self):
+        self._lock.acquire()
+        if self.depth == 0:
+            self.owner = threading.get_ident()
+        self.depth += 1
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.depth -= 1
+        if self.depth == 0:
+            self.owner = None
+        self._lock.release()
+
+    def held_by_current_thread(self):
+        return self.owner == threading.get_ident()
+
+
 class TaskToolTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -67,6 +90,196 @@ class TaskToolTests(unittest.TestCase):
         self.assertEqual(tasks["Keep planned"]["status"], "planned")
         self.assertEqual(task_ledger.TaskLedger(self.path).list_tasks(),
                          self.ledger.list_tasks())
+
+    def test_focus_task_resolves_exact_normalized_title_and_persists_before_notifying(self):
+        focused = self.ledger.add_task("Ship chat integration")
+        other = self.ledger.add_task("Keep planned")
+        observed = []
+
+        def record_update():
+            persisted = task_ledger.TaskLedger(self.path)
+            observed.append((
+                persisted.focused_task_id,
+                [(task["id"], task["status"])
+                 for task in persisted.list_tasks()],
+            ))
+
+        agent._set_task_runtime(self.ledger, record_update)
+        result = agent.execute_tool({
+            "tool": "focus_task", "input": "  Ship   chat integration  "})
+
+        self.assertEqual(
+            result, "Focused task: Ship chat integration [planned]")
+        self.assertEqual(observed, [(
+            focused["id"],
+            [(focused["id"], "planned"), (other["id"], "planned")],
+        )])
+
+    def test_activate_task_demotes_the_previous_active_task_before_notifying(self):
+        first = self.ledger.add_task("First")
+        second = self.ledger.add_task("Second")
+        self.ledger.activate_task(first["id"])
+        observed = []
+
+        def record_update():
+            persisted = task_ledger.TaskLedger(self.path)
+            observed.append([
+                (task["id"], task["status"])
+                for task in persisted.list_tasks()
+            ])
+
+        agent._set_task_runtime(self.ledger, record_update)
+        result = agent.execute_tool({
+            "tool": "activate_task", "input": " Second "})
+
+        self.assertEqual(result, "Activated task: Second [active]")
+        self.assertEqual(observed, [[
+            (first["id"], "planned"), (second["id"], "active"),
+        ]])
+        tasks = self.ledger.list_tasks()
+        self.assertEqual(sum(task["status"] == "active" for task in tasks), 1)
+        self.assertIsNone(self.ledger.focused_task_id)
+        self.assertEqual(task_ledger.TaskLedger(self.path).list_tasks(), tasks)
+
+    def test_activate_task_rejects_non_planned_tasks_without_writing(self):
+        active = self.ledger.add_task("Already active")
+        self.ledger.activate_task(active["id"])
+        done = self.ledger.add_task("Already done")
+        self.ledger.complete_task(done["id"])
+
+        for title in (active["title"], done["title"]):
+            with self.subTest(title=title):
+                original = self.path.read_bytes()
+                result = agent.execute_tool({
+                    "tool": "activate_task", "input": title})
+
+                self.assertTrue(result.startswith("ERROR:"), result)
+                self.assertIn("Only planned tasks can be activated", result)
+                self.assertEqual(self.path.read_bytes(), original)
+                self.assertEqual(self.updates, [])
+
+    def test_lifecycle_tools_reject_missing_and_duplicate_titles_without_writing(self):
+        self.ledger.add_task("Existing")
+        for tool in ("focus_task", "activate_task"):
+            with self.subTest(tool=tool, match="missing"):
+                original = self.path.read_bytes()
+                result = agent.execute_tool({
+                    "tool": tool, "input": "Missing"})
+
+                self.assertTrue(result.startswith("ERROR:"), result)
+                self.assertIn("No task matches title: Missing", result)
+                self.assertEqual(self.path.read_bytes(), original)
+                self.assertEqual(self.updates, [])
+
+        self.ledger.add_task("Duplicate")
+        self.ledger.add_task("Duplicate")
+        for tool in ("focus_task", "activate_task"):
+            with self.subTest(tool=tool, match="duplicate"):
+                original = self.path.read_bytes()
+                result = agent.execute_tool({
+                    "tool": tool, "input": "Duplicate"})
+
+                self.assertTrue(result.startswith("ERROR:"), result)
+                self.assertIn("Multiple tasks match title: Duplicate", result)
+                self.assertEqual(self.path.read_bytes(), original)
+                self.assertTrue(all(task["status"] == "planned"
+                                    for task in self.ledger.list_tasks()))
+                self.assertEqual(self.updates, [])
+
+    def assert_title_lookup_and_mutation_are_atomic(self, tool_name):
+        self.ledger.add_task("Target")
+        observed_lock = _ObservedLock()
+        self.ledger._lock = observed_lock
+        duplicate_attempted = threading.Event()
+        duplicate_done = threading.Event()
+        duplicate_won = []
+        duplicate_threads = []
+        errors = []
+        original = agent._task_id_by_title
+
+        def resolve(ledger, task_title):
+            task_id = original(ledger, task_title)
+
+            def insert_duplicate():
+                duplicate_attempted.set()
+                try:
+                    ledger.add_task("Target")
+                except Exception as exc:
+                    errors.append(exc)
+                finally:
+                    duplicate_done.set()
+
+            duplicate_thread = threading.Thread(target=insert_duplicate)
+            duplicate_threads.append(duplicate_thread)
+            duplicate_thread.start()
+            self.assertTrue(duplicate_attempted.wait(timeout=2))
+            if not observed_lock.held_by_current_thread():
+                self.assertTrue(duplicate_done.wait(timeout=2))
+            duplicate_won.append(duplicate_done.is_set())
+            return task_id
+
+        try:
+            with mock.patch.object(agent, "_task_id_by_title",
+                                   side_effect=resolve):
+                result = agent.execute_tool({
+                    "tool": tool_name, "input": "Target"})
+        finally:
+            for thread in duplicate_threads:
+                thread.join(timeout=2)
+
+        self.assertTrue(all(not thread.is_alive()
+                            for thread in duplicate_threads))
+        self.assertFalse(duplicate_won[0])
+        self.assertEqual(errors, [])
+        self.assertTrue(result.startswith(
+            "Focused task:" if tool_name == "focus_task"
+            else "Activated task:"), result)
+        self.assertEqual(self.updates, [None])
+
+    def test_focus_title_lookup_and_mutation_are_atomic(self):
+        self.assert_title_lookup_and_mutation_are_atomic("focus_task")
+
+    def test_activate_title_lookup_and_mutation_are_atomic(self):
+        self.assert_title_lookup_and_mutation_are_atomic("activate_task")
+
+    def test_lifecycle_storage_failures_roll_back_without_notifying(self):
+        self.ledger.add_task("Persisted task")
+        original = self.path.read_bytes()
+
+        for tool in ("focus_task", "activate_task"):
+            with self.subTest(tool=tool), \
+                    mock.patch.object(task_ledger.os, "replace",
+                                      side_effect=OSError("replace failed")):
+                result = agent.execute_tool({
+                    "tool": tool, "input": "Persisted task"})
+
+            self.assertEqual(result, "ERROR: replace failed")
+            self.assertEqual(self.path.read_bytes(), original)
+            self.assertIsNone(self.ledger.focused_task_id)
+            self.assertEqual(self.ledger.list_tasks()[0]["status"], "planned")
+            self.assertEqual(self.updates, [])
+            self.assertEqual(
+                list(self.path.parent.glob("task_ledger.json.*.tmp")), [])
+
+    def test_lifecycle_batch_mutations_execute_sequentially(self):
+        first = self.ledger.add_task("First")
+        second = self.ledger.add_task("Second")
+
+        outputs, rejection = agent.run_read_only_batch([
+            {"tool": "activate_task", "input": "Second"},
+            {"tool": "focus_task", "input": "First"},
+        ])
+
+        self.assertIsNone(rejection)
+        self.assertEqual(outputs, [
+            "Activated task: Second [active]",
+            "Focused task: First [planned]",
+        ])
+        tasks = {task["id"]: task for task in self.ledger.list_tasks()}
+        self.assertEqual(tasks[first["id"]]["status"], "planned")
+        self.assertEqual(tasks[second["id"]]["status"], "active")
+        self.assertEqual(self.ledger.focused_task_id, first["id"])
+        self.assertEqual(self.updates, [None, None])
 
     def test_list_tasks_reports_statuses_without_notifying(self):
         planned = self.ledger.add_task("Planned")
@@ -133,16 +346,22 @@ class TaskToolTests(unittest.TestCase):
     def test_invalid_inputs_are_rejected_before_the_ledger_is_touched(self):
         with mock.patch.object(agent, "add_task") as add, \
                 mock.patch.object(agent, "complete_task") as complete, \
+                mock.patch.object(agent, "focus_task", create=True) as focus, \
+                mock.patch.object(agent, "activate_task", create=True) as activate, \
                 mock.patch.object(agent, "list_tasks") as listed:
             for tool, value in (
                     ("add_task", ""), ("add_task", "x" * 201),
-                    ("complete_task", None), ("list_tasks", "ignored")):
+                    ("complete_task", None), ("list_tasks", "ignored"),
+                    ("focus_task", ""), ("focus_task", "x" * 201),
+                    ("activate_task", None), ("activate_task", 1)):
                 with self.subTest(tool=tool, value=value):
                     result = agent.execute_tool({"tool": tool, "input": value})
                     self.assertTrue(result.startswith("ERROR: Invalid input"), result)
 
         add.assert_not_called()
         complete.assert_not_called()
+        focus.assert_not_called()
+        activate.assert_not_called()
         listed.assert_not_called()
         self.assertFalse(self.path.exists())
 
@@ -245,19 +464,30 @@ class TaskToolTests(unittest.TestCase):
         self.assertFalse(default_path.exists())
 
     def test_group_chat_cannot_mutate_the_personal_ledger(self):
-        with mock.patch.object(agent, "GROUP_MODE", True):
-            result = agent.execute_tool({
-                "tool": "add_task", "input": "Group task"})
+        self.ledger.add_task("Personal task")
+        original = self.path.read_bytes()
 
-        self.assertTrue(result.startswith("ERROR:"), result)
-        self.assertIn("disabled in group chats", result)
-        self.assertFalse(self.path.exists())
+        with mock.patch.object(agent, "GROUP_MODE", True):
+            for tool, value in (
+                    ("add_task", "Group task"),
+                    ("activate_task", "Personal task"),
+                    ("focus_task", "Personal task")):
+                with self.subTest(tool=tool):
+                    result = agent.execute_tool({
+                        "tool": tool, "input": value})
+
+                    self.assertTrue(result.startswith("ERROR:"), result)
+                    self.assertIn("disabled in group chats", result)
+
+        self.assertEqual(self.path.read_bytes(), original)
         self.assertEqual(self.updates, [])
 
-    def test_chat_loop_can_add_list_and_complete_through_real_dispatch(self):
+    def test_chat_loop_runs_the_full_lifecycle_through_real_dispatch(self):
         steps = iter([
             ({"tool": "add_task", "input": "Ship chat integration"}, None),
             ({"tool": "list_tasks", "input": ""}, None),
+            ({"tool": "activate_task", "input": "Ship chat integration"}, None),
+            ({"tool": "focus_task", "input": "Ship chat integration"}, None),
             ({"tool": "complete_task", "input": "Ship chat integration"}, None),
             ({"tool": "chat", "input": "The ledger is updated."}, None),
         ])
@@ -278,20 +508,27 @@ class TaskToolTests(unittest.TestCase):
                                   return_value=True), \
                 mock.patch("evals.record_trace"):
             step_log = agent.run_agent_turn(
-                "add, list, and complete a task called Ship chat integration",
+                "add, list, activate, focus, and complete a task called "
+                "Ship chat integration",
                 [], task_ledger_instance=self.ledger,
                 task_update_handler=self.record_update)
 
         self.assertEqual([call["tool"] for call in calls], [
-            "add_task", "list_tasks", "complete_task", "chat"])
+            "add_task", "list_tasks", "activate_task", "focus_task",
+            "complete_task", "chat"])
         text = "\n".join(step_log)
         self.assertIn("Added task: Ship chat integration [planned]", text)
         self.assertIn("[planned] Ship chat integration", text)
+        self.assertIn("Activated task: Ship chat integration [active]", text)
+        self.assertIn("Focused task: Ship chat integration [active]", text)
         self.assertIn("Completed task: Ship chat integration [done]", text)
-        self.assertEqual(self.ledger.list_tasks()[0]["status"], "done")
-        self.assertEqual(task_ledger.TaskLedger(self.path).list_tasks(),
-                         self.ledger.list_tasks())
-        self.assertEqual(self.updates, [None, None])
+        task = self.ledger.list_tasks()[0]
+        self.assertEqual(task["status"], "done")
+        self.assertEqual(self.ledger.focused_task_id, task["id"])
+        persisted = task_ledger.TaskLedger(self.path)
+        self.assertEqual(persisted.list_tasks(), self.ledger.list_tasks())
+        self.assertEqual(persisted.focused_task_id, task["id"])
+        self.assertEqual(self.updates, [None, None, None, None])
         self.assertEqual(agent._current_task_runtime(), (None, None))
 
     def test_a_turn_exception_clears_the_task_runtime(self):
