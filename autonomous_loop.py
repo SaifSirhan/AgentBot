@@ -7,6 +7,7 @@ import os
 import tempfile
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextvars import copy_context
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -678,7 +679,8 @@ class AutonomousLoop:
                 if batch_mode == BATCH_PARALLEL:
                     with ThreadPoolExecutor(max_workers=3) as pool:
                         futures = [
-                            (item, pool.submit(self._execute_batch_item, item))
+                            (item, pool.submit(
+                                copy_context().run, self._execute_batch_item, item))
                             for item in batch
                         ]
                         for item, future in futures:

@@ -2,6 +2,7 @@
 
 Run: python -m unittest tests.test_tool_registry -v
 """
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -103,7 +104,7 @@ class ToolRegistryTests(unittest.TestCase):
         self.assertIn("zeta", text)
         self.assertIn("write", text)
         self.assertIn("9s", text)
-        self.assertIn('{"type": "string"}', text)
+        self.assertIn('{"type":"string"}', text)
 
     def test_duplicate_names_are_rejected(self):
         registry = ToolRegistry()
@@ -145,6 +146,9 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         "musicapp_control",
         "kali_task",
         "kali_scope",
+        "add_task",
+        "complete_task",
+        "list_tasks",
     }
 
     def setUp(self):
@@ -164,6 +168,57 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
 
     def test_the_core_tools_are_registered(self):
         self.assertEqual(set(self.agent.TOOL_REGISTRY.names), self.CORE_TOOLS)
+
+    def test_task_tools_have_native_string_schemas_and_mutation_effects(self):
+        registry = self.agent.TOOL_REGISTRY
+        add = registry.get("add_task")
+        complete = registry.get("complete_task")
+        listed = registry.get("list_tasks")
+
+        self.assertEqual(add.input_schema, {
+            "type": "string", "minLength": 1, "maxLength": 200,
+        })
+        self.assertEqual(complete.input_schema, add.input_schema)
+        self.assertEqual(listed.input_schema, {
+            "type": "string", "maxLength": 0,
+        })
+        self.assertEqual(add.effect_class, "write")
+        self.assertEqual(complete.effect_class, "write")
+        self.assertEqual(listed.effect_class, "read_only")
+        add.validate("Ship chat integration")
+        complete.validate("Ship chat integration")
+        listed.validate("")
+        for spec in (add, complete):
+            with self.subTest(tool=spec.name):
+                for value in ("", "x" * 201, None, 1):
+                    with self.assertRaises(InputValidationError):
+                        spec.validate(value)
+        with self.assertRaises(InputValidationError):
+            listed.validate("ignored")
+
+    def test_task_tool_descriptions_are_in_the_prompt_catalog(self):
+        for name in ("add_task", "complete_task", "list_tasks"):
+            with self.subTest(tool=name):
+                self.assertIn(name, self.agent.TOOL_DESCRIPTIONS)
+
+    def test_task_mutations_force_sequential_batches_but_listing_is_parallel(self):
+        from tool_registry import (
+            BATCH_PARALLEL,
+            BATCH_SEQUENTIAL,
+            batch_execution_mode,
+        )
+
+        registry = self.agent.TOOL_REGISTRY
+        for name in ("add_task", "complete_task"):
+            with self.subTest(tool=name):
+                mode, rejection = batch_execution_mode(
+                    ["read_file", name], registry)
+                self.assertIsNone(rejection)
+                self.assertEqual(mode, BATCH_SEQUENTIAL)
+        mode, rejection = batch_execution_mode(
+            ["read_file", "list_tasks"], registry)
+        self.assertIsNone(rejection)
+        self.assertEqual(mode, BATCH_PARALLEL)
 
     def test_set_volume_requires_an_integer_from_0_to_100(self):
         spec = self.agent.TOOL_REGISTRY.get("set_volume")
@@ -491,11 +546,29 @@ class PromptCatalogIntegrationTests(unittest.TestCase):
             line for line in prompt.splitlines()
             if line.startswith(f"- {name}:"))
 
+    def schema_for(self, prompt, name):
+        line = self.line_for(prompt, name)
+        return json.loads(line.split(" input: ", 1)[1])
+
     def test_execute_python_prompt_line_includes_the_registry_schema(self):
         result = self.route("use execute_python to run this")
-        line = self.line_for(result.system_prompt, "execute_python")
-        self.assertIn('"minLength": 1', line)
-        self.assertIn('"type": "string"', line)
+        schema = self.schema_for(result.system_prompt, "execute_python")
+        self.assertEqual(schema["minLength"], 1)
+        self.assertEqual(schema["type"], "string")
+
+    def test_task_tools_route_with_descriptions_and_registry_schemas(self):
+        result = self.route(
+            "add, list, and complete tasks in my task ledger")
+
+        self.assertIn("- add_task:", result.system_prompt)
+        self.assertIn("- complete_task:", result.system_prompt)
+        self.assertIn("- list_tasks:", result.system_prompt)
+        self.assertIn("persistent task", self.line_for(
+            result.system_prompt, "add_task"))
+        self.assertIn("exact title", self.line_for(
+            result.system_prompt, "complete_task"))
+        self.assertEqual(self.schema_for(
+            result.system_prompt, "list_tasks")["maxLength"], 0)
 
     def test_unregistered_tools_keep_their_old_description(self):
         result = self.route("use make_folder to create a folder")
@@ -503,11 +576,22 @@ class PromptCatalogIntegrationTests(unittest.TestCase):
         self.assertNotIn("input:", line)
         self.assertIn("Create a folder.", line)
 
+    def test_normal_route_stays_within_the_4100_token_budget(self):
+        self.agent._clear_turn_route()
+        self.agent._clear_copilot_runtime()
+        self.addCleanup(self.agent._clear_turn_route)
+        self.addCleanup(self.agent._clear_copilot_runtime)
+
+        prompt, _selected = self.agent._route_prompt("hello")
+
+        self.assertLessEqual(len(prompt) / 4, 4100)
+
     def test_agent_route_prompt_uses_the_registry_and_stays_in_budget(self):
         prompt, _selected = self.agent._route_prompt(
             "use execute_python to write a python script")
         self.assertIn("- execute_python:", prompt)
-        self.assertIn('"type": "string"', prompt)
+        self.assertEqual(self.schema_for(prompt, "execute_python")["type"],
+                         "string")
         self.assertLessEqual(
             len(prompt) // 4, self.agent.MAX_PROMPT_TOKENS)
 

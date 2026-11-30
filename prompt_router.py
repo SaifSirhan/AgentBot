@@ -312,12 +312,11 @@ def build_dynamic_prompt(
     sections = [CORE_RULES]
     sections.extend(RULES[group] for group in sorted(active_groups))
     if selected:
-        sections.append("Available tools:")
-        sections.extend(
+        sections.append("Available tools:\n" + "\n".join(
             f"- {tool.name}: "
             f"{registry_descriptions.get(tool.name, tool.description)}"
             for tool in selected
-        )
+        ))
     else:
         sections.append(
             "No relevant tools are exposed. Answer without tools when "

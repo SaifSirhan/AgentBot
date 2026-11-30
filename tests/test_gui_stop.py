@@ -33,17 +33,19 @@ class _FakeWorker:
 
     def __init__(self, user_input, history, attached_paths=None,
                  stop_event=None, persist_history=True,
-                 copilot_approval_handler=None):
+                 copilot_approval_handler=None, task_ledger=None):
         self.user_input = user_input
         self.history = history
         self.attached_paths = list(attached_paths or [])
         self._stop_event = stop_event
         self.persist_history = persist_history
         self.copilot_approval_handler = copilot_approval_handler
+        self.task_ledger = task_ledger
         self.started = False
         self.completed = _FakeSignal()
         self.failed = _FakeSignal()
         self.step = _FakeSignal()
+        self.ledger_updated = _FakeSignal()
         _FakeWorker.last = self
 
     def start(self):
@@ -56,10 +58,13 @@ class _FakeAgent:
         self.saved = None
 
     def run_agent_turn(self, text, history, on_step=None, stop_event=None,
-                       copilot_approval_handler=None):
+                       copilot_approval_handler=None,
+                       task_ledger_instance=None, task_update_handler=None):
         self.received = {
             "text": text, "history": history, "stop_event": stop_event,
-            "approval_handler": copilot_approval_handler}
+            "approval_handler": copilot_approval_handler,
+            "task_ledger": task_ledger_instance,
+            "task_update_handler": task_update_handler}
         return ["Done: ok"]
 
     def save_conversation_history(self, history):
@@ -172,6 +177,7 @@ class GuiStopTests(unittest.TestCase):
         self.assertIs(
             worker.copilot_approval_handler, self.window._copilot_bridge)
         self.assertIsNotNone(worker.copilot_approval_handler)
+        self.assertIs(worker.task_ledger, self.window.task_ledger)
         self.assertTrue(worker.started)
 
         self.window._end_turn()

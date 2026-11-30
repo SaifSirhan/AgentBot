@@ -930,10 +930,11 @@ class AgentWorker(QObject):
     completed = Signal(object)   # (final_message, step_log)
     failed = Signal(str)         # error text
     step = Signal(str)           # one raw step_log line, live
+    ledger_updated = Signal()
 
     def __init__(self, user_input, conversation_history, attached_paths=None,
                  stop_event=None, persist_history=True,
-                 copilot_approval_handler=None):
+                 copilot_approval_handler=None, task_ledger=None):
         super().__init__()
         self._user_input = user_input
         self._history = (conversation_history if persist_history
@@ -942,6 +943,7 @@ class AgentWorker(QObject):
         self._stop_event = stop_event
         self._persist_history = persist_history
         self._copilot_approval_handler = copilot_approval_handler
+        self._task_ledger = task_ledger
 
     def start(self):
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -968,7 +970,9 @@ class AgentWorker(QObject):
                 step_log = agent.run_agent_turn(
                     effective_input, self._history, on_step=self.step.emit,
                     stop_event=self._stop_event,
-                    copilot_approval_handler=self._copilot_approval_handler)
+                    copilot_approval_handler=self._copilot_approval_handler,
+                    task_ledger_instance=self._task_ledger,
+                    task_update_handler=self.ledger_updated.emit)
         except Exception as e:
             self.failed.emit(f"⚠️ Agent error: {e}")
             return
@@ -4676,7 +4680,7 @@ class AgentWindow(QMainWindow):
     _spontaneous_message = Signal(str)    # proactive observation (worker thread)
     _spontaneous_finished = Signal()      # worker done; clear the busy flag
     _preload_ready = Signal(str)          # a heavy module finished importing
-    task_ledger_changed = Signal(object)  # shared Chat/TaskWorkspace ledger state
+    ledger_updated = Signal(object)  # shared Chat/TaskWorkspace ledger state
 
     def __init__(self, task_ledger_path=None):
         super().__init__()
@@ -4805,6 +4809,7 @@ class AgentWindow(QMainWindow):
         self._task_ledger_path = task_ledger_path
         self.task_ledger = None
         self._task_ledger_error = ""
+        self._task_ledger_action_error = ""
         self._task_ledger_card = None
 
         # Conversation history is filled after agent.py imports in the
@@ -4908,7 +4913,7 @@ class AgentWindow(QMainWindow):
         self.task_workspace = TaskWorkspace()
         self.task_workspace.focus_requested.connect(
             self._on_task_focus_requested)
-        self.task_ledger_changed.connect(
+        self.ledger_updated.connect(
             self.task_workspace.set_ledger_state)
         conversation_layout.addWidget(self.page_stack, 1)
         conversation_layout.addWidget(self.task_workspace)
@@ -5822,10 +5827,12 @@ class AgentWindow(QMainWindow):
             stop_event=self._stop_event,
             persist_history=persist_history,
             copilot_approval_handler=bridge,
+            task_ledger=self.task_ledger,
         )
         self._worker.completed.connect(self._on_turn_completed)
         self._worker.failed.connect(self._on_turn_failed)
         self._worker.step.connect(self._on_worker_step)
+        self._worker.ledger_updated.connect(self._on_worker_ledger_updated)
         self._worker.start()
 
     def _on_worker_step(self, line):
@@ -6839,33 +6846,46 @@ class AgentWindow(QMainWindow):
         try:
             self.task_ledger = task_ledger.TaskLedger(self._task_ledger_path)
             self._task_ledger_error = ""
+            self._task_ledger_action_error = ""
         except task_ledger.TaskLedgerError as exc:
             self.task_ledger = None
             self._task_ledger_error = str(exc)
         self._refresh_task_ledger()
 
-    def _refresh_task_ledger(self):
+    def _refresh_task_ledger(self, *, clear_storage_error=False):
         if self.task_ledger is None:
             tasks = []
             focused_task_id = None
         else:
-            tasks = self.task_ledger.list_tasks()
-            focused_task_id = self.task_ledger.focused_task_id
-        self.task_ledger_changed.emit({
+            try:
+                tasks = self.task_ledger.list_tasks()
+                focused_task_id = self.task_ledger.focused_task_id
+            except task_ledger.TaskLedgerError as exc:
+                tasks = []
+                focused_task_id = None
+                self._task_ledger_error = (
+                    str(exc) or "Task ledger is unavailable.")
+            else:
+                if clear_storage_error:
+                    self._task_ledger_error = ""
+        self.ledger_updated.emit({
             "tasks": tasks,
             "focused_task_id": focused_task_id,
-            "error": self._task_ledger_error,
+            "error": self._task_ledger_error or self._task_ledger_action_error,
         })
+
+    def _on_worker_ledger_updated(self):
+        self._refresh_task_ledger(clear_storage_error=True)
 
     def _add_task_ledger_card(self):
         if self._task_ledger_card is not None:
-            self.task_ledger_changed.disconnect(
+            self.ledger_updated.disconnect(
                 self._task_ledger_card.set_ledger_state)
             self.chat.remove_message(self._task_ledger_card)
         card = TaskLedgerCard()
         card.focus_requested.connect(self._on_task_focus_requested)
         card.action_requested.connect(self._on_task_action_requested)
-        self.task_ledger_changed.connect(card.set_ledger_state)
+        self.ledger_updated.connect(card.set_ledger_state)
         self.chat.add_message(card, fade=False)
         self._task_ledger_card = card
         self._refresh_task_ledger()
@@ -6905,11 +6925,18 @@ class AgentWindow(QMainWindow):
                 self.task_ledger.delete_task(task_id)
             else:
                 raise ValueError(f"Unknown task action: {action}")
-        except (task_ledger.TaskLedgerError, OSError, ValueError, KeyError) as exc:
+        except (task_ledger.TaskLedgerError, OSError) as exc:
             self._task_ledger_error = str(exc) or "Task ledger update failed."
+            self._task_ledger_action_error = ""
+            self._refresh_task_ledger()
+            return
+        except (ValueError, KeyError) as exc:
+            self._task_ledger_action_error = (
+                str(exc) or "Task ledger update failed.")
             self._refresh_task_ledger()
             return
         self._task_ledger_error = ""
+        self._task_ledger_action_error = ""
         self._refresh_task_ledger()
 
     # ------------------------------------------------------------------
@@ -6940,7 +6967,7 @@ class AgentWindow(QMainWindow):
         except Exception:
             pass
         if self._task_ledger_card is not None:
-            self.task_ledger_changed.disconnect(
+            self.ledger_updated.disconnect(
                 self._task_ledger_card.set_ledger_state)
         self.chat.clear()
         self._task_ledger_card = None

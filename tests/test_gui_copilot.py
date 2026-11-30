@@ -31,12 +31,15 @@ class _FakeAgent:
         self.received = None
 
     def run_agent_turn(self, text, history, on_step=None, stop_event=None,
-                       copilot_approval_handler=None):
+                       copilot_approval_handler=None,
+                       task_ledger_instance=None, task_update_handler=None):
         self.received = {
             "text": text,
             "history": history,
             "stop_event": stop_event,
             "approval_handler": copilot_approval_handler,
+            "task_ledger": task_ledger_instance,
+            "task_update_handler": task_update_handler,
         }
         if on_step is not None:
             on_step("Copilot: Performing step 2…")

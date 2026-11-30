@@ -17,6 +17,14 @@ TASK_KEYS = frozenset({
     "id", "title", "status", "created_at", "updated_at", "completed_at",
 })
 MAX_TITLE_LENGTH = 200
+_PATH_LOCKS = {}
+_PATH_LOCKS_GUARD = threading.Lock()
+
+
+def _lock_for_path(path):
+    key = os.path.normcase(str(path.resolve()))
+    with _PATH_LOCKS_GUARD:
+        return _PATH_LOCKS.setdefault(key, threading.RLock())
 
 
 class TaskLedgerError(Exception):
@@ -53,18 +61,21 @@ class TaskLedger:
         self.path = Path(
             path if path is not None else _cfg.memory_path("task_ledger.json")
         )
-        self._lock = threading.RLock()
+        self._lock = _lock_for_path(self.path)
         self._tasks = []
         self._focused_task_id = None
-        self._load()
+        with self._lock:
+            self._load()
 
     @property
     def focused_task_id(self):
         with self._lock:
+            self._load()
             return self._focused_task_id
 
     def list_tasks(self):
         with self._lock:
+            self._load()
             return copy.deepcopy(self._tasks)
 
     def add_task(self, title):
@@ -79,11 +90,13 @@ class TaskLedger:
             "completed_at": None,
         }
         with self._lock:
+            self._load()
             self._commit(self._tasks + [task], self._focused_task_id)
         return copy.deepcopy(task)
 
     def focus_task(self, task_id):
         with self._lock:
+            self._load()
             self._find(task_id)
             self._commit(self._tasks, task_id)
             return copy.deepcopy(self._find(task_id))
@@ -91,6 +104,7 @@ class TaskLedger:
     def activate_task(self, task_id):
         now = _utc_now()
         with self._lock:
+            self._load()
             task = self._find(task_id)
             if task["status"] != "planned":
                 raise ValueError("Only planned tasks can be activated")
@@ -110,6 +124,7 @@ class TaskLedger:
     def complete_task(self, task_id):
         now = _utc_now()
         with self._lock:
+            self._load()
             task = self._find(task_id)
             if task["status"] == "done":
                 raise ValueError("Task is already complete")
@@ -124,9 +139,21 @@ class TaskLedger:
             self._commit(tasks, self._focused_task_id)
             return copy.deepcopy(self._find(task_id))
 
+    def complete_task_by_title(self, task_title):
+        title = _normalize_title(task_title)
+        with self._lock:
+            self._load()
+            matches = [task for task in self._tasks if task["title"] == title]
+            if not matches:
+                raise ValueError(f"No task matches title: {title}")
+            if len(matches) > 1:
+                raise ValueError(f"Multiple tasks match title: {title}")
+            return self.complete_task(matches[0]["id"])
+
     def reopen_task(self, task_id):
         now = _utc_now()
         with self._lock:
+            self._load()
             task = self._find(task_id)
             if task["status"] != "done":
                 raise ValueError("Only completed tasks can be reopened")
@@ -143,6 +170,7 @@ class TaskLedger:
 
     def delete_task(self, task_id):
         with self._lock:
+            self._load()
             self._find(task_id)
             tasks = [task for task in self._tasks if task["id"] != task_id]
             focused = self._focused_task_id
@@ -165,6 +193,8 @@ class TaskLedger:
         try:
             raw = self.path.read_text(encoding="utf-8")
         except FileNotFoundError:
+            self._tasks = []
+            self._focused_task_id = None
             return
         except (OSError, UnicodeError) as exc:
             raise TaskLedgerError(f"Could not read task ledger: {exc}") from exc

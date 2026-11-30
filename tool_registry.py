@@ -199,7 +199,8 @@ class ToolSpec:
 
     def catalog_description(self) -> str:
         """Schema-bearing description shared by the prompt and catalog."""
-        schema = json.dumps(self.input_schema, sort_keys=True)
+        schema = json.dumps(
+            self.input_schema, sort_keys=True, separators=(",", ":"))
         return (f"[{self.effect_class}, {self.timeout}s] "
                 f"{self.description} input: {schema}")
 

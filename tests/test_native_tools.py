@@ -252,6 +252,23 @@ class TranscriptTests(unittest.TestCase):
 class RealRegistrySchemaTests(unittest.TestCase):
     """Every advertisable tool must present a schema the API can enforce."""
 
+    def test_task_tools_advertise_one_enforceable_input_argument(self):
+        import agent
+
+        specs = native_tools.build_specs(
+            ["add_task", "complete_task", "list_tasks"],
+            agent.TOOL_REGISTRY, agent._router_tool_description)
+        by_name = {spec["function"]["name"]: spec["function"]["parameters"]
+                   for spec in specs}
+        for name in ("add_task", "complete_task"):
+            with self.subTest(tool=name):
+                params = by_name[name]
+                self.assertEqual(params["required"], ["input"])
+                self.assertEqual(params["properties"]["input"]["minLength"], 1)
+                self.assertEqual(params["properties"]["input"]["maxLength"], 200)
+        self.assertEqual(by_name["list_tasks"]["properties"]["input"]["maxLength"],
+                         0)
+
     def test_every_tool_advertises_a_valid_object_schema(self):
         import agent
         specs = native_tools.build_specs(

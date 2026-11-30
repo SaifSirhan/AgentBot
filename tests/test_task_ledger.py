@@ -6,6 +6,7 @@ import datetime
 import json
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -61,6 +62,46 @@ class TaskLedgerTests(unittest.TestCase):
         self.assertNotEqual(first["id"], second["id"])
         self.assertEqual(ledger.list_tasks(), [first, second])
 
+    def test_stale_instances_do_not_overwrite_each_others_tasks(self):
+        first = self.load()
+        second = self.load()
+
+        first.add_task("First instance")
+        second.add_task("Second instance")
+        first.add_task("First instance again")
+
+        self.assertEqual(
+            [task["title"] for task in self.load().list_tasks()],
+            ["First instance", "Second instance", "First instance again"])
+
+    def test_concurrent_instances_serialize_writes_without_losing_tasks(self):
+        first = self.load()
+        second = self.load()
+        barrier = threading.Barrier(2)
+        errors = []
+
+        def add(ledger, title):
+            try:
+                barrier.wait(timeout=5)
+                ledger.add_task(title)
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [
+            threading.Thread(target=add, args=(first, "Thread one")),
+            threading.Thread(target=add, args=(second, "Thread two")),
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=5)
+
+        self.assertEqual(errors, [])
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+        self.assertEqual(
+            {task["title"] for task in self.load().list_tasks()},
+            {"Thread one", "Thread two"})
+
     def test_activating_one_task_returns_previous_active_to_planned(self):
         ledger = self.load()
         first = ledger.add_task("First task")
@@ -93,6 +134,55 @@ class TaskLedgerTests(unittest.TestCase):
         self.assertEqual(reopened["status"], "planned")
         self.assertIsNone(reopened["completed_at"])
         self.assertEqual(self.load().list_tasks(), [reopened])
+
+    def test_complete_task_by_normalized_title_persists(self):
+        ledger = self.load()
+        ledger.add_task("  Ship chat integration  ")
+        ledger.add_task("Keep this task")
+
+        completed = ledger.complete_task_by_title(" Ship   chat integration ")
+
+        self.assertEqual(completed["title"], "Ship chat integration")
+        self.assertEqual(completed["status"], "done")
+        self.assertIsNotNone(completed["completed_at"])
+        self.assertEqual(self.load().list_tasks(), ledger.list_tasks())
+
+    def test_complete_task_by_missing_title_does_not_write(self):
+        ledger = self.load()
+        ledger.add_task("Existing")
+        original = self.path.read_bytes()
+
+        with self.assertRaisesRegex(ValueError, "No task matches title"):
+            ledger.complete_task_by_title("Missing")
+
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(self.load().list_tasks(), ledger.list_tasks())
+
+    def test_complete_task_by_duplicate_title_fails_closed_without_writing(self):
+        ledger = self.load()
+        ledger.add_task("Duplicate")
+        ledger.add_task("Duplicate")
+        original = self.path.read_bytes()
+
+        with self.assertRaisesRegex(ValueError, "Multiple tasks match title"):
+            ledger.complete_task_by_title("Duplicate")
+
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertTrue(all(task["status"] == "planned"
+                            for task in self.load().list_tasks()))
+
+    def test_complete_task_by_title_is_case_sensitive_and_rejects_done_tasks(self):
+        ledger = self.load()
+        task = ledger.add_task("Ship")
+        ledger.complete_task(task["id"])
+        original = self.path.read_bytes()
+
+        with self.assertRaisesRegex(ValueError, "No task matches title"):
+            ledger.complete_task_by_title("ship")
+        with self.assertRaisesRegex(ValueError, "already complete"):
+            ledger.complete_task_by_title("Ship")
+
+        self.assertEqual(self.path.read_bytes(), original)
 
     def test_focus_is_independent_of_status_and_persists(self):
         ledger = self.load()

@@ -15,6 +15,7 @@ import urllib.parse
 import winsound
 import weather_news
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar, copy_context
 from bs4 import BeautifulSoup
 from pathlib import Path
 from PIL import ImageGrab
@@ -28,6 +29,7 @@ import pyautogui
 import watcher
 import gmail_tool
 import scheduler
+import task_ledger
 import memory
 import artifact_store
 import musicapp_bridge
@@ -949,8 +951,72 @@ def starts_new_task(user_request):
 MAX_PROMPT_TOKENS = 7800
 _ROUTED = _threading.local()
 _COPILOT = _threading.local()
+_TASK_LEDGER_UNSET = object()
+_TASK_LEDGER_UNAVAILABLE = object()
+_TASKS = ContextVar("agent_task_runtime", default=(None, None))
 _SCREEN_COPILOT_UNAVAILABLE = (
     "ERROR: Screen Copilot requires interactive approval and is unavailable.")
+
+
+def _set_task_runtime(ledger=_TASK_LEDGER_UNSET, update_handler=None):
+    if ledger is _TASK_LEDGER_UNSET:
+        ledger = None
+    elif ledger is None:
+        ledger = _TASK_LEDGER_UNAVAILABLE
+    _TASKS.set((ledger, update_handler))
+
+
+def _current_task_runtime():
+    return _TASKS.get()
+
+
+def _clear_task_runtime():
+    _TASKS.set((None, None))
+
+
+def _current_task_ledger():
+    ledger, _handler = _current_task_runtime()
+    if ledger is _TASK_LEDGER_UNAVAILABLE:
+        raise task_ledger.TaskLedgerError("Task ledger is unavailable.")
+    return ledger if ledger is not None else task_ledger.TaskLedger()
+
+
+def _notify_task_ledger_updated():
+    _ledger, handler = _current_task_runtime()
+    if callable(handler):
+        try:
+            handler()
+        except Exception:
+            pass
+
+
+def add_task(title):
+    try:
+        task = _current_task_ledger().add_task(title)
+    except (task_ledger.TaskLedgerError, OSError, ValueError) as exc:
+        return f"ERROR: {exc}"
+    _notify_task_ledger_updated()
+    return f"Added task: {task['title']} [{task['status']}]"
+
+
+def complete_task(task_title):
+    try:
+        task = _current_task_ledger().complete_task_by_title(task_title)
+    except (task_ledger.TaskLedgerError, OSError, ValueError) as exc:
+        return f"ERROR: {exc}"
+    _notify_task_ledger_updated()
+    return f"Completed task: {task['title']} [{task['status']}]"
+
+
+def list_tasks(_input=""):
+    try:
+        tasks = _current_task_ledger().list_tasks()
+    except (task_ledger.TaskLedgerError, OSError, ValueError) as exc:
+        return f"ERROR: {exc}"
+    if not tasks:
+        return "Task list is empty."
+    lines = [f"  * [{task['status']}] {task['title']}" for task in tasks]
+    return "Tasks:\n" + "\n".join(lines)
 
 
 def _set_copilot_runtime(approval_handler=None, progress_handler=None):
@@ -5012,6 +5078,7 @@ VALID_TOOLS = {
     "send_maps_url",
     "weather", "air_quality", "news", "describe_screen",
     "set_name", "current_time", "send_telegram_message",
+    "add_task", "complete_task", "list_tasks",
     "telegram_user_send", "telegram_user_delete", "telegram_user_edit", "send_image_telegram",
     "find_files", "move_files",
     "patch_file", "list_symbols", "repo_map",
@@ -6088,6 +6155,32 @@ def _build_tool_registry():
             func=_current_time_tool,
         ),
         ToolSpec(
+            name="add_task",
+            description="Add a persistent task by title.",
+            input_schema=_input_string(
+                min_length=1, max_length=task_ledger.MAX_TITLE_LENGTH),
+            effect_class="write",
+            timeout=10,
+            func=add_task,
+        ),
+        ToolSpec(
+            name="complete_task",
+            description="Complete a task by exact title; duplicates fail.",
+            input_schema=_input_string(
+                min_length=1, max_length=task_ledger.MAX_TITLE_LENGTH),
+            effect_class="write",
+            timeout=10,
+            func=complete_task,
+        ),
+        ToolSpec(
+            name="list_tasks",
+            description="List persistent tasks and statuses.",
+            input_schema=_input_string(max_length=0),
+            effect_class="read_only",
+            timeout=5,
+            func=list_tasks,
+        ),
+        ToolSpec(
             name="remember",
             description=(
                 "Save a lasting personal fact with provenance. Input: a fact "
@@ -6478,7 +6571,10 @@ def run_read_only_batch(actions):
     results = []
     if mode == BATCH_PARALLEL:
         with ThreadPoolExecutor(max_workers=3) as pool:
-            futures = [pool.submit(execute_tool, action) for action in actions]
+            futures = [
+                pool.submit(copy_context().run, execute_tool, action)
+                for action in actions
+            ]
             for future in futures:
                 try:
                     results.append(future.result())
@@ -7069,10 +7165,13 @@ def _run_read_only_event(user_input, on_step=None, stop_event=None):
 
 def run_agent_turn(user_input, conversation_history=None, on_step=None,
                    stop_event=None, *, read_only=False, group_mode=None,
-                   copilot_approval_handler=None):
+                   copilot_approval_handler=None,
+                   task_ledger_instance=_TASK_LEDGER_UNSET,
+                   task_update_handler=None):
     """Serialize a full turn, with cancellable waiting and scoped group context."""
     global GROUP_MODE
     _clear_copilot_runtime()
+    _clear_task_runtime()
 
     def cancelled():
         log = _StepLog(on_step)
@@ -7088,6 +7187,7 @@ def run_agent_turn(user_input, conversation_history=None, on_step=None,
     try:
         if stop_event is not None and stop_event.is_set():
             return cancelled()
+        _set_task_runtime(task_ledger_instance, task_update_handler)
         _set_copilot_runtime(
             approval_handler=copilot_approval_handler,
             progress_handler=on_step,
@@ -7107,6 +7207,7 @@ def run_agent_turn(user_input, conversation_history=None, on_step=None,
         _clear_stop_event()
         _clear_turn_route()
         _clear_copilot_runtime()
+        _clear_task_runtime()
         _TURN_LOCK.release()
 
 

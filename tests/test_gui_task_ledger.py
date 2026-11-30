@@ -5,6 +5,7 @@ Run: python -m unittest tests.test_gui_task_ledger -v
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -94,11 +95,116 @@ class TaskLedgerGuiTests(unittest.TestCase):
             "Ship the ledger" in button.text()
             for button in window.task_workspace.ledger_buttons))
 
+    def test_main_turn_worker_receives_the_shared_ledger(self):
+        window = self.open_window()
+        worker = mock.Mock()
+
+        with mock.patch.object(g, "AgentWorker", return_value=worker) as factory, \
+                mock.patch.object(window, "_reset_task_context_if_new"):
+            window._start_agent_turn("Add a task", persist_history=False)
+
+        self.assertIs(factory.call_args.kwargs["task_ledger"], window.task_ledger)
+        worker.ledger_updated.connect.assert_called_once_with(
+            window._on_worker_ledger_updated)
+        window._end_turn()
+
+    def test_worker_thread_update_refreshes_card_and_workspace_on_gui_thread(self):
+        window = self.open_window()
+        card = self.card()
+        callback_threads = []
+
+        class FakeAgent:
+            def run_agent_turn(self, text, history, on_step=None,
+                               stop_event=None, copilot_approval_handler=None,
+                               task_ledger_instance=None,
+                               task_update_handler=None):
+                task_ledger_instance.add_task("Added by agent")
+                callback_threads.append(threading.get_ident())
+                task_update_handler()
+                return ["Done"]
+
+            def save_conversation_history(self, history):
+                pass
+
+        fake_agent = FakeAgent()
+        refresh_threads = []
+        original_refresh = window._refresh_task_ledger
+
+        def refresh_on_qt_thread():
+            refresh_threads.append(threading.get_ident())
+            original_refresh()
+
+        worker = g.AgentWorker(
+            "Add a task", [], stop_event=threading.Event(),
+            persist_history=False, task_ledger=window.task_ledger)
+        worker.ledger_updated.connect(refresh_on_qt_thread)
+        spy = QSignalSpy(window.ledger_updated)
+        with mock.patch.object(g, "get_agent", return_value=fake_agent):
+            worker.start()
+            worker._thread.join(timeout=5)
+        self.assertFalse(worker._thread.is_alive())
+        self.app.processEvents()
+
+        self.assertEqual(callback_threads, [worker._thread.ident])
+        self.assertNotEqual(callback_threads[0], threading.get_ident())
+        self.assertEqual(refresh_threads, [threading.get_ident()])
+        self.assertGreaterEqual(spy.count(), 1)
+        self.assertIn("1 open", card.summary_label.text())
+        self.assertIn("1 open", window.task_workspace.ledger_summary.text())
+        self.assertTrue(any(
+            "Added by agent" in button.text()
+            for button in window.task_workspace.ledger_buttons))
+        self.assertEqual(window.task_ledger.list_tasks()[0]["title"],
+                         "Added by agent")
+
+    def test_cancelled_worker_mutation_still_refreshes_the_current_chat(self):
+        window = self.open_window()
+        mutation_started = threading.Event()
+        allow_mutation = threading.Event()
+        mutation_finished = threading.Event()
+
+        class FakeAgent:
+            def run_agent_turn(self, text, history, on_step=None,
+                               stop_event=None, copilot_approval_handler=None,
+                               task_ledger_instance=None,
+                               task_update_handler=None):
+                mutation_started.set()
+                if not allow_mutation.wait(timeout=5):
+                    raise TimeoutError("GUI test did not release the mutation")
+                task_ledger_instance.add_task("Persisted during cancellation")
+                task_update_handler()
+                mutation_finished.set()
+                return ["Done"]
+
+            def save_conversation_history(self, history):
+                pass
+
+        with mock.patch.object(g, "get_agent", return_value=FakeAgent()):
+            window._start_agent_turn("Add a task", persist_history=False)
+            worker = window._worker
+            try:
+                self.assertTrue(mutation_started.wait(timeout=5))
+                window.new_chat()
+                allow_mutation.set()
+                self.assertTrue(mutation_finished.wait(timeout=5))
+                worker._thread.join(timeout=5)
+            finally:
+                allow_mutation.set()
+                if worker._thread.is_alive():
+                    worker._thread.join(timeout=5)
+        self.app.processEvents()
+
+        self.assertFalse(worker._thread.is_alive())
+        self.assertEqual(window.task_ledger.list_tasks()[0]["title"],
+                         "Persisted during cancellation")
+        self.assertIn("1 open", self.card().summary_label.text())
+        self.assertIn("1 open", window.task_workspace.ledger_summary.text())
+
     def test_workspace_click_emits_qt_signal_and_updates_chat_focus(self):
         window = self.open_window()
         first = self.add_task("First")
         second = self.add_task("Second")
-        spy = QSignalSpy(window.task_ledger_changed)
+        spy = QSignalSpy(window.ledger_updated)
         button = self.button_with(
             window.task_workspace.ledger_buttons, task_id=second["id"])
 
@@ -209,7 +315,7 @@ class TaskLedgerGuiTests(unittest.TestCase):
         window = self.open_window()
 
         def receiver_count():
-            return window.receivers("2task_ledger_changed(PyObject)")
+            return window.receivers("2ledger_updated(PyObject)")
 
         initial = receiver_count()
         for _ in range(3):
@@ -230,6 +336,60 @@ class TaskLedgerGuiTests(unittest.TestCase):
 
         self.assertEqual(len(window.task_workspace.ledger_buttons), 2)
         self.assertIn("3 open", window.task_workspace.ledger_summary.text())
+
+    def test_corruption_after_startup_is_rendered_without_escaping_refresh(self):
+        window = self.open_window()
+        self.add_task("Before corruption")
+        original = b'{"version": 1, "tasks": ['
+        self.path.write_bytes(original)
+        spy = QSignalSpy(window.ledger_updated)
+
+        try:
+            window._refresh_task_ledger()
+            window._on_task_action_requested("focus", "missing")
+        except g.task_ledger.TaskLedgerError as exc:
+            self.fail(f"Ledger refresh escaped the Qt slot: {exc}")
+
+        state = spy.at(spy.count() - 1)[0]
+        self.assertEqual(state["tasks"], [])
+        self.assertIsNone(state["focused_task_id"])
+        self.assertIn("invalid JSON", state["error"])
+        self.assertTrue(self.card().error_label.isVisible())
+        self.assertFalse(self.card().add_button.isEnabled())
+        self.assertIn("unavailable", window.task_workspace.ledger_summary.text())
+        self.assertEqual(self.path.read_bytes(), original)
+
+    def test_successful_refresh_recovers_after_storage_error(self):
+        window = self.open_window()
+        self.add_task("Recover me")
+        valid = self.path.read_bytes()
+        self.path.write_bytes(b'{"version": 1, "tasks": [')
+        window._refresh_task_ledger()
+        self.assertTrue(self.card().error_label.isVisible())
+        self.assertFalse(self.card().add_button.isEnabled())
+
+        self.path.write_bytes(valid)
+        window.task_ledger.add_task("Added after recovery")
+        window._on_worker_ledger_updated()
+
+        self.assertFalse(self.card().error_label.isVisible())
+        self.assertTrue(self.card().add_button.isEnabled())
+        self.assertIn("2 open", self.card().summary_label.text())
+        self.assertIn("2 open", window.task_workspace.ledger_summary.text())
+
+    def test_worker_refresh_preserves_manual_validation_error(self):
+        window = self.open_window()
+        task = self.add_task("Manual lifecycle")
+        window._on_task_action_requested("start", task["id"])
+        window._on_task_action_requested("start", task["id"])
+        self.assertIn("Only planned tasks", self.card().error_label.text())
+
+        window.task_ledger.add_task("Added by agent")
+        window._on_worker_ledger_updated()
+
+        self.assertIn("Only planned tasks", self.card().error_label.text())
+        self.assertTrue(self.card().error_label.isVisible())
+        self.assertFalse(self.card().add_button.isEnabled())
 
     def test_corrupt_ledger_is_visible_and_never_overwritten(self):
         original = b'{"version": 1, "tasks": ['
