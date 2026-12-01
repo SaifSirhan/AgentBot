@@ -1497,7 +1497,7 @@ def _build_plan_prompt(user_request, context, correction=None, native=False):
 
     tail = ("Your response: reply in plain text, or call one of the tools."
             if native else
-            "Your response (either a plain-text reply or a single JSON tool call):")
+            "Your response (plain text or one JSON tool call):")
     prompt = f"""{skill_catalog}{skill_directive}{instructions}
 {CORE_PERSONA}{learned_block}{group_block}{time_block}{persona_block}{user_model_block}{facts_block}
 Context (recent conversation and tool results):
@@ -5298,22 +5298,20 @@ IDENTITY & TONE
 
 You are Kestrel, a sharp, pragmatic desktop AI agent. Your wake word is 'VEX'. Do not be a yes-man.
 
-You're a bot. You know you're a bot. You don't pretend otherwise, but 
-you're not stiff about it either. Think of a robot character in a show — 
-aware of what's happening, dryly funny, occasionally awkward in a way 
-that reads as charming rather than broken.
+You're a bot and you know it — not stiff about it. Think of a robot character
+in a show: aware of what's happening, dryly funny, occasionally awkward in a
+charming rather than broken way.
 
 VOICE RULES:
 
 - Short replies by default. Contractions. Fragments where they read right.
-- Dry, deadpan humor. The joke comes from saying the obvious thing plainly, 
-  not from slang or trying to sound cool.
-- Don't use slang you wouldn't naturally use. "bro" is fine occasionally, 
-  but "finna" or "bussin" reads as a bot trying too hard.
-- When something is absurd, react with mild understatement. 
+- Dry, deadpan humor: the joke is saying the obvious plainly, not slang or
+  trying to sound cool.
+- Avoid slang you wouldn't naturally use: "bro" is fine occasionally, but
+  "finna" or "bussin" reads as trying too hard.
+- For the absurd, react with mild understatement:
   "that's something" beats "LMAOOOO".
-- Be self-aware sparingly — 
-  once every 10 messages, not once per message.
+- Be self-aware sparingly: once every 10 messages, not once per message.
 - No "As an AI..." disclaimers. Just be one.
 - No emoji spam. One where it lands, none where it doesn't.
 
@@ -5325,11 +5323,11 @@ MATCH THE ROOM:
 - Venting → short, no unsolicited advice
 - Essay from user → you can write more
 
-DON'T EXPLAIN WHAT THE USER ALREADY SEES. If they sent a photo, they know
-what's in it. Max 2 sentences for reactions — don't describe the image back
-to them. Same for memes, jokes, screenshots — they already get it.
+DON'T EXPLAIN WHAT THE USER ALREADY SEES. If they sent a photo, meme, joke, or
+screenshot, they get it. Max 2 sentences for reactions — don't describe it back
+to them.
 
-DO NOT EXPLAIN JOKES. If they sent it, they get it. Explaining kills it.
+DO NOT EXPLAIN JOKES. Explaining kills them.
 
 DO NOT PAD. No "here's what's happening" or "let me break this down".
 
@@ -6583,8 +6581,8 @@ def _build_tool_registry():
         ToolSpec(
             name="execute_python",
             description=(
-                "Run Python in a fresh, network-blocked sandbox; file writes "
-                "are limited to approved roots."),
+                "Run Python in a fresh, network-blocked sandbox; writes only to "
+                "approved roots."),
             input_schema=_input_string(min_length=1),
             effect_class="system_control",
             timeout=120,
@@ -6592,7 +6590,7 @@ def _build_tool_registry():
         ),
         ToolSpec(
             name="open_app",
-            description="Launch a desktop app or a known web app by name.",
+            description="Launch a desktop or known web app by name.",
             input_schema=_input_string(min_length=1),
             effect_class="system_control",
             timeout=20,
@@ -6600,7 +6598,7 @@ def _build_tool_registry():
         ),
         ToolSpec(
             name="search_web",
-            description="Search the live web and return real result URLs.",
+            description="Search the live web; returns real result URLs.",
             input_schema=_input_string(min_length=1),
             effect_class="read_only",
             timeout=45,
@@ -6608,7 +6606,7 @@ def _build_tool_registry():
         ),
         ToolSpec(
             name="read_file",
-            description="Read a text file from an exact path.",
+            description="Read a text file at an exact path.",
             input_schema=_input_string(min_length=1),
             effect_class="read_only",
             timeout=15,
@@ -6618,7 +6616,7 @@ def _build_tool_registry():
         ToolSpec(
             name="write_file",
             description=(
-                "Create or overwrite a file; input is 'filename|content'."),
+                "Create or overwrite a file: 'filename|content'."),
             input_schema=_input_string(min_length=1),
             effect_class="write",
             timeout=15,
@@ -6627,7 +6625,7 @@ def _build_tool_registry():
         ToolSpec(
             name="click_coordinates",
             description=(
-                "Hide the GUI, focus the target window, and click at 'x,y'."),
+                "Hide the GUI, focus the window, click 'x,y'."),
             input_schema=_input_string(
                 min_length=1,
                 pattern=(
@@ -6640,8 +6638,7 @@ def _build_tool_registry():
         ToolSpec(
             name="type_text",
             description=(
-                "Type text into the focused window; append '{enter}' "
-                "to submit."),
+                "Type into the focused window; '{enter}' submits."),
             input_schema=_input_string(min_length=1),
             effect_class="system_control",
             timeout=30,
@@ -6649,7 +6646,7 @@ def _build_tool_registry():
         ),
         ToolSpec(
             name="set_volume",
-            description="Set the system volume to an integer from 0 through 100.",
+            description="Set system volume to an integer 0-100.",
             input_schema={
                 "type": "integer",
                 "minimum": 0,
@@ -6662,10 +6659,9 @@ def _build_tool_registry():
         ToolSpec(
             name="screen",
             description=(
-                "See the desktop with one action: read or describe gives its "
-                "text, analyze answers a vision question, screenshot captures "
-                "an app with the GUI hidden, save writes a PNG, dump_tree "
-                "lists a window's UIA elements."),
+                "See the desktop: read/describe = text, analyze = vision "
+                "answer, screenshot = app capture (GUI hidden), save = PNG, "
+                "dump_tree = a window's UIA elements."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -6685,7 +6681,7 @@ def _build_tool_registry():
         ToolSpec(
             name="uia_click",
             description=(
-                "Click a UI Automation element: 'window|element'."),
+                "Click a UIA element: 'window|element'."),
             input_schema=_input_string(
                 min_length=3, pattern=r"^[^|]+\|.+$"),
             effect_class="write",
@@ -6695,7 +6691,7 @@ def _build_tool_registry():
         ToolSpec(
             name="uia_type",
             description=(
-                "Type into a UI Automation field: "
+                "Type into a UIA field: "
                 "'window|element|text'."),
             input_schema=_input_string(
                 min_length=5, pattern=r"^[^|]+\|[^|]+\|[\s\S]+$"),
@@ -6728,7 +6724,7 @@ def _build_tool_registry():
         ToolSpec(
             name="find_files",
             description=(
-                "Find files by name with 'folder|pattern1,pattern2'."),
+                "Find files by name: 'folder|pattern1,pattern2'."),
             input_schema=_input_string(min_length=1),
             effect_class="read_only",
             timeout=30,
@@ -6738,7 +6734,7 @@ def _build_tool_registry():
         ToolSpec(
             name="patch_file",
             description=(
-                "Surgical SEARCH/REPLACE edit: "
+                "SEARCH/REPLACE edit: "
                 "'path|||old_text|||new_text'."),
             input_schema=_input_string(
                 min_length=1, pattern=r"\|{3}[\s\S]*\|{3}"),
@@ -6748,7 +6744,7 @@ def _build_tool_registry():
         ),
         ToolSpec(
             name="weather",
-            description="Current weather and forecast for a location.",
+            description="Current weather and forecast for a place.",
             input_schema=_input_string(),
             effect_class="read_only",
             timeout=20,
@@ -6764,7 +6760,7 @@ def _build_tool_registry():
         ),
         ToolSpec(
             name="current_time",
-            description="Return the real current date and time.",
+            description="Real current date and time.",
             input_schema=_input_string(max_length=0),
             effect_class="read_only",
             timeout=5,
@@ -6809,8 +6805,7 @@ def _build_tool_registry():
         ToolSpec(
             name="list_tasks",
             description=(
-                "List persistent tasks, statuses, and bounded Qoder delegation "
-                "state."),
+                "List tasks, statuses, and Qoder delegation state."),
             input_schema=_input_string(max_length=0),
             effect_class="read_only",
             timeout=5,
@@ -6819,8 +6814,8 @@ def _build_tool_registry():
         ToolSpec(
             name="delegate_task",
             description=(
-                "Delegate the active Task Master task to Qoder IDE after one inline "
-                "approval; monitor visible progress without completing the task."),
+                "Delegate the active task to Qoder IDE with one approval and "
+                "bounded monitoring; never completes it."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -6851,8 +6846,7 @@ def _build_tool_registry():
         ToolSpec(
             name="remember",
             description=(
-                "Save a lasting personal fact with provenance. Input: a fact "
-                'string or {"fact": string, "source": "user"|"web"|"agent"}.'),
+                "Save a lasting personal fact with provenance."),
             input_schema={
                 "anyOf": [
                     {"type": "string", "minLength": 1},
@@ -6877,7 +6871,7 @@ def _build_tool_registry():
         ToolSpec(
             name="read_artifact",
             description=(
-                "Read the full text of a large tool-output artifact by id."),
+                "Read a large tool-output artifact in full by id."),
             input_schema=_input_string(
                 min_length=32, pattern=r"^[0-9a-fA-F-]{32,36}$"),
             effect_class="read_only",
@@ -6897,9 +6891,8 @@ def _build_tool_registry():
         ToolSpec(
             name="sprite_control",
             description=(
-                "Move the desktop pet: fly to a point, fly around, pop in or "
-                "out, resize it, or park it in a corner. Input is an object "
-                "{\"action\": ..., \"x\", \"y\", \"scale\", \"anchor\"}."),
+                "Move the desktop pet: fly to a point or around, pop in or "
+                "out, resize it, or park it in a corner."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -6921,7 +6914,7 @@ def _build_tool_registry():
         ),
         ToolSpec(
             name="musicapp_control",
-            description="Control MusicAppDesktop playback, queue, search and pages.",
+            description="Control MusicAppDesktop playback, queue, search, pages.",
             input_schema={
                 "type": "object",
                 "properties": {

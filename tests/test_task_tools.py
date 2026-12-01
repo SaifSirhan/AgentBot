@@ -601,9 +601,24 @@ class QoderDelegationToolTests(unittest.TestCase):
         import qoder_delegate as qd
 
         class FakeMonitor:
+            """Stands in for qoder_monitor.QoderMonitor with its exact shape.
+
+            The keyword-only tail is load-bearing: agent.py passes
+            `release_guard` and `kill_active` by keyword. A parameter missing
+            here used to raise TypeError inside agent.py's broad handler, which
+            degraded the delegation to `unobserved` and left this test failing
+            on a bare IndexError instead of the real defect.
+            """
+
             def __init__(self, ledger, task_id, goal, stop_event, capture,
-                         analyze, progress, release_guard=None):
+                         analyze, progress, release_guard=None, *,
+                         wait=None, monotonic=None, kill_active=None):
+                self.ledger = ledger
+                self.task_id = task_id
+                self.goal = goal
+                self.stop_event = stop_event
                 self.release_guard = release_guard
+                self.kill_active = kill_active
                 self.started = False
 
             def start(self):
@@ -619,15 +634,40 @@ class QoderDelegationToolTests(unittest.TestCase):
                                   return_value=qd.SUCCESS_MESSAGE), \
                 mock.patch("qoder_monitor.QoderMonitor", FakeMonitor):
             result = self.call()
-        self.addCleanup(self.monitors[0].release_guard)
+
+        import inspect
+        import os_control
+        import qoder_monitor as qm
+
         self.assertIn("Monitoring started", result)
+        # Fail loudly on the real cause: an unregistered monitor means agent.py
+        # swallowed a construction error, not that an assertion downstream is
+        # wrong.
+        self.assertEqual(
+            len(self.monitors), 1,
+            "QoderMonitor was never registered: agent.py swallowed its "
+            "construction error and marked the delegation unobserved")
+        monitor = self.monitors[0]
+        self.addCleanup(monitor.release_guard)
+        # Signature parity: if agent.py or QoderMonitor grows a parameter the
+        # fake does not accept, this names it instead of degrading silently.
+        self.assertEqual(
+            list(inspect.signature(FakeMonitor.__init__).parameters),
+            list(inspect.signature(qm.QoderMonitor.__init__).parameters))
         self.assertEqual(len(self.approvals), 1)
         self.assertEqual(self.approvals[0][1], 60)
         # Spec 7.2: a successful return means the prompt was submitted and
         # monitoring is active, so the record is `running` (not `starting`).
         self.assertEqual(self.ledger.get_delegation(self.task["id"])["status"],
                          "running")
-        self.assertTrue(self.monitors[0].started)
+        self.assertTrue(monitor.started)
+        # The kill probe must be the real host callable: agent.py reads it with
+        # getattr(_os_control_module(), "kill_switch_active", None), so identity
+        # proves a non-GUI abort path actually reaches the monitor.
+        self.assertIsNotNone(monitor.kill_active)
+        self.assertIs(monitor.kill_active, os_control.kill_switch_active)
+        self.assertIs(monitor.kill_active,
+                      agent._os_control_module().kill_switch_active)
         self.assertTrue(qd._task_delegation_is_active())
         self.assertEqual(self.ledger.list_tasks()[0]["status"], "active")
         raw = self.path.read_text(encoding="utf-8")
