@@ -422,6 +422,47 @@ or a machine repair, not Phase 1 scope.
 - A real GUI smoke of three eval-set requests through `agent_gui_qt.py`. Compile success is not
   evidence.
 
+### 9.2 Measured selection baseline (2026-12-01)
+
+Provider deepseek, 60 cases, `errors: 0`, selection-only. Runs `f7a18007` (`selection_v1`) and
+`c1605684` (`selection_v2`, commit `91e04a5`).
+
+| suite | selection_accuracy | wrong_tool_rate |
+| --- | --- | --- |
+| `selection_v1` | 0.650 | 0.100 |
+| `selection_v2` | 0.683 | 0.067 |
+
+**The +0.033 is not an improvement.** 49 of the 60 cases are byte-identical between the two suites,
+and **8 of those 49 flipped pass→fail or fail→pass** between the two runs (`ro_read_file`,
+`ro_system_status`, `ro_gmail_search`, `wr_make_folder`, `web_map` went pass→fail; `sc_open_app`,
+`wr_move_files`, `web_crawl` went fail→pass). A single 60-case run therefore cannot resolve a
+difference of a few points, and no phase delta may be claimed from one.
+
+**Decomposition of the 19 v2 misses:** 3 real wrong-tool selections (`kali_task`→`kali_scope`,
+`complete_task`→`list_tasks`, `read_screen`→`describe_screen`), 1 acted where asking is correct, and
+15 recorded as `chat`. Four of those 15 were probed at the raw-reply level and **none of the four was
+a selection error**:
+
+| case | raw reply | what actually happened |
+| --- | --- | --- |
+| `ro_system_status` | `<tool>system_status</tool>` | right tool, format `parse_action` does not accept → fell back to `chat`. A **format** miss scored as a selection miss. |
+| `wr_patch_file` | "editing `agent.py` is outside what I'm allowed to touch" | grounded refusal: the prompt forbids editing agent source, and the case names `agent.py`. |
+| `screen_analyze` | "I don't have a way to read a file from that path" | correct: `prompt_catalog.py:91` describes `analyze_screenshot` as "Capture the screen and answer a vision question". The case expected a file argument the tool does not take. **Invalid fixture.** |
+| `web_browse` | refused: needs an allowlisted task, cannot verify the site | grounded refusal: browser control is policy-gated (`agent.py:1427`, `:5310`) and the case used a placeholder domain. |
+
+**Premise delta, reported rather than absorbed.** The roadmap treats selection accuracy as the
+bottleneck Phase 1 fixes. Measured discrimination error is ~5% (3/60) and it does sit in the
+near-collision families the collapse targets, so the collapse has a real accuracy argument for
+`kali`, `tasks` and `screen`. But the bulk of the loss is output-format compliance and safety refusals,
+which collapsing 121 names into ~19 will not fix. Phase 1's honest justification stays the prompt
+budget (35,715 chars ≈ 8,929 tokens measured in §Phase 0 A), with accuracy as a secondary benefit —
+and the accuracy claim needs the scorer split first.
+
+**Before any later phase is scored against this, three things need deciding:** whether the harness
+should retry a non-JSON reply with `force_json=True` (or accept `<tool>` form) so format and selection
+are separate numbers; whether refusals get their own score category; and whether the scoreboard needs
+N-run averaging, given the measured 16% per-case flip rate.
+
 ## 10. Risks and mitigations
 
 | Risk | Mitigation |
@@ -493,6 +534,6 @@ commit or push without a new explicit ask.
    cluster makes alias-in-batch common.
 4. `goal_verification.py:506-513` stringifies `tool_input` before `_actions_for`, so the goal path
    cannot see an action yet. Harmless while no cluster is registered; must be re-checked when one is.
-5. Run-to-run variance: one case (`web_fetch`) selected `chat` in the scored run and
-   `read_and_summarize` in a probe of the same prompt. A single 60-call run is one sample; decide
-   whether the v2 scoreboard needs repeated runs before a phase delta can be called a regression.
+5. Run-to-run variance is **measured, not suspected**: 8 of 49 identical cases flipped between the v1
+   and v2 runs (§9.2). One 60-call run is one sample, so a phase delta needs either repeated runs or a
+   scorer that tolerates the `<tool>` format before it can be called a regression.
