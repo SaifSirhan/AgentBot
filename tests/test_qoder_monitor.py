@@ -28,6 +28,18 @@ class FakeClock:
         return False
 
 
+_CAPTURE_PATHS = []
+
+
+def temp_capture():
+    """Capture stub that never touches the screen; its files are tracked."""
+    handle, name = tempfile.mkstemp(suffix=".png")
+    os.close(handle)
+    path = Path(name)
+    _CAPTURE_PATHS.append(path)
+    return str(path)
+
+
 class QoderMonitorTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -43,6 +55,14 @@ class QoderMonitorTests(unittest.TestCase):
         self.stop = threading.Event()
         self.progress = []
         self.paths = []
+        _CAPTURE_PATHS.clear()
+        self.addCleanup(self._remove_capture_files)
+
+    @staticmethod
+    def _remove_capture_files():
+        for path in _CAPTURE_PATHS:
+            path.unlink(missing_ok=True)
+        _CAPTURE_PATHS.clear()
 
     def run_monitor(self, analyses, *, capture_error=None, progress=None):
         def capture():
@@ -147,6 +167,91 @@ class QoderMonitorTests(unittest.TestCase):
                          "completed")
 
     # -- failure and limit paths -------------------------------------------
+
+    def build(self, capture, analyze, **kwargs):
+        monitor = qm.QoderMonitor(
+            self.ledger, self.task_id, "Run parser tests", self.stop,
+            capture, analyze, self.progress.append,
+            wait=self.clock.wait, monotonic=self.clock.monotonic, **kwargs)
+        monitor.start()
+        monitor.join(timeout=2)
+        self.assertFalse(monitor.is_alive())
+        return monitor
+
+    # -- F2: the kill switch must reach the monitor directly ----------------
+
+    def test_latched_kill_switch_stops_the_loop_without_qt(self):
+        state = {"active": False}
+        calls = []
+
+        def kill_active():
+            return state["active"]
+
+        def analyze(path, question):
+            calls.append(path)
+            state["active"] = True
+            return json.dumps({"status": "RUNNING", "evidence": "still going"})
+
+        self.build(temp_capture, analyze, kill_active=kill_active)
+        self.assertEqual(len(calls), 1)
+        record = self.ledger.get_delegation(self.task_id)
+        self.assertEqual(record["status"], "cancelled")
+        self.assertEqual(record["error"], "MONITORING_CANCELLED_BY_KILL_SWITCH")
+        self.assertIn("Kill switch", record["last_observation"])
+
+    def test_kill_switch_latched_before_start_prevents_the_first_capture(self):
+        def capture():
+            raise AssertionError("the monitor must not capture after the kill switch")
+
+        def analyze(*_args):
+            raise AssertionError("the monitor must not analyze after the kill switch")
+
+        released = []
+        self.build(capture, analyze,
+                   kill_active=lambda: True,
+                   release_guard=lambda: released.append(True))
+        record = self.ledger.get_delegation(self.task_id)
+        self.assertEqual(record["status"], "cancelled")
+        self.assertEqual(record["error"], "MONITORING_CANCELLED_BY_KILL_SWITCH")
+        self.assertEqual(released, [True])
+
+    def test_kill_switch_latched_during_a_failed_observation_is_distinguishable(self):
+        state = {"active": False}
+
+        def capture():
+            state["active"] = True
+            raise RuntimeError("capture refused")
+
+        self.build(capture, lambda *_: json.dumps(
+            {"status": "RUNNING", "evidence": "x"}),
+            kill_active=lambda: state["active"])
+        record = self.ledger.get_delegation(self.task_id)
+        self.assertEqual(record["status"], "cancelled")
+        self.assertEqual(record["error"], "MONITORING_CANCELLED_BY_KILL_SWITCH")
+
+    def test_stop_event_keeps_its_own_reason_code_when_both_are_set(self):
+        self.stop.set()
+        self.build(temp_capture, lambda *_: "", kill_active=lambda: True)
+        record = self.ledger.get_delegation(self.task_id)
+        self.assertEqual(record["status"], "cancelled")
+        self.assertEqual(record["error"], "MONITORING_CANCELLED_QODER_MAY_CONTINUE")
+
+    def test_absent_kill_probe_is_a_no_op(self):
+        self.build(temp_capture, lambda *_: json.dumps(
+            {"status": "DONE", "evidence": "parser tests passed"}))
+        self.assertEqual(self.ledger.get_delegation(self.task_id)["status"],
+                         "completed")
+
+    def test_unreadable_kill_probe_stops_spending(self):
+        def kill_active():
+            raise RuntimeError("probe unavailable")
+
+        self.build(temp_capture, lambda *_: json.dumps(
+            {"status": "RUNNING", "evidence": "still going"}),
+            kill_active=kill_active)
+        record = self.ledger.get_delegation(self.task_id)
+        self.assertEqual(record["status"], "cancelled")
+        self.assertEqual(record["error"], "MONITORING_CANCELLED_BY_KILL_SWITCH")
 
     def test_malformed_output_counts_as_failure_and_finishes_unobserved(self):
         self.run_monitor(["not json", "not json", "not json"])
@@ -259,6 +364,29 @@ class QoderMonitorTests(unittest.TestCase):
         record = self.ledger.get_delegation(self.task_id)
         self.assertEqual(record["status"], "cancelled")
         self.assertEqual(record["error"], "MONITORING_CANCELLED_QODER_MAY_CONTINUE")
+
+    def test_capture_refusal_is_an_observation_miss_not_a_paid_call(self):
+        import qoder_delegate as qd
+        analyzed = []
+
+        def capture():
+            raise qd.DelegateError(
+                "Qoder IDE is not the foreground window; not capturing it")
+
+        def analyze(path, question):
+            analyzed.append(path)
+            return json.dumps({"status": "DONE", "evidence": "tests passed"})
+
+        self.build(capture, analyze)
+        self.assertEqual(analyzed, [])
+        record = self.ledger.get_delegation(self.task_id)
+        self.assertEqual(record["status"], "unobserved")
+        self.assertEqual(record["error"], "MONITOR_UNAVAILABLE")
+        self.assertNotIn("foreground", record["last_observation"])
+        self.assertEqual(
+            [line for line in self.progress if "Observation unavailable" in line],
+            ["Qoder: Observation unavailable (1/3).",
+             "Qoder: Observation unavailable (2/3)."])
 
     def test_duration_limit_marks_unobserved(self):
         with mock.patch.object(qm, "MAX_DURATION_SECONDS", 1), \

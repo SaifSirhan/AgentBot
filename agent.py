@@ -5966,14 +5966,20 @@ def delegate_task(input_value):
         _notify_task_ledger_updated()
 
         def capture():
-            return qd.capture_workspace_window(workspace)
+            return qd.capture_workspace_window(
+                workspace, os_module=os_module)
 
         def analyze(path, question):
             return describe_image(f"{path}|{question}")
 
+        # A direct, non-GUI abort path: the Qt chain only reaches the monitor
+        # once the queued monitor_started signal has assigned it, so the kill
+        # switch is polled here too. A module without the probe is tolerated.
+        kill_active = getattr(os_module, "kill_switch_active", None)
         monitor = qm.QoderMonitor(
             ledger, task_id, goal, stop_event, capture, analyze,
-            runtime.report_progress, release_guard=release)
+            runtime.report_progress, release_guard=release,
+            kill_active=kill_active)
         runtime.register_monitor(monitor)
         monitor.start()
     except Exception as exc:

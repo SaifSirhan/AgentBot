@@ -148,10 +148,10 @@ class QoderDelegationIntegrationTests(unittest.TestCase):
             7, "AgentBot-qoder-workspace - Qoder IDE", "Qoder IDE.exe",
             0, 0, 100, 100)
 
-        def fake_capture(workspace):
+        def fake_capture(workspace, **kwargs):
             capture = captures / "screen.png"
             capture.write_bytes(b"not a real png")
-            capture_calls.append((str(workspace), str(capture)))
+            capture_calls.append((str(workspace), str(capture), kwargs))
             return str(capture)
 
         workspace = Path(temporary.name) / "AgentBot-qoder-workspace"
@@ -206,6 +206,8 @@ class QoderDelegationIntegrationTests(unittest.TestCase):
         # fake_capture's own return value against a path fake_capture built
         # itself, which no production change could ever falsify.
         self.assertEqual(capture_calls[0][0], str(workspace))
+        # F3: the crop must reach the content guard, not just the geometry.
+        self.assertIn("os_module", capture_calls[0][2])
         record = ledger.get_delegation(task["id"])
         self.assertEqual(record["status"], "completed")
         self.assertEqual(record["workspace"], str(workspace))
@@ -453,6 +455,119 @@ class SetupCancellationTests(unittest.TestCase):
             stop_event=stop_event)
         self.assertIn("before Qoder delegation started", result)
         self.assertNotIn(task_id, ledger.list_delegations())
+
+
+class MonitorKillSwitchWiringTests(unittest.TestCase):
+    """F2 — delegate_task must hand the monitor a non-GUI kill-switch probe."""
+
+    def setUp(self):
+        previous = qd._task_delegation_active
+        qd._task_delegation_active = False
+        self.addCleanup(setattr, qd, "_task_delegation_active", previous)
+        _floor_trips.clear()
+
+    def _start_monitor(self, os_module):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        ledger = task_ledger.TaskLedger(Path(temporary.name) / "task_ledger.json")
+        task = ledger.add_task("Fix parser")
+        ledger.activate_task(task["id"])
+        monitors = []
+
+        class Runtime:
+            def request_approval(self, payload, **kwargs):
+                return True
+
+            def report_progress(self, text):
+                pass
+
+            def register_monitor(self, monitor):
+                monitors.append(monitor)
+
+        agent._clear_turn_route()
+        agent._set_task_runtime(ledger, lambda: None)
+        agent._set_qoder_runtime(Runtime())
+        self.addCleanup(agent._clear_turn_route)
+        self.addCleanup(agent._clear_task_runtime)
+        self.addCleanup(agent._clear_qoder_runtime)
+        window = qd.QoderWindow(
+            7, "AgentBot-qoder-workspace - Qoder IDE", "Qoder IDE.exe",
+            0, 0, 100, 100)
+        workspace = Path(temporary.name) / "AgentBot-qoder-workspace"
+        with mock.patch.object(agent, "_current_stop_event",
+                               return_value=threading.Event()), \
+                mock.patch.object(agent, "note_tool_result"), \
+                mock.patch.object(agent, "_os_control_module",
+                                  return_value=os_module), \
+                mock.patch.object(qd, "default_workspace",
+                                  return_value=workspace), \
+                mock.patch.object(qd, "preflight_workspace",
+                                  return_value=workspace), \
+                mock.patch.object(qd, "open_workspace_window",
+                                  return_value=window), \
+                mock.patch.object(qd, "submit_task_prompt",
+                                  return_value=qd.SUCCESS_MESSAGE), \
+                mock.patch.object(qm.QoderMonitor, "start", lambda self: None):
+            result = agent.execute_tool({
+                "tool": "delegate_task",
+                "input": {"task_title": "Fix parser",
+                          "goal": "Run parser tests"},
+            })
+        self.assertEqual(len(monitors), 1)
+        return result, monitors[0]
+
+    def test_monitor_receives_the_os_module_kill_switch_probe(self):
+        class Probed:
+            @staticmethod
+            def kill_switch_active():
+                return True
+
+        _result, monitor = self._start_monitor(Probed())
+        self.assertIsNotNone(monitor.kill_active)
+        self.assertIs(monitor.kill_active, Probed.kill_switch_active)
+        self.assertTrue(monitor.kill_active())
+
+    def test_monitor_survives_a_module_without_the_probe(self):
+        class Unprobed:
+            pass
+
+        _result, monitor = self._start_monitor(Unprobed())
+        self.assertIsNone(monitor.kill_active)
+
+    def test_capture_closure_passes_the_os_module(self):
+        # F3: the production capture closure must hand the guard its os_module.
+        class Probed:
+            @staticmethod
+            def kill_switch_active():
+                return False
+
+        seen = []
+
+        def recorder(workspace, **kwargs):
+            seen.append(kwargs)
+            return "C:/fake/kestrel-qoder-shot.png"
+
+        with mock.patch.object(qd, "capture_workspace_window",
+                               side_effect=recorder):
+            probe = Probed()
+            _result, monitor = self._start_monitor(probe)
+            path = monitor.capture()
+        self.assertEqual(path, "C:/fake/kestrel-qoder-shot.png")
+        self.assertEqual(len(seen), 1)
+        self.assertIs(seen[0]["os_module"], probe)
+
+    def test_latched_switch_stops_a_monitor_no_qt_object_ever_saw(self):
+        # The real defect: the GUI never got monitor_started, so stop_event was
+        # never set. The probe alone must end the run before the next paid call.
+        class Probed:
+            @staticmethod
+            def kill_switch_active():
+                return True
+
+        _result, monitor = self._start_monitor(Probed())
+        self.assertFalse(monitor.stop_event.is_set())
+        self.assertTrue(monitor._check_cancelled())
+        self.assertIs(monitor.kill_active, Probed.kill_switch_active)
 
 
 if __name__ == "__main__":

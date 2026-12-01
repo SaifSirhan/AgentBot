@@ -12,6 +12,8 @@ MAX_DURATION_SECONDS = 1800
 MAX_OBSERVATIONS = 60
 MAX_CONSECUTIVE_FAILURES = 3
 MAX_OBSERVATION_CHARS = 500
+STOP_CANCELLED = "MONITORING_CANCELLED_QODER_MAY_CONTINUE"
+KILL_SWITCH_CANCELLED = "MONITORING_CANCELLED_BY_KILL_SWITCH"
 
 _SECRET_PATTERNS = (
     re.compile(r"\b[A-Za-z0-9_\-]{32,}\b"),
@@ -113,7 +115,8 @@ def _failed_evidence_is_valid(evidence):
 
 class QoderMonitor:
     def __init__(self, ledger, task_id, goal, stop_event, capture, analyze,
-                 progress, release_guard=None, *, wait=None, monotonic=None):
+                 progress, release_guard=None, *, wait=None, monotonic=None,
+                 kill_active=None):
         self.ledger = ledger
         self.task_id = task_id
         self.goal = goal
@@ -122,6 +125,7 @@ class QoderMonitor:
         self.analyze = analyze
         self.progress = progress
         self.release_guard = release_guard
+        self.kill_active = kill_active
         self._wait = wait or stop_event.wait
         self._monotonic = monotonic or time.monotonic
         self._guard_released = False
@@ -139,6 +143,40 @@ class QoderMonitor:
 
     def is_alive(self):
         return self._thread.is_alive()
+
+    def _kill_switch_is_active(self):
+        """True when the OS kill switch is latched, without any Qt involvement.
+
+        An unreadable probe is treated as latched: the switch is the user's
+        stop-everything control, and stopping costs only monitoring, while
+        continuing costs the user paid vision calls they asked to abort.
+        """
+        if self.kill_active is None:
+            return False
+        try:
+            return bool(self.kill_active())
+        except Exception:
+            return True
+
+    def _check_cancelled(self):
+        """Finish the run as cancelled when the user aborted; True = stop now.
+
+        The turn's ``stop_event`` keeps its existing reason code so nothing that
+        cancelled before changes; the kill switch gets its own code because it
+        can fire when no Qt object ever reached this monitor.
+        """
+        if self.stop_event.is_set():
+            self._finish(
+                "cancelled", "Monitoring stopped; Qoder may still be running.",
+                STOP_CANCELLED)
+            return True
+        if self._kill_switch_is_active():
+            self._finish(
+                "cancelled",
+                "Kill switch latched; monitoring stopped; Qoder may still be running.",
+                KILL_SWITCH_CANCELLED)
+            return True
+        return False
 
     def _report(self, text):
         line = "Qoder: " + bounded_observation(text)
@@ -171,10 +209,16 @@ class QoderMonitor:
         failures = 0
         try:
             for _ in range(MAX_OBSERVATIONS):
-                if self.stop_event.is_set() or self._wait(POLL_INTERVAL_SECONDS):
-                    self._finish(
-                        "cancelled", "Monitoring stopped; Qoder may still be running.",
-                        "MONITORING_CANCELLED_QODER_MAY_CONTINUE")
+                # Checked before the wait so a latched switch is honoured without
+                # sleeping out the poll interval, and again after it.
+                if self._check_cancelled():
+                    return
+                if self._wait(POLL_INTERVAL_SECONDS):
+                    # _wait returns True only when stop_event is set, so this
+                    # always finishes the run.
+                    self._check_cancelled()
+                    return
+                if self._check_cancelled():
                     return
                 if self._monotonic() - started >= MAX_DURATION_SECONDS:
                     self._finish(
@@ -195,10 +239,7 @@ class QoderMonitor:
                     parsed = parse_observation(self.analyze(path, question))
                 except Exception:
                     failures += 1
-                    if self.stop_event.is_set():
-                        self._finish(
-                            "cancelled", "Monitoring stopped; Qoder may still be running.",
-                            "MONITORING_CANCELLED_QODER_MAY_CONTINUE")
+                    if self._check_cancelled():
                         return
                     if failures >= MAX_CONSECUTIVE_FAILURES:
                         self._finish(
@@ -216,10 +257,7 @@ class QoderMonitor:
                             Path(path).unlink(missing_ok=True)
                         except OSError:
                             pass
-                if self.stop_event.is_set():
-                    self._finish(
-                        "cancelled", "Monitoring stopped; Qoder may still be running.",
-                        "MONITORING_CANCELLED_QODER_MAY_CONTINUE")
+                if self._check_cancelled():
                     return
                 if self._monotonic() - started >= MAX_DURATION_SECONDS:
                     self._finish(

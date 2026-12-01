@@ -597,17 +597,50 @@ def submit_task_prompt(prompt, goal, window, *, os_module=None,
 # ----------------------------------------------------------------------
 # Temporary workspace-window capture
 # ----------------------------------------------------------------------
-def capture_workspace_window(workspace, *, find_windows=None) -> str:
-    """Capture only the verified Qoder window and return a temporary PNG."""
+def capture_workspace_window(workspace, *, find_windows=None,
+                             os_module=None) -> str:
+    """Capture only the verified Qoder window and return a temporary PNG.
+
+    ``os_module`` bounds the crop by content, using the primitives ``os_control``
+    already provides: the grab is refused unless the verified window is the
+    foreground one (so an overlapping window or Kestrel's own chat cannot be
+    shipped to a paid vision endpoint), and Kestrel is hidden for the duration of
+    the grab the same way ``os_control.screenshot_background`` hides it. The
+    checks are skipped only when no module is supplied, which is what every
+    pre-existing caller does.
+    """
     window = find_workspace_window(workspace, find_windows)
+    foreground = getattr(os_module, "foreground_window", None)
+    if callable(foreground):
+        try:
+            active = foreground()
+        except Exception:
+            active = None
+        if active is None or int(active) != int(window.hwnd):
+            raise DelegateError(
+                "Qoder IDE is not the foreground window; not capturing it")
     try:
         import mss
         import mss.tools  # noqa: F401  (the submodule is not always preloaded)
     except Exception as exc:
         raise DelegateError(f"Screen capture unavailable: {exc}") from exc
+    hide = show = None
+    handlers = getattr(os_module, "_visibility_handlers", None)
+    if callable(handlers):
+        try:
+            hide, show = handlers()
+        except Exception:
+            hide = show = None
     fd, path = tempfile.mkstemp(prefix="kestrel-qoder-", suffix=".png")
     os.close(fd)
+    hide_attempted = False
     try:
+        if hide is not None:
+            hide_attempted = True
+            try:
+                hide()
+            except Exception:
+                pass
         with mss.mss() as capture:
             shot = capture.grab({
                 "left": int(window.left), "top": int(window.top),
@@ -620,6 +653,12 @@ def capture_workspace_window(workspace, *, find_windows=None) -> str:
         except FileNotFoundError:
             pass
         raise
+    finally:
+        if hide_attempted and show is not None:
+            try:
+                show()
+            except Exception:
+                pass
     return path
 
 

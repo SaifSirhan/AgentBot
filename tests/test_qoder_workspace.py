@@ -1,4 +1,5 @@
 """Fixed Qoder workspace and submission-guard tests."""
+import contextlib
 import os
 import subprocess
 import sys
@@ -355,6 +356,153 @@ class TaskDelegationGuardTests(unittest.TestCase):
             ("hotkey", ("ctrl", "v")),
             ("press", "enter"),
         ])
+
+
+class CaptureGuardTests(unittest.TestCase):
+    """F3 — the workspace crop must be content-bound before it can be shipped."""
+
+    WINDOW = qd.QoderWindow(
+        hwnd=42, title="AgentBot-qoder-workspace - Qoder IDE",
+        process="Qoder IDE.exe", left=0, top=0, width=100, height=50)
+
+    class FakeShot:
+        rgb = b"rgb"
+        size = (100, 50)
+
+    class FakeSession:
+        def __init__(self, recorder):
+            self.recorder = recorder
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc_info):
+            return False
+
+        def grab(self, region):
+            self.recorder.append(("grab", region))
+            return CaptureGuardTests.FakeShot()
+
+    class ProbeOS:
+        """Only the primitives os_control really exports."""
+
+        def __init__(self, hwnd, handlers=None):
+            self.hwnd = hwnd
+            self.calls = []
+            self._handlers = handlers
+
+        def foreground_window(self):
+            self.calls.append(("foreground",))
+            return self.hwnd
+
+        def _visibility_handlers(self):
+            self.calls.append(("handlers",))
+            if self._handlers is None:
+                return (None, None)
+            return self._handlers
+
+    def setUp(self):
+        import mss
+        self.grabs = []
+        self.stack = contextlib.ExitStack()
+        self.addCleanup(self.stack.close)
+        self.stack.enter_context(mock.patch.object(
+            mss, "mss", lambda *_a, **_k: self.FakeSession(self.grabs)))
+        self.stack.enter_context(mock.patch.object(
+            mss.tools, "to_png", lambda *_a, **_k: b"png"))
+        self.temp_dir = Path(tempfile.gettempdir())
+        self.before = sorted(self.temp_dir.glob("kestrel-qoder-*.png"))
+        self.addCleanup(self._remove_written_captures)
+
+    def _remove_written_captures(self):
+        for path in sorted(self.temp_dir.glob("kestrel-qoder-*.png")):
+            if path not in self.before:
+                path.unlink(missing_ok=True)
+
+    def capture(self, os_module):
+        return qd.capture_workspace_window(
+            "AgentBot-qoder-workspace",
+            find_windows=lambda: [self.WINDOW], os_module=os_module)
+
+    def test_foreign_foreground_window_is_not_captured(self):
+        hidden = []
+        os_module = self.ProbeOS(
+            999, handlers=(lambda: hidden.append("hide"), lambda: None))
+        with self.assertRaisesRegex(qd.DelegateError, "foreground"):
+            self.capture(os_module)
+        self.assertEqual(self.grabs, [])
+        self.assertEqual(hidden, [])
+        self.assertEqual(
+            sorted(self.temp_dir.glob("kestrel-qoder-*.png")), self.before)
+
+    def test_unreadable_foreground_probe_is_not_captured(self):
+        class Unreadable:
+            def foreground_window(self):
+                raise RuntimeError("query failed")
+
+            def _visibility_handlers(self):
+                return (None, None)
+
+        with self.assertRaisesRegex(qd.DelegateError, "foreground"):
+            self.capture(Unreadable())
+        self.assertEqual(self.grabs, [])
+
+    def test_matching_foreground_hides_once_and_restores_once(self):
+        events = []
+        os_module = self.ProbeOS(
+            self.WINDOW.hwnd,
+            handlers=(lambda: events.append("hide"),
+                      lambda: events.append("show")))
+        path = self.capture(os_module)
+        try:
+            self.assertEqual(events, ["hide", "show"])
+            self.assertEqual(len(self.grabs), 1)
+            self.assertEqual(Path(path).read_bytes(), b"png")
+        finally:
+            Path(path).unlink(missing_ok=True)
+
+    def test_hide_failure_still_restores_and_captures(self):
+        events = []
+
+        def hide():
+            events.append("hide")
+            raise RuntimeError("GUI hide timed out")
+
+        os_module = self.ProbeOS(
+            self.WINDOW.hwnd, handlers=(hide, lambda: events.append("show")))
+        path = self.capture(os_module)
+        try:
+            self.assertEqual(events, ["hide", "show"])
+            self.assertEqual(len(self.grabs), 1)
+        finally:
+            Path(path).unlink(missing_ok=True)
+
+    def test_missing_visibility_handlers_are_a_no_op(self):
+        path = self.capture(self.ProbeOS(self.WINDOW.hwnd))
+        try:
+            self.assertEqual(len(self.grabs), 1)
+        finally:
+            Path(path).unlink(missing_ok=True)
+
+    def test_probe_without_foreground_window_still_captures(self):
+        class HandlersOnly:
+            def _visibility_handlers(self):
+                return (lambda: None, lambda: None)
+
+        path = self.capture(HandlersOnly())
+        try:
+            self.assertEqual(len(self.grabs), 1)
+        finally:
+            Path(path).unlink(missing_ok=True)
+
+    def test_calling_without_os_module_is_unchanged(self):
+        path = qd.capture_workspace_window(
+            "AgentBot-qoder-workspace",
+            find_windows=lambda: [self.WINDOW])
+        try:
+            self.assertEqual(len(self.grabs), 1)
+        finally:
+            Path(path).unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
