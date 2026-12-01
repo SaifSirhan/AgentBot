@@ -3,6 +3,7 @@ import contextlib
 import inspect
 import os
 import sys
+import tempfile
 import threading
 import unittest
 from pathlib import Path
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import (  # noqa: E402
 )
 
 import agent_gui_qt as gui  # noqa: E402
+import config  # noqa: E402
 import screen_copilot as sc  # noqa: E402
 
 
@@ -32,7 +34,8 @@ class _FakeAgent:
 
     def run_agent_turn(self, text, history, on_step=None, stop_event=None,
                        copilot_approval_handler=None,
-                       task_ledger_instance=None, task_update_handler=None):
+                       task_ledger_instance=None, task_update_handler=None,
+                       qoder_runtime=None):
         self.received = {
             "text": text,
             "history": history,
@@ -55,11 +58,25 @@ class CopilotGuiTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.window = gui.AgentWindow()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        # Isolation: keep this suite off the human's real conversation.json.
+        # config.memory_dir() re-reads load_config() every call, so patching
+        # it relocates the store; there is no AgentWindow kwarg for it.
+        patcher = mock.patch.object(config, "load_config", return_value={
+            **config.DEFAULTS, "AGENT_MEMORY_DIR": temporary.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.window = gui.AgentWindow(
+            task_ledger_path=Path(temporary.name) / "task_ledger.json")
         self.window.resize(1480, 820)
         self.window.show()
         for _ in range(10):
             self.app.processEvents()
+        self.assertTrue(Path(config.memory_dir()).samefile(
+            Path(temporary.name)))
+        self.assertTrue(Path(config.memory_path("conversation.json")
+                             ).is_relative_to(Path(temporary.name)))
 
     def tearDown(self):
         self.window._detach_copilot_bridge()

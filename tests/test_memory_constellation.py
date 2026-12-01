@@ -185,12 +185,26 @@ class MemoryNavigationTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_memory_navigation_uses_one_page_and_returns_to_chat(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        # Isolation: config.memory_dir() re-reads load_config() on every call,
+        # so this patcher must be started before AgentWindow exists and stay
+        # live until window.close() has run, which is what writes the store.
+        patcher = mock.patch.object(config, "load_config", return_value={
+            **config.DEFAULTS, "AGENT_MEMORY_DIR": temporary.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         with mock.patch.object(
                 memory, "inspect_user_model", return_value=snapshot(status="empty")):
-            window = g.AgentWindow()
+            window = g.AgentWindow(
+                task_ledger_path=Path(temporary.name) / "task_ledger.json")
         window.resize(1480, 820)
         window.show()
         self.app.processEvents()
+        self.assertTrue(Path(config.memory_dir()).samefile(
+            Path(temporary.name)))
+        self.assertTrue(Path(config.memory_path("conversation.json")
+                             ).is_relative_to(Path(temporary.name)))
         self.addCleanup(window.deleteLater)
 
         window.nav_rail.buttons["Memory"].click()

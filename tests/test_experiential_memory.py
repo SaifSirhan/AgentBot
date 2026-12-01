@@ -350,7 +350,10 @@ class LessonsTimerTests(unittest.TestCase):
         cls.g = g
 
     def setUp(self):
-        self.window = self.g.AgentWindow()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.window = self.g.AgentWindow(
+            task_ledger_path=Path(temporary.name) / "task_ledger.json")
         self.addCleanup(self.window.deleteLater)
 
     def test_timer_interval_is_24_hours(self):

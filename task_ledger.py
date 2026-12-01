@@ -4,6 +4,7 @@ import datetime
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 import threading
 import uuid
@@ -11,12 +12,25 @@ import uuid
 import config as _cfg
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 STATUSES = frozenset({"planned", "active", "done"})
 TASK_KEYS = frozenset({
     "id", "title", "status", "created_at", "updated_at", "completed_at",
 })
+DELEGATION_STATUSES = frozenset({
+    "starting", "running", "completed", "failed", "cancelled", "unobserved",
+})
+ACTIVE_DELEGATION_STATUSES = frozenset({"starting", "running"})
+TERMINAL_DELEGATION_STATUSES = DELEGATION_STATUSES - ACTIVE_DELEGATION_STATUSES
+DELEGATION_KEYS = frozenset({
+    "status", "workspace", "started_at", "updated_at", "finished_at",
+    "last_observation", "error", "goal_sha256", "goal_chars",
+})
 MAX_TITLE_LENGTH = 200
+MAX_OBSERVATION_CHARS = 500
+MAX_DELEGATION_ERROR_CHARS = 500
+MAX_GOAL_CHARS = 4_000
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _PATH_LOCKS = {}
 _PATH_LOCKS_GUARD = threading.Lock()
 
@@ -64,6 +78,8 @@ class TaskLedger:
         self._lock = _lock_for_path(self.path)
         self._tasks = []
         self._focused_task_id = None
+        self._delegations = {}
+        self._loaded_version = None
         with self._lock:
             self._load()
 
@@ -176,7 +192,134 @@ class TaskLedger:
             focused = self._focused_task_id
             if focused == task_id:
                 focused = None
-            self._commit(tasks, focused)
+            delegations = dict(self._delegations)
+            delegations.pop(task_id, None)
+            self._commit(tasks, focused, delegations)
+
+    def start_delegation(self, task_id, workspace, goal_sha256, goal_chars):
+        if not isinstance(workspace, str) or not workspace.strip():
+            raise ValueError("Delegation workspace must be non-empty text")
+        if not isinstance(goal_sha256, str) or not _SHA256_RE.fullmatch(goal_sha256):
+            raise ValueError(
+                "Delegation goal hash must be 64 lowercase hex characters")
+        if type(goal_chars) is not int or not 1 <= goal_chars <= MAX_GOAL_CHARS:
+            raise ValueError("Delegation goal length must be between 1 and 4000")
+        with self._lock:
+            self._load()
+            task = self._find(task_id)
+            if task["status"] != "active":
+                raise ValueError("Only the active task can be delegated")
+            if any(record["status"] in ACTIVE_DELEGATION_STATUSES
+                   for record in self._delegations.values()):
+                raise ValueError("Another active delegation already exists")
+            now = _utc_now()
+            record = {
+                "status": "starting",
+                "workspace": workspace,
+                "started_at": now,
+                "updated_at": now,
+                "finished_at": None,
+                "last_observation": "Approved; preparing Qoder IDE.",
+                "error": None,
+                "goal_sha256": goal_sha256,
+                "goal_chars": goal_chars,
+            }
+            delegations = dict(self._delegations)
+            delegations[task_id] = record
+            self._commit(self._tasks, self._focused_task_id, delegations)
+            return copy.deepcopy(record)
+
+    def update_delegation(self, task_id, status, last_observation, error=None):
+        if status not in ACTIVE_DELEGATION_STATUSES:
+            raise ValueError("Delegation updates require an active status")
+        if (not isinstance(last_observation, str)
+                or len(last_observation) > MAX_OBSERVATION_CHARS):
+            raise ValueError(
+                "Delegation observation must be text of at most 500 characters")
+        if error is not None and (
+                not isinstance(error, str)
+                or len(error) > MAX_DELEGATION_ERROR_CHARS):
+            raise ValueError(
+                "Delegation error must be text of at most 500 characters")
+        with self._lock:
+            self._load()
+            self._find(task_id)
+            current = self._delegations.get(task_id)
+            if current is None or current["status"] not in ACTIVE_DELEGATION_STATUSES:
+                raise ValueError("Task has no active delegation")
+            updated = dict(current)
+            updated.update({
+                "status": status,
+                "updated_at": _utc_now(),
+                "last_observation": last_observation,
+                "error": error,
+            })
+            delegations = dict(self._delegations)
+            delegations[task_id] = updated
+            self._commit(self._tasks, self._focused_task_id, delegations)
+            return copy.deepcopy(updated)
+
+    def finish_delegation(self, task_id, status, last_observation, error=None):
+        if status not in TERMINAL_DELEGATION_STATUSES:
+            raise ValueError("Delegation finish requires a terminal status")
+        if (not isinstance(last_observation, str)
+                or len(last_observation) > MAX_OBSERVATION_CHARS):
+            raise ValueError(
+                "Delegation observation must be text of at most 500 characters")
+        if error is not None and (
+                not isinstance(error, str)
+                or len(error) > MAX_DELEGATION_ERROR_CHARS):
+            raise ValueError(
+                "Delegation error must be text of at most 500 characters")
+        with self._lock:
+            self._load()
+            self._find(task_id)
+            current = self._delegations.get(task_id)
+            if current is None or current["status"] not in ACTIVE_DELEGATION_STATUSES:
+                raise ValueError("Task has no active delegation")
+            now = _utc_now()
+            updated = dict(current)
+            updated.update({
+                "status": status,
+                "updated_at": now,
+                "finished_at": now,
+                "last_observation": last_observation,
+                "error": error,
+            })
+            delegations = dict(self._delegations)
+            delegations[task_id] = updated
+            self._commit(self._tasks, self._focused_task_id, delegations)
+            return copy.deepcopy(updated)
+
+    def get_delegation(self, task_id):
+        with self._lock:
+            self._load()
+            return copy.deepcopy(self._delegations[task_id])
+
+    def list_delegations(self):
+        with self._lock:
+            self._load()
+            return copy.deepcopy(self._delegations)
+
+    def recover_delegations(self):
+        with self._lock:
+            self._load()
+            recoveries = 0
+            now = _utc_now()
+            delegations = copy.deepcopy(self._delegations)
+            for record in delegations.values():
+                if record["status"] in ACTIVE_DELEGATION_STATUSES:
+                    record.update({
+                        "status": "unobserved",
+                        "updated_at": now,
+                        "finished_at": now,
+                        "last_observation": "Monitoring lost on restart.",
+                        "error": "MONITORING_LOST_ON_RESTART",
+                    })
+                    recoveries += 1
+            if recoveries:
+                self._commit(self._tasks, self._focused_task_id, delegations)
+            return recoveries
 
     def _find(self, task_id):
         for task in self._tasks:
@@ -184,10 +327,14 @@ class TaskLedger:
                 return task
         raise KeyError(task_id)
 
-    def _commit(self, tasks, focused_task_id):
-        self._write(tasks, focused_task_id)
+    def _commit(self, tasks, focused_task_id, delegations=None):
+        if delegations is None:
+            delegations = self._delegations
+        self._write(tasks, focused_task_id, delegations)
         self._tasks = tasks
         self._focused_task_id = focused_task_id
+        self._delegations = delegations
+        self._loaded_version = SCHEMA_VERSION
 
     def _load(self):
         try:
@@ -195,6 +342,7 @@ class TaskLedger:
         except FileNotFoundError:
             self._tasks = []
             self._focused_task_id = None
+            self._delegations = {}
             return
         except (OSError, UnicodeError) as exc:
             raise TaskLedgerError(f"Could not read task ledger: {exc}") from exc
@@ -204,13 +352,16 @@ class TaskLedger:
         except (json.JSONDecodeError, ValueError) as exc:
             raise TaskLedgerError("Task ledger contains invalid JSON") from exc
 
-        self._tasks, self._focused_task_id = self._validate(payload)
+        self._tasks, self._focused_task_id, self._delegations, self._loaded_version = (
+            self._validate(payload)
+        )
 
     @staticmethod
     def _validate(payload):
         if not isinstance(payload, dict):
             raise TaskLedgerError("Task ledger must be a JSON object")
-        if type(payload.get("version")) is not int or payload["version"] != SCHEMA_VERSION:
+        version = payload.get("version")
+        if type(version) is not int or version not in (1, SCHEMA_VERSION):
             raise TaskLedgerError("Task ledger has an unsupported schema version")
         tasks = payload.get("tasks")
         focused = payload.get("focused_task_id")
@@ -255,13 +406,71 @@ class TaskLedger:
             raise TaskLedgerError("Task ledger cannot contain multiple active tasks")
         if focused is not None and focused not in seen_ids:
             raise TaskLedgerError("Task ledger focus refers to a missing task")
-        return validated, focused
+        if version == 1:
+            delegations = {}
+        else:
+            delegations = TaskLedger._validate_delegations(
+                payload.get("delegations"), seen_ids)
+        return validated, focused, delegations, version
 
-    def _write(self, tasks, focused_task_id):
+    @staticmethod
+    def _validate_delegations(delegations, seen_ids):
+        if not isinstance(delegations, dict):
+            raise TaskLedgerError("Task ledger delegations must be an object")
+        validated = {}
+        active_count = 0
+        for task_id, record in delegations.items():
+            if task_id not in seen_ids:
+                raise TaskLedgerError("Delegation refers to a missing task")
+            if not isinstance(record, dict) or set(record) != DELEGATION_KEYS:
+                raise TaskLedgerError(
+                    "Task ledger contains an invalid delegation record")
+            status = record["status"]
+            if not isinstance(status, str) or status not in DELEGATION_STATUSES:
+                raise TaskLedgerError(
+                    "Task ledger contains an invalid delegation status")
+            workspace = record["workspace"]
+            if not isinstance(workspace, str) or not workspace.strip():
+                raise TaskLedgerError("Delegation workspace must be non-empty text")
+            if not _valid_timestamp(record["started_at"]):
+                raise TaskLedgerError("Delegation contains an invalid start time")
+            if not _valid_timestamp(record["updated_at"]):
+                raise TaskLedgerError("Delegation contains an invalid update time")
+            if status in ACTIVE_DELEGATION_STATUSES:
+                if record["finished_at"] is not None:
+                    raise TaskLedgerError(
+                        "Active delegations cannot have a finish time")
+                active_count += 1
+            elif not _valid_timestamp(record["finished_at"]):
+                raise TaskLedgerError("Terminal delegations need a finish time")
+            observation = record["last_observation"]
+            if (not isinstance(observation, str)
+                    or len(observation) > MAX_OBSERVATION_CHARS):
+                raise TaskLedgerError(
+                    "Delegation observation is invalid or too long")
+            error = record["error"]
+            if error is not None and (
+                    not isinstance(error, str)
+                    or len(error) > MAX_DELEGATION_ERROR_CHARS):
+                raise TaskLedgerError("Delegation error is invalid or too long")
+            digest = record["goal_sha256"]
+            if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
+                raise TaskLedgerError("Delegation goal hash is invalid")
+            goal_chars = record["goal_chars"]
+            if type(goal_chars) is not int or not 1 <= goal_chars <= MAX_GOAL_CHARS:
+                raise TaskLedgerError("Delegation goal length is invalid")
+            validated[task_id] = dict(record)
+        if active_count > 1:
+            raise TaskLedgerError(
+                "Task ledger cannot contain multiple active delegations")
+        return validated
+
+    def _write(self, tasks, focused_task_id, delegations):
         payload = {
             "version": SCHEMA_VERSION,
             "focused_task_id": focused_task_id,
             "tasks": tasks,
+            "delegations": delegations,
         }
         encoded = json.dumps(
             payload, ensure_ascii=False, allow_nan=False, indent=2

@@ -938,7 +938,8 @@ class AgentWorker(QObject):
 
     def __init__(self, user_input, conversation_history, attached_paths=None,
                  stop_event=None, persist_history=True,
-                 copilot_approval_handler=None, task_ledger=None):
+                 copilot_approval_handler=None, task_ledger=None,
+                 qoder_runtime=None):
         super().__init__()
         self._user_input = user_input
         self._history = (conversation_history if persist_history
@@ -948,6 +949,7 @@ class AgentWorker(QObject):
         self._persist_history = persist_history
         self._copilot_approval_handler = copilot_approval_handler
         self._task_ledger = task_ledger
+        self._qoder_runtime = qoder_runtime
 
     def start(self):
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -976,7 +978,8 @@ class AgentWorker(QObject):
                     stop_event=self._stop_event,
                     copilot_approval_handler=self._copilot_approval_handler,
                     task_ledger_instance=self._task_ledger,
-                    task_update_handler=self.ledger_updated.emit)
+                    task_update_handler=self.ledger_updated.emit,
+                    qoder_runtime=self._qoder_runtime)
         except Exception as e:
             self.failed.emit(f"⚠️ Agent error: {e}")
             return
@@ -2401,6 +2404,165 @@ class CopilotApprovalBridge(QObject):
         self.resolve_all(False)
 
 
+class QoderApprovalCard(QFrame):
+    resolved = Signal(bool)
+
+    def __init__(self, payload: dict):
+        super().__init__()
+        self.setObjectName("qoderApproval")
+        self._resolved = False
+        self.setStyleSheet(
+            f"QFrame#qoderApproval {{ background: {COLOR_CODE_BG};"
+            f" border: 1px solid {COLOR_ACCENT}; border-radius: 8px; }}"
+            "QLabel { background: transparent; }")
+        col = zero_layout(QVBoxLayout(self))
+        col.setContentsMargins(12, 10, 12, 10)
+        col.setSpacing(5)
+        header = QLabel("APPROVE QODER DELEGATION // ONE TASK, ONE WORKSPACE")
+        header.setWordWrap(True)
+        header.setStyleSheet(
+            f"color: {COLOR_ACCENT}; font-family: '{FONT_MONO}';"
+            "font-size: 10px; font-weight: bold;")
+        col.addWidget(header)
+        for text in (
+            f"Task: {payload.get('task_title', '')}",
+            f"Goal: {payload.get('goal', '')}",
+            f"Workspace: {payload.get('workspace', '')} "
+            f"(branch {payload.get('branch', '')})",
+            str(payload.get("policy", "")),
+            f"Monitoring limit: {payload.get('monitor_limit', '30 minutes')}",
+            str(payload.get("cancellation", "")),
+            str(payload.get("warning", "")),
+        ):
+            label = QLabel(text)
+            label.setWordWrap(True)
+            label.setTextFormat(Qt.TextFormat.PlainText)
+            label.setStyleSheet(
+                f"color: {COLOR_TEXT_USER}; font-family: '{FONT_UI}'; font-size: 10px;")
+            col.addWidget(label)
+        self.status_label = QLabel("")
+        self.status_label.setWordWrap(True)
+        self.status_label.setStyleSheet(
+            f"color: {COLOR_TEXT_MID}; font-family: '{FONT_MONO}'; font-size: 10px;")
+        col.addWidget(self.status_label)
+        row = QHBoxLayout()
+        self.approve_btn = QPushButton("Approve Delegation")
+        self.deny_btn = QPushButton("Deny")
+        for button in (self.approve_btn, self.deny_btn):
+            button.setFixedHeight(28)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.installEventFilter(self)
+            row.addWidget(button)
+        row.addStretch(1)
+        col.addLayout(row)
+        self.approve_btn.clicked.connect(lambda: self.resolve(True))
+        self.deny_btn.clicked.connect(lambda: self.resolve(False))
+        try:
+            timeout_ms = max(
+                1, int(float(payload.get("timeout_seconds", 60)) * 1000))
+        except (TypeError, ValueError):
+            timeout_ms = 60_000
+        self._remaining_ms = timeout_ms
+        self._timer = QTimer(self)
+        self._timer.setInterval(min(1000, timeout_ms))
+        self._timer.timeout.connect(self._tick)
+        self._timer.start()
+        self._update_countdown()
+
+    def text(self):
+        return "\n".join(label.text() for label in self.findChildren(QLabel))
+
+    def _update_countdown(self):
+        seconds = max(1, (self._remaining_ms + 999) // 1000)
+        self.status_label.setText(
+            f"Waiting for your decision… {seconds}s. Enter does not approve.")
+
+    def _tick(self):
+        if self._resolved:
+            return
+        self._remaining_ms -= self._timer.interval()
+        if self._remaining_ms <= 0:
+            self.resolve(False)
+        else:
+            self._update_countdown()
+
+    def resolve(self, approved: bool):
+        if self._resolved:
+            return
+        self._resolved = True
+        self._timer.stop()
+        self.approve_btn.setEnabled(False)
+        self.deny_btn.setEnabled(False)
+        self.status_label.setText(
+            "Approved." if approved else "Denied — no delegation will start.")
+        self.resolved.emit(bool(approved))
+
+    def eventFilter(self, watched, event):
+        if (event.type() == QEvent.Type.KeyPress
+                and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)):
+            return True
+        return super().eventFilter(watched, event)
+
+
+class QoderRuntimeBridge(QObject):
+    requested = Signal(object)
+    progress = Signal(str)
+    ledger_updated = Signal()
+    monitor_started = Signal(object)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._lock = threading.Lock()
+        self._pending = {}
+
+    def request_approval(self, payload, timeout=60):
+        request_id = str(payload.get("request_id") or "")
+        future = concurrent.futures.Future()
+        with self._lock:
+            self._pending[request_id] = future
+
+        def cleanup(_):
+            with self._lock:
+                self._pending.pop(request_id, None)
+
+        future.add_done_callback(cleanup)
+        request = dict(payload)
+        request["bridge"] = self
+        request["future"] = future
+        self.requested.emit(request)
+        try:
+            # The card owns the 60-second decision window and resolves the
+            # future itself. The extra grace prevents the worker from timing
+            # out at the same instant and leaving the card orphaned.
+            return bool(future.result(timeout=timeout + 5))
+        except concurrent.futures.TimeoutError:
+            self.resolve(request, False)
+            return False
+
+    def resolve(self, payload, approved):
+        request_id = str(payload.get("request_id") or "")
+        with self._lock:
+            future = self._pending.get(request_id)
+        if future is not None and not future.done():
+            with contextlib.suppress(Exception):
+                future.set_result(bool(approved))
+
+    def resolve_all(self, approved=False):
+        with self._lock:
+            futures = list(self._pending.values())
+        for future in futures:
+            if not future.done():
+                with contextlib.suppress(Exception):
+                    future.set_result(bool(approved))
+
+    def report_progress(self, text):
+        self.progress.emit(str(text))
+        self.ledger_updated.emit()
+
+    def register_monitor(self, monitor):
+        self.monitor_started.emit(monitor)
+
+
 # ----------------------------------------------------------------------
 # Chat view with scroll-lock
 # ----------------------------------------------------------------------
@@ -3151,8 +3313,12 @@ class TaskWorkspace(QFrame):
         if error:
             self.ledger_summary.setText("Ledger unavailable")
         else:
-            self.ledger_summary.setText(
-                f"{len(open_tasks)} open · {done_count} done")
+            summary = f"{len(open_tasks)} open · {done_count} done"
+            delegations = state.get("delegations") or {}
+            focused_record = delegations.get(self.focused_task_id)
+            if focused_record:
+                summary += f" · Qoder: {focused_record['status']}"
+            self.ledger_summary.setText(summary)
 
         while self._ledger_list_layout.count():
             item = self._ledger_list_layout.takeAt(0)
@@ -4687,6 +4853,7 @@ class AgentWindow(QMainWindow):
     _spontaneous_finished = Signal()      # worker done; clear the busy flag
     _preload_ready = Signal(str)          # a heavy module finished importing
     _capability_health_requested = Signal()
+    _qoder_cancel_requested = Signal()  # kill switch (from the watcher thread)
     ledger_updated = Signal(object)  # shared Chat/TaskWorkspace ledger state
 
     def __init__(self, task_ledger_path=None):
@@ -4772,6 +4939,10 @@ class AgentWindow(QMainWindow):
         # Section 4 — browser approval bridge (created after the chat view).
         self._browser_bridge = None
         self._copilot_bridge = None
+        # Qoder delegation runtime (approval, progress, monitor ownership).
+        self._qoder_bridge = None
+        self._qoder_monitor = None
+        self._qoder_cancel_warned = False
         # Option 2 — OS control (hide/show bridge and kill switch).
         self._os_control = None
         self._gui_was_visible = True
@@ -4870,6 +5041,7 @@ class AgentWindow(QMainWindow):
         self._sync_hud_state()
 
         self._setup_browser_bridge()
+        self._setup_qoder_bridge()
         self._setup_os_control()
 
     def _build_workspace(self) -> QWidget:
@@ -5401,9 +5573,17 @@ class AgentWindow(QMainWindow):
 
     def _request_stop(self):
         """Cancel audio or ask the running agent turn to abort."""
+        # Deny a pending delegation first: the approval card blocks the worker
+        # thread, and it may exist before any monitor has started.
+        self._qoder_bridge.resolve_all(False)
+        self._clear_qoder_approval()
         if self._voice_active():
             self._cancel_voice()
             return
+        if self._qoder_monitor is not None and self._qoder_monitor.is_alive():
+            self._cancel_qoder_monitor()
+            if not (self._processing and self._turn_cancellable):
+                return
         if not (self._processing and self._turn_cancellable):
             return
         if self._stop_requested:
@@ -5844,6 +6024,7 @@ class AgentWindow(QMainWindow):
             persist_history=persist_history,
             copilot_approval_handler=bridge,
             task_ledger=self.task_ledger,
+            qoder_runtime=self._qoder_bridge,
         )
         self._worker.completed.connect(self._on_turn_completed)
         self._worker.failed.connect(self._on_turn_failed)
@@ -6862,9 +7043,10 @@ class AgentWindow(QMainWindow):
     def _load_task_ledger(self):
         try:
             self.task_ledger = task_ledger.TaskLedger(self._task_ledger_path)
+            self.task_ledger.recover_delegations()
             self._task_ledger_error = ""
             self._task_ledger_action_error = ""
-        except task_ledger.TaskLedgerError as exc:
+        except (task_ledger.TaskLedgerError, OSError, ValueError) as exc:
             self.task_ledger = None
             self._task_ledger_error = str(exc)
         self._refresh_task_ledger()
@@ -6873,13 +7055,16 @@ class AgentWindow(QMainWindow):
         if self.task_ledger is None:
             tasks = []
             focused_task_id = None
+            delegations = {}
         else:
             try:
                 tasks = self.task_ledger.list_tasks()
                 focused_task_id = self.task_ledger.focused_task_id
+                delegations = self.task_ledger.list_delegations()
             except task_ledger.TaskLedgerError as exc:
                 tasks = []
                 focused_task_id = None
+                delegations = {}
                 self._task_ledger_error = (
                     str(exc) or "Task ledger is unavailable.")
             else:
@@ -6888,6 +7073,7 @@ class AgentWindow(QMainWindow):
         self.ledger_updated.emit({
             "tasks": tasks,
             "focused_task_id": focused_task_id,
+            "delegations": delegations,
             "error": self._task_ledger_error or self._task_ledger_action_error,
         })
 
@@ -6961,6 +7147,7 @@ class AgentWindow(QMainWindow):
     # ------------------------------------------------------------------
     def new_chat(self):
         """Clear the on-screen chat and the saved conversation."""
+        qoder_cancelled = self._cancel_qoder_monitor(warn=False)
         if self._processing and self._turn_cancellable:
             self._stop_requested = True
             self._stop_event.set()
@@ -6994,6 +7181,11 @@ class AgentWindow(QMainWindow):
         self._live_steps = []
         self._thinking_message = None
         self.task_workspace.set_activity_idle()
+        if qoder_cancelled:
+            warning = "Monitoring stopped; Qoder may still be running."
+            self.show_notice(warning)
+            self._live_steps = [warning]
+            self.task_workspace.set_activity(self._live_steps)
         if self._log_panel is not None:
             self._refresh_log_panel()
         self.input_field.setFocus()
@@ -7374,6 +7566,100 @@ class AgentWindow(QMainWindow):
         self._clear_copilot_approval()
 
     # ------------------------------------------------------------------
+    # Qoder delegation — approval, progress, monitor ownership
+    # ------------------------------------------------------------------
+    def _setup_qoder_bridge(self):
+        self._qoder_bridge = QoderRuntimeBridge(self)
+        self._qoder_bridge.requested.connect(self._show_qoder_approval)
+        self._qoder_bridge.progress.connect(self._on_qoder_progress)
+        self._qoder_bridge.ledger_updated.connect(self._on_worker_ledger_updated)
+        self._qoder_bridge.monitor_started.connect(self._on_qoder_monitor_started)
+        self._qoder_cancel_requested.connect(self._cancel_qoder_monitor)
+
+    def _show_qoder_approval(self, payload):
+        # The bridge stamps itself into the request, so the card is presented
+        # even when the slot is reached without a sender (a plain-function
+        # connection or a direct call); only a foreign sender is denied.
+        bridge = payload.get("bridge")
+        if bridge is None:
+            bridge = self.sender()
+        if bridge is None:
+            bridge = self._qoder_bridge
+        if bridge is not self._qoder_bridge:
+            future = payload.get("future")
+            if future is not None and not future.done():
+                with contextlib.suppress(Exception):
+                    future.set_result(False)
+            return
+        if (self._shutting_down or not self._processing
+                or self._stop_event.is_set()):
+            bridge.resolve(payload, False)
+            return
+        if self.chat._body.findChildren(QoderApprovalCard):
+            bridge.resolve(payload, False)
+            return
+        self._show_chat_page()
+        card = QoderApprovalCard(payload)
+        self.chat.add_message(card, fade=False)
+
+        def resolved(approved, request=payload, card=card):
+            # Second layer: an approval clicked while the window is already
+            # tearing down must still deny the waiting worker.
+            if self._shutting_down:
+                approved = False
+            bridge.resolve(request, approved)
+            self.chat.remove_message(card)
+            if self._processing and not self._shutting_down:
+                self.set_status(
+                    "Starting Qoder delegation…" if approved else "Delegation denied…",
+                    busy=True)
+
+        card.resolved.connect(resolved)
+        activity = list(self._live_steps[-4:])
+        activity.append("Waiting for Qoder delegation approval…")
+        self.task_workspace.set_activity(activity)
+        self.set_status("Waiting for Qoder delegation approval…", busy=True)
+
+    def _on_qoder_progress(self, line):
+        text = " ".join(str(line).split())
+        if not text:
+            return
+        self._live_steps.append(text)
+        self._live_steps = self._live_steps[-50:]
+        self.task_workspace.set_activity(self._live_steps)
+        self._note_pet_activity()
+        self._sync_hud_state()
+
+    def _on_qoder_monitor_started(self, monitor):
+        self._qoder_monitor = monitor
+        self._qoder_cancel_warned = False
+
+    def _clear_qoder_approval(self):
+        for card in list(self.chat._body.findChildren(QoderApprovalCard)):
+            if card._resolved:
+                self.chat.remove_message(card)
+            else:
+                card.resolve(False)
+
+    def _cancel_qoder_monitor(self, *, join=True, warn=True):
+        self._qoder_bridge.resolve_all(False)
+        self._clear_qoder_approval()
+        monitor = self._qoder_monitor
+        self._qoder_monitor = None
+        if monitor is None or not monitor.is_alive():
+            return False
+        monitor.stop()
+        if join:
+            monitor.join(timeout=0.2)
+        if warn and not self._qoder_cancel_warned:
+            self._qoder_cancel_warned = True
+            warning = "Monitoring stopped; Qoder may still be running."
+            self.show_notice(warning)
+            self._live_steps.append(warning)
+            self.task_workspace.set_activity(self._live_steps)
+        return True
+
+    # ------------------------------------------------------------------
     # Option 2 — OS control (hide/show + kill switch)
     # ------------------------------------------------------------------
     def _setup_os_control(self):
@@ -7394,6 +7680,7 @@ class AgentWindow(QMainWindow):
                 pass
             os_control.add_kill_callback(screen_copilot.cancel_current_task)
             os_control.add_kill_callback(self._capability_health_requested.emit)
+            os_control.add_kill_callback(self._qoder_cancel_requested.emit)
             self._os_control = os_control
         except Exception as e:
             print(f"[os] OS control unavailable: {e}")
@@ -8268,6 +8555,8 @@ class AgentWindow(QMainWindow):
                 pass
         self._stop_requested = True
         self._stop_event.set()
+        self._qoder_bridge.resolve_all(False)
+        self._cancel_qoder_monitor(join=True, warn=True)
         self._detach_copilot_bridge()
         screen_copilot.shutdown()
         self._stop_event_bus()
@@ -8494,6 +8783,12 @@ class AgentWindow(QMainWindow):
         self._cancel_voice(resume_wake=False)
         self._stop_requested = True
         self._stop_event.set()
+        # Deny a pending Qoder approval and stop the monitor before the quit
+        # poll runs with the event loop: a card left enabled would still let a
+        # click start a delegation while the window is tearing down.
+        self._qoder_bridge.resolve_all(False)
+        self._clear_qoder_approval()
+        self._cancel_qoder_monitor(join=True, warn=True)
         self._detach_copilot_bridge()
         screen_copilot.shutdown()
         self._stop_event_bus()

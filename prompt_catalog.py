@@ -24,7 +24,7 @@ OS_TOOLS = frozenset({
     "screen_copilot", "save_macro", "play_macro", "set_volume",
     "media_control", "system_status", "lock_pc", "sleep_pc", "shutdown_pc",
     "restart_pc", "read_screen", "describe_screen", "clipboard_read",
-    "clipboard_write", "delegate_to_qoder",
+    "clipboard_write", "delegate_to_qoder", "delegate_task",
 })
 
 # The five tools the Stremio skill actually needs before it can see and click.
@@ -65,7 +65,11 @@ DESCRIPTIONS = {
     "complete_task": "Complete a task by exact title; duplicates fail.",
     "focus_task": "Focus task by exact title; duplicates fail.",
     "activate_task": "Activate planned task by exact title; duplicates fail.",
-    "list_tasks": "List persistent tasks and statuses.",
+    "list_tasks": (
+        "List persistent tasks, statuses, and bounded Qoder delegation state."),
+    "delegate_task": (
+        "Delegate the active persistent task to Qoder IDE with one approval and "
+        "bounded monitoring; does not complete the task."),
     "capability_health": "Read-only capability health and safe next actions.",
     "rag_search": "Search the user's indexed documents by keywords.",
     "read_file": "Read a text file at an exact full path.",
@@ -187,6 +191,10 @@ EXTRA_KEYWORDS = {
     "focus_task": ("task", "tasks", "focus", "ledger"),
     "activate_task": ("task", "tasks", "activate", "start", "ledger"),
     "list_tasks": ("task", "tasks", "list", "show", "ledger"),
+    "delegate_task": (
+        "task", "tasks", "delegate", "qoder", "active", "monitor", "coding",
+        "build", "workspace",
+    ),
     "capability_health": ("health", "status", "capabilities", "capability",
                           "preflight", "diagnostic", "diagnostics",
                           "degraded", "unavailable"),

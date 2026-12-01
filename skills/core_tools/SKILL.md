@@ -704,6 +704,15 @@ OS CONTROL
     achieved. If it says "Error", read the error and delegate a corrected
     prompt. Never claim success from the "Prompt sent" message alone.
 
+  TASK MASTER QODER DELEGATION
+  delegate_task(task_title, goal) — delegate the active persistent task to the
+    single AgentBot-qoder-workspace worktree after one inline approval. The task
+    title must match exactly after whitespace normalization. JSON:
+    {"tool":"delegate_task","input":{"task_title":"Fix parser","goal":"Run parser tests"}}.
+    A successful return means the prompt was submitted and monitoring started;
+    it does not mean the Task Master task is complete. list_tasks shows the
+    bounded delegation status. Stop ends monitoring, not Qoder IDE itself.
+
 MACROS
   For repetitive tasks (like opening a specific folder or app), first try
   play_macro. If it doesn't exist or fails, use screen_copilot for adaptive

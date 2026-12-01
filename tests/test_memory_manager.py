@@ -39,7 +39,8 @@ class MemoryManagerTests(unittest.TestCase):
         cwd_patcher.start()
         self.addCleanup(cwd_patcher.stop)
 
-        self.window = self.g.AgentWindow()
+        self.window = self.g.AgentWindow(
+            task_ledger_path=self.root / "task_ledger.json")
         self.addCleanup(self.window.deleteLater)
 
     def cards(self, overlay):

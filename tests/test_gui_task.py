@@ -4,6 +4,7 @@ Run: python -m unittest tests.test_gui_task -v
 """
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -15,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 import agent_gui_qt as g  # noqa: E402
+import config  # noqa: E402
 
 
 class GuiTaskCommandTests(unittest.TestCase):
@@ -23,7 +25,21 @@ class GuiTaskCommandTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.window = g.AgentWindow()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        # Guards this real AgentWindow against reaching the live AgentMemory
+        # directory, which holds the user's real conversation store. The ledger
+        # is already redirected by kwarg; this covers the rest, including the
+        # window-construction history read.
+        patcher = mock.patch.object(config, "load_config", return_value={
+            **config.DEFAULTS, "AGENT_MEMORY_DIR": temporary.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.window = g.AgentWindow(
+            task_ledger_path=Path(temporary.name) / "task_ledger.json")
+        self.assertTrue(
+            Path(config.memory_dir()).samefile(Path(temporary.name)),
+            "memory dir must stay inside this test's temp dir")
         self.window.show()
         for _ in range(20):
             self.app.processEvents()

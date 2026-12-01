@@ -12,6 +12,7 @@ import sys
 import datetime
 import traceback
 import urllib.parse
+import uuid
 import winsound
 import weather_news
 from concurrent.futures import ThreadPoolExecutor
@@ -1043,6 +1044,21 @@ def _clear_task_runtime():
     _TASKS.set((None, None))
 
 
+_QODER_RUNTIME = ContextVar("agent_qoder_runtime", default=None)
+
+
+def _set_qoder_runtime(runtime):
+    _QODER_RUNTIME.set(runtime)
+
+
+def _current_qoder_runtime():
+    return _QODER_RUNTIME.get()
+
+
+def _clear_qoder_runtime():
+    _QODER_RUNTIME.set(None)
+
+
 def _current_task_ledger():
     ledger, _handler = _current_task_runtime()
     if ledger is _TASK_LEDGER_UNAVAILABLE:
@@ -1125,12 +1141,28 @@ def activate_task(task_title):
 
 def list_tasks(_input=""):
     try:
-        tasks = _current_task_ledger().list_tasks()
+        ledger = _current_task_ledger()
+        tasks = ledger.list_tasks()
+        delegations = ledger.list_delegations()
     except (task_ledger.TaskLedgerError, OSError, ValueError) as exc:
         return f"ERROR: {exc}"
     if not tasks:
         return "Task list is empty."
-    lines = [f"  * [{task['status']}] {task['title']}" for task in tasks]
+    import qoder_monitor
+    lines = []
+    for task in tasks:
+        suffix = ""
+        record = delegations.get(task["id"])
+        if record is not None:
+            status = record["status"]
+            observation = " ".join(qoder_monitor.redact_text(
+                record.get("last_observation") or "").split())
+            if len(observation) > 120:
+                observation = observation[:117] + "..."
+            suffix = f" — Qoder: {status}"
+            if observation:
+                suffix += f"; {observation}"
+        lines.append(f"  * [{task['status']}] {task['title']}{suffix}")
     return "Tasks:\n" + "\n".join(lines)
 
 
@@ -5189,7 +5221,7 @@ VALID_TOOLS = {
     "screenshot_background", "analyze_screenshot", "click_coordinates",
     "type_text", "get_pixel_color", "uia_dump_tree", "uia_click",
     "uia_type", "save_macro", "play_macro", "screen_copilot",
-    "delegate_to_qoder",
+    "delegate_to_qoder", "delegate_task",
     "beep", "done", "set_reminder_at", "list_reminders", "list_brains",
     "close_window", "watch_folder", "stop_watching", "watch_system_condition",
     "gmail_unread", "gmail_read", "gmail_search",
@@ -5649,6 +5681,200 @@ def delegate_to_qoder(input_str, goal=""):
         return _qoder_delegate.delegate_to_qoder(input_str, goal)
     except Exception as exc:
         return f"ERROR: Qoder delegation unavailable: {exc}"
+
+
+def _build_qoder_task_prompt(task_title, goal, workspace):
+    return (
+        f"Task: {task_title}\n"
+        f"Goal: {goal}\n"
+        f"Workspace: {Path(workspace).resolve()}\n\n"
+        "Work only inside this workspace. You may edit files and use Bash under "
+        "Qoder IDE's own permission prompts. Use a workspace-local .venv for "
+        "dependency changes. Do not commit, push, merge, rebase, reset, clean, "
+        "run destructive commands, access secrets, read credential files, or "
+        "change anything outside the workspace. Run the relevant tests and report "
+        "the exact commands and results. Do not claim completion without evidence. "
+        "If blocked, stop and report the blocker instead of taking an unsafe action."
+    )
+
+
+def _qoder_approval_payload(task, goal, workspace, previous_unobserved):
+    warning = (
+        "A previous Qoder session may still be running. Approve only after you "
+        "have checked and stopped it."
+        if previous_unobserved else
+        "Denial or timeout creates no delegation and does not create a workspace."
+    )
+    return {
+        "request_id": uuid.uuid4().hex,
+        "task_title": task["title"],
+        "goal": goal,
+        "workspace": str(Path(workspace).resolve()),
+        "branch": "kestrel-qoder",
+        "policy": (
+            "Qoder IDE may edit workspace files and use Bash under its own permission "
+            "prompts. Use a workspace-local .venv for dependency changes. No commits, "
+            "pushes, merges, rebases, destructive commands, secret access, or changes "
+            "outside the workspace."
+        ),
+        "monitor_limit": "30 minutes",
+        "cancellation": (
+            "Stop ends Kestrel monitoring and further Kestrel input; it does not "
+            "guarantee that Qoder IDE or its child processes stop."
+        ),
+        "previous_unobserved": previous_unobserved,
+        "warning": warning,
+        "timeout_seconds": 60,
+    }
+
+
+def delegate_task(input_value):
+    import hashlib
+    import threading
+    import qoder_delegate as qd
+    import qoder_monitor as qm
+
+    if not isinstance(input_value, dict) or set(input_value) != {"task_title", "goal"}:
+        return "ERROR: delegate_task input must contain exactly task_title and goal."
+    task_title = input_value.get("task_title")
+    goal = input_value.get("goal")
+    try:
+        title = task_ledger._normalize_title(task_title)
+    except ValueError as exc:
+        return f"ERROR: {exc}"
+    if not isinstance(goal, str) or not goal.strip():
+        return "ERROR: delegate_task goal must be non-empty text."
+    goal = goal.strip()
+    if len(goal) > task_ledger.MAX_GOAL_CHARS or "\x00" in goal:
+        return "ERROR: delegate_task goal must be at most 4000 characters and contain no NUL."
+    try:
+        ledger = _current_task_ledger()
+    except task_ledger.TaskLedgerError as exc:
+        return f"ERROR: {exc}"
+    runtime = _current_qoder_runtime()
+    if ledger is None:
+        return "ERROR: Task ledger is unavailable."
+    if runtime is None:
+        return "ERROR: Qoder delegation requires the interactive Kestrel runtime."
+    try:
+        with ledger._lock:
+            ledger._load()
+            task_id = _task_id_by_title(ledger, title)
+            task = ledger._find(task_id)
+            if task["status"] != "active":
+                raise ValueError("Only the active task can be delegated")
+            if any(record["status"] in task_ledger.ACTIVE_DELEGATION_STATUSES
+                   for record in ledger.list_delegations().values()):
+                raise ValueError("Another Qoder delegation is already active")
+            previous_unobserved = any(
+                record["status"] == "unobserved"
+                for record in ledger.list_delegations().values())
+    except (task_ledger.TaskLedgerError, OSError, ValueError, KeyError) as exc:
+        return f"ERROR: {exc}"
+
+    repo_root = Path(__file__).resolve().parent
+    workspace = qd.default_workspace(repo_root)
+    try:
+        if workspace.exists():
+            qd.preflight_workspace(repo_root, workspace, create=False)
+    except (qd.DelegateError, OSError, ValueError) as exc:
+        return f"ERROR: {exc}"
+
+    payload = _qoder_approval_payload(task, goal, workspace, previous_unobserved)
+    try:
+        approved = runtime.request_approval(payload, timeout=60)
+    except Exception as exc:
+        return f"ERROR: Qoder approval failed: {type(exc).__name__}."
+    if not approved:
+        return "Qoder delegation was not approved; nothing was submitted."
+
+    stop_event = _current_stop_event() or threading.Event()
+    if stop_event.is_set():
+        return "ABORTED: stop was requested before Qoder delegation started."
+    release = None
+    record_started = False
+    try:
+        release = qd.begin_task_delegation()
+        digest = hashlib.sha256(goal.encode("utf-8")).hexdigest()
+        ledger.start_delegation(task_id, str(workspace), digest, len(goal))
+        record_started = True
+        _notify_task_ledger_updated()
+        workspace = qd.preflight_workspace(repo_root, workspace, create=True)
+        window = qd.open_workspace_window(workspace)
+        prompt = _build_qoder_task_prompt(task["title"], goal, workspace)
+        result = qd.submit_task_prompt(
+            prompt, goal, window,
+            os_module=_os_control_module(),
+            stop_event=stop_event,
+            sleep=time.sleep)
+    except Exception as exc:
+        if record_started:
+            try:
+                ledger.finish_delegation(
+                    task_id, "failed", "Qoder workspace preparation or submission failed.",
+                    "SUBMIT_FAILED")
+            except Exception:
+                pass
+        if release is not None:
+            release()
+        _notify_task_ledger_updated()
+        return f"ERROR: Qoder delegation failed: {exc}"
+
+    if result.startswith("ERROR:") or result.startswith("ABORTED:"):
+        cancelled = result.startswith("ABORTED:") or stop_event.is_set()
+        try:
+            ledger.finish_delegation(
+                task_id,
+                "cancelled" if cancelled else "failed",
+                "Monitoring stopped; Qoder may still be running."
+                if cancelled else "Qoder prompt submission failed.",
+                "MONITORING_CANCELLED_QODER_MAY_CONTINUE" if cancelled else "SUBMIT_FAILED")
+        except Exception:
+            pass
+        if release is not None:
+            release()
+        _notify_task_ledger_updated()
+        return result
+
+    try:
+        ledger.update_delegation(
+            task_id, "running", "Prompt submitted; monitoring active.")
+        _notify_task_ledger_updated()
+
+        def capture():
+            return qd.capture_workspace_window(workspace)
+
+        def analyze(path, question):
+            return describe_image(f"{path}|{question}")
+
+        monitor = qm.QoderMonitor(
+            ledger, task_id, goal, stop_event, capture, analyze,
+            runtime.report_progress, release_guard=release)
+        runtime.register_monitor(monitor)
+        monitor.start()
+    except Exception as exc:
+        # The prompt was already submitted, so this is unobserved rather than
+        # failed: Qoder may still be working even though Kestrel cannot watch.
+        if release is not None:
+            release()
+        try:
+            ledger.finish_delegation(
+                task_id, "unobserved",
+                "Prompt submitted, but monitoring could not start; "
+                "Qoder may still be running.",
+                "MONITOR_UNAVAILABLE")
+        except Exception:
+            pass
+        _notify_task_ledger_updated()
+        detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+        if goal in detail:
+            detail = detail.replace(goal, "[goal]")
+        return (
+            "ERROR: Qoder prompt was submitted, but monitoring could not start; "
+            f"Qoder may still be running. {detail[:200]}")
+    return (
+        f"Delegated task '{task['title']}' to Qoder IDE. "
+        "Monitoring started; the Task Master task remains active.")
 
 
 def save_macro(input_str):
@@ -6309,11 +6535,37 @@ def _build_tool_registry():
         ),
         ToolSpec(
             name="list_tasks",
-            description="List persistent tasks and statuses.",
+            description=(
+                "List persistent tasks, statuses, and bounded Qoder delegation "
+                "state."),
             input_schema=_input_string(max_length=0),
             effect_class="read_only",
             timeout=5,
             func=list_tasks,
+        ),
+        ToolSpec(
+            name="delegate_task",
+            description=(
+                "Delegate the active Task Master task to Qoder IDE after one inline "
+                "approval; monitor visible progress without completing the task."),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "task_title": {
+                        "type": "string", "minLength": 1,
+                        "maxLength": task_ledger.MAX_TITLE_LENGTH,
+                    },
+                    "goal": {
+                        "type": "string", "minLength": 1,
+                        "maxLength": task_ledger.MAX_GOAL_CHARS,
+                    },
+                },
+                "required": ["task_title", "goal"],
+                "additionalProperties": False,
+            },
+            effect_class="system_control",
+            timeout=90,
+            func=delegate_task,
         ),
         ToolSpec(
             name="capability_health",
@@ -6488,7 +6740,7 @@ def _live_tool_func(func):
 # Tools whose input is a structured envelope rather than a "a|b" string.
 OBJECT_INPUT_TOOLS = frozenset({
     "edit_docx_safe", "sprite_control", "musicapp_control", "kali_task",
-    "screen_copilot",
+    "screen_copilot", "delegate_task",
 })
 
 
@@ -7313,11 +7565,12 @@ def run_agent_turn(user_input, conversation_history=None, on_step=None,
                    stop_event=None, *, read_only=False, group_mode=None,
                    copilot_approval_handler=None,
                    task_ledger_instance=_TASK_LEDGER_UNSET,
-                   task_update_handler=None):
+                   task_update_handler=None, qoder_runtime=None):
     """Serialize a full turn, with cancellable waiting and scoped group context."""
     global GROUP_MODE
     _clear_copilot_runtime()
     _clear_task_runtime()
+    _clear_qoder_runtime()
 
     def cancelled():
         log = _StepLog(on_step)
@@ -7334,6 +7587,7 @@ def run_agent_turn(user_input, conversation_history=None, on_step=None,
         if stop_event is not None and stop_event.is_set():
             return cancelled()
         _set_task_runtime(task_ledger_instance, task_update_handler)
+        _set_qoder_runtime(qoder_runtime)
         _set_copilot_runtime(
             approval_handler=copilot_approval_handler,
             progress_handler=on_step,
@@ -7354,6 +7608,7 @@ def run_agent_turn(user_input, conversation_history=None, on_step=None,
         _clear_turn_route()
         _clear_copilot_runtime()
         _clear_task_runtime()
+        _clear_qoder_runtime()
         _TURN_LOCK.release()
 
 

@@ -1,0 +1,246 @@
+"""Fixed Qoder workspace and submission-guard tests."""
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+import qoder_delegate as qd
+
+
+class FakeKeyboard:
+    def __init__(self):
+        self.events = []
+
+    def hotkey(self, *keys):
+        self.events.append(("hotkey", keys))
+
+    def press(self, key):
+        self.events.append(("press", key))
+
+
+class FakeClipboard:
+    def __init__(self):
+        self.value = "previous"
+        self.copies = []
+
+    def paste(self):
+        return self.value
+
+    def copy(self, text):
+        self.copies.append(text)
+        self.value = text
+
+
+class FakeOS:
+    def __init__(self, hwnd):
+        self.hwnd = hwnd
+        self.kill = False
+
+    def ensure_kill_switch(self):
+        pass
+
+    def kill_switch_active(self):
+        return self.kill
+
+    def foreground_window(self):
+        return self.hwnd
+
+    def activate_window(self, hwnd, maximize=False):
+        self.hwnd = hwnd
+        return True
+
+
+class QoderWorkspaceTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.repo = self.root / "AgentBot"
+        self.repo.mkdir()
+        self.git(self.repo, "init")
+        self.git(self.repo, "config", "user.email", "tests@example.invalid")
+        self.git(self.repo, "config", "user.name", "Tests")
+        (self.repo / "README.md").write_text("test\n", encoding="utf-8")
+        self.git(self.repo, "add", "README.md")
+        self.git(self.repo, "commit", "-m", "initial")
+        self.git(self.repo, "branch", "-M", "main")
+        self.workspace = qd.default_workspace(self.repo)
+        self.window = qd.QoderWindow(
+            hwnd=42, title="AgentBot-qoder-workspace - Qoder IDE",
+            process="Qoder IDE.exe", left=0, top=0, width=1200, height=800)
+
+    @staticmethod
+    def git(cwd, *args):
+        return subprocess.run(
+            ["git", *args], cwd=cwd, text=True, capture_output=True,
+            check=True).stdout.strip()
+
+    def test_workspace_is_created_once_on_the_fixed_branch(self):
+        self.assertEqual(qd.preflight_workspace(self.repo, create=True), self.workspace)
+        self.assertEqual(qd.preflight_workspace(self.repo, create=True), self.workspace)
+        self.assertEqual(self.git(self.workspace, "branch", "--show-current"),
+                         "kestrel-qoder")
+        self.assertEqual(len(self.git(self.repo, "worktree", "list", "--porcelain")
+                             .split("worktree ")) - 1, 2)
+
+    def test_dirty_workspace_is_refused_without_cleaning(self):
+        qd.preflight_workspace(self.repo, create=True)
+        (self.workspace / "untracked.txt").write_text("keep", encoding="utf-8")
+        with self.assertRaisesRegex(qd.DelegateError, "dirty"):
+            qd.preflight_workspace(self.repo)
+        self.assertTrue((self.workspace / "untracked.txt").exists())
+
+    def test_workspace_behind_main_is_refused_without_fast_forward(self):
+        qd.preflight_workspace(self.repo, create=True)
+        (self.repo / "README.md").write_text("main advanced\n", encoding="utf-8")
+        self.git(self.repo, "add", "README.md")
+        self.git(self.repo, "commit", "-m", "advance main")
+        with self.assertRaisesRegex(qd.DelegateError, "behind main"):
+            qd.preflight_workspace(self.repo)
+        self.assertNotEqual(self.git(self.workspace, "rev-parse", "HEAD"),
+                            self.git(self.repo, "rev-parse", "main"))
+
+    def test_wrong_branch_is_refused_without_repair(self):
+        qd.preflight_workspace(self.repo, create=True)
+        self.git(self.workspace, "checkout", "-b", "wrong-branch")
+        with self.assertRaisesRegex(qd.DelegateError, "branch"):
+            qd.preflight_workspace(self.repo)
+        self.assertEqual(self.git(self.workspace, "branch", "--show-current"),
+                         "wrong-branch")
+
+    def test_existing_workspace_window_is_preferred(self):
+        with mock.patch.object(qd, "find_qoder_windows", return_value=[self.window]), \
+                mock.patch.object(qd, "resolve_qoder_executable") as resolve:
+            self.assertEqual(qd.open_workspace_window(self.workspace), self.window)
+        resolve.assert_not_called()
+
+    def test_missing_executable_is_refused_before_input(self):
+        with mock.patch.object(qd, "find_qoder_windows", return_value=[]), \
+                mock.patch.object(qd, "resolve_qoder_executable",
+                                  side_effect=qd.DelegateError("Qoder IDE not found")):
+            with self.assertRaisesRegex(qd.DelegateError, "not found"):
+                qd.open_workspace_window(self.workspace)
+
+    def test_raw_submission_is_blocked_while_task_guard_is_active(self):
+        release = qd.begin_task_delegation()
+        self.addCleanup(release)
+        clipboard = FakeClipboard()
+        keyboard = FakeKeyboard()
+        result = qd.delegate_to_qoder(
+            "build", os_module=FakeOS(self.window.hwnd),
+            find_windows=lambda: [self.window], clipboard=clipboard,
+            keyboard=keyboard, sleep=lambda _: None)
+        self.assertIn("Task Master", result)
+        self.assertEqual(clipboard.copies, [])
+        self.assertEqual(keyboard.events, [])
+
+    def test_second_task_guard_is_refused(self):
+        release = qd.begin_task_delegation()
+        self.addCleanup(release)
+        with self.assertRaisesRegex(qd.DelegateError, "already active"):
+            qd.begin_task_delegation()
+
+    def test_task_submission_preserves_prompt_and_success_message(self):
+        keyboard = FakeKeyboard()
+        clipboard = FakeClipboard()
+        result = qd.submit_task_prompt(
+            "line one\nline two", "tests passed", self.window,
+            os_module=FakeOS(self.window.hwnd), clipboard=clipboard,
+            keyboard=keyboard, sleep=lambda _: None)
+        self.assertEqual(result, qd.SUCCESS_MESSAGE)
+        self.assertEqual(clipboard.copies, ["line one\nline two", "previous"])
+        self.assertEqual(keyboard.events, [
+            ("hotkey", ("ctrl", "l")),
+            ("hotkey", ("ctrl", "v")),
+            ("press", "enter"),
+        ])
+
+    def test_task_submission_honors_a_stop_before_any_input(self):
+        import threading
+        keyboard = FakeKeyboard()
+        clipboard = FakeClipboard()
+        stop_event = threading.Event()
+        stop_event.set()
+        result = qd.submit_task_prompt(
+            "build", "tests passed", self.window,
+            os_module=FakeOS(self.window.hwnd), clipboard=clipboard,
+            keyboard=keyboard, sleep=lambda _: None, stop_event=stop_event)
+        self.assertTrue(result.startswith("ABORTED:"), result)
+        self.assertEqual(clipboard.copies, [])
+        self.assertEqual(keyboard.events, [])
+
+
+class TaskDelegationGuardTests(unittest.TestCase):
+    """Release-path coverage for the process-local Task Master guard."""
+
+    def setUp(self):
+        # Registered first so it runs last (addCleanup is LIFO) and the guard
+        # is cleared even when an assertion fails before release is reached.
+        self.addCleanup(self._force_clear_guard)
+
+    @staticmethod
+    def _force_clear_guard():
+        with qd._task_guard_lock:
+            qd._task_delegation_active = False
+
+    @staticmethod
+    def window(hwnd=42):
+        return qd.QoderWindow(
+            hwnd=hwnd, title="AgentBot-qoder-workspace - Qoder IDE",
+            process="Qoder IDE.exe", left=0, top=0, width=1200, height=800)
+
+    def test_release_deactivates_the_task_guard(self):
+        release = qd.begin_task_delegation()
+        self.addCleanup(release)
+
+        self.assertIs(qd._task_delegation_is_active(), True)
+        release()
+        self.assertIs(qd._task_delegation_is_active(), False)
+        # Release is idempotent; a second call must not raise or re-arm.
+        release()
+        self.assertIs(qd._task_delegation_is_active(), False)
+
+    def test_stale_release_cannot_clear_a_newer_delegation(self):
+        release_a = qd.begin_task_delegation()
+        self.addCleanup(release_a)
+        release_a()
+        self.assertIs(qd._task_delegation_is_active(), False)
+
+        release_b = qd.begin_task_delegation()
+        self.addCleanup(release_b)
+
+        self.assertIs(qd._task_delegation_is_active(), True)
+        release_a()  # Stale release from the finished delegation.
+        self.assertIs(qd._task_delegation_is_active(), True)
+        release_b()
+        self.assertIs(qd._task_delegation_is_active(), False)
+
+    def test_raw_submission_works_again_after_release(self):
+        release = qd.begin_task_delegation()
+        self.addCleanup(release)
+        release()
+
+        window = self.window(hwnd=7)
+        clipboard = FakeClipboard()
+        keyboard = FakeKeyboard()
+        result = qd.delegate_to_qoder(
+            "build", os_module=FakeOS(window.hwnd),
+            find_windows=lambda: [window], clipboard=clipboard,
+            keyboard=keyboard, sleep=lambda _: None)
+
+        self.assertEqual(result, qd.SUCCESS_MESSAGE)
+        self.assertEqual(clipboard.copies, ["build", "previous"])
+        self.assertEqual(keyboard.events, [
+            ("hotkey", ("ctrl", "l")),
+            ("hotkey", ("ctrl", "v")),
+            ("press", "enter"),
+        ])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

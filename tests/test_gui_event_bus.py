@@ -2,6 +2,7 @@ from contextlib import ExitStack
 import os
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -25,7 +26,8 @@ class GuiEventBusTests(unittest.TestCase):
             **config.DEFAULTS, "AGENT_MEMORY_DIR": self.tmp.name})
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.window = gui.AgentWindow()
+        self.window = gui.AgentWindow(
+            task_ledger_path=Path(self.tmp.name) / "task_ledger.json")
         self.window.show()
         self.app.processEvents()
 

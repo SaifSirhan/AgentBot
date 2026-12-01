@@ -153,6 +153,35 @@ class QoderDelegateTests(unittest.TestCase):
         self.assertEqual(qd._validate("prompt", None),
                          ("prompt", qd.DEFAULT_GOAL))
 
+    def test_raw_tool_keeps_the_legacy_4000_prompt_and_500_goal_limits(self):
+        result = qd.delegate_to_qoder(
+            "x" * (qd.MAX_PROMPT_CHARS + 1), GOAL, os_module=self.os,
+            find_windows=lambda: [WINDOW], clipboard=self.clipboard,
+            keyboard=self.keyboard, sleep=lambda _: None)
+        self.assertTrue(result.startswith("ERROR: prompt is too long"), result)
+
+        result = qd.delegate_to_qoder(
+            PROMPT, "g" * (qd.MAX_GOAL_CHARS + 1), os_module=self.os,
+            find_windows=lambda: [WINDOW], clipboard=self.clipboard,
+            keyboard=self.keyboard, sleep=lambda _: None)
+        self.assertTrue(result.startswith("ERROR: goal is too long"), result)
+
+        self.assertEqual(self.clipboard.copies, [])
+        self.assertEqual(self.keyboard.events, [])
+
+    def test_task_validation_allows_more_than_the_raw_prompt_limit(self):
+        prompt = "x" * 5_000
+        self.assertEqual(qd.MAX_PROMPT_CHARS, 4_000)
+        self.assertEqual(qd.MAX_GOAL_CHARS, 500)
+        self.assertEqual(qd.TASK_MAX_PROMPT_CHARS, 6_000)
+        self.assertEqual(qd.TASK_MAX_GOAL_CHARS, 4_000)
+        result = qd.delegate_to_qoder(
+            prompt, GOAL, os_module=self.os, find_windows=lambda: [WINDOW],
+            clipboard=self.clipboard, keyboard=self.keyboard,
+            sleep=lambda _: None)
+        self.assertTrue(result.startswith("ERROR: prompt is too long"), result)
+        self.assertEqual(qd._validate_task_prompt(prompt, "goal"), (prompt, "goal"))
+
     def test_invalid_prompt_never_touches_clipboard_or_keyboard(self):
         result = qd.delegate_to_qoder(
             "   ", GOAL, os_module=self.os,

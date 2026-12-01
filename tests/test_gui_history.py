@@ -4,6 +4,7 @@ Run: python -m unittest tests.test_gui_history -v
 """
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -18,6 +19,7 @@ from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 import agent_gui_qt as g  # noqa: E402
+import config  # noqa: E402
 
 
 class CommandHistoryTests(unittest.TestCase):
@@ -189,10 +191,24 @@ class SendRecordsHistoryTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.window = g.AgentWindow()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        # Isolation: config.memory_dir() re-reads load_config() on every call,
+        # so the patch must be live before AgentWindow is built — send() and
+        # tearDown's close() both reach conversation.json through it.
+        patcher = mock.patch.object(config, "load_config", return_value={
+            **config.DEFAULTS, "AGENT_MEMORY_DIR": temporary.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.window = g.AgentWindow(
+            task_ledger_path=Path(temporary.name) / "task_ledger.json")
         self.window.show()
         for _ in range(20):
             self.app.processEvents()
+        self.assertTrue(Path(config.memory_dir()).samefile(
+            Path(temporary.name)))
+        self.assertTrue(Path(config.memory_path("conversation.json")
+                             ).is_relative_to(Path(temporary.name)))
 
     def tearDown(self):
         self.window.close()

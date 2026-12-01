@@ -4,14 +4,23 @@ Qoder's documented Windows shortcut for Open/Close Chat is Ctrl+L. The tool
 uses pyperclip for the prompt, pygetwindow to find a verified Qoder window,
 and pyautogui to open chat, paste, and submit. It returns immediately after
 submission; waiting and verification belong to the ReAct loop.
+
+The module also owns the single fixed Task Master workspace
+(``AgentBot-qoder-workspace`` on branch ``kestrel-qoder``), the process-local
+delegation guard that keeps one Task Master delegation active at a time, and
+the guarded submission path that refuses to type into any unverified window.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import os
+import shutil
+import subprocess
+import tempfile
 import threading
 import time
+from pathlib import Path
 from typing import Callable, Optional, Sequence
 
 # Qoder docs: Open/Close Chat is Ctrl+L on Windows. The Qoder window is
@@ -28,7 +37,16 @@ PASTE_SETTLE_SECONDS = 0.3
 SUBMIT_SETTLE_SECONDS = 0.4
 SUCCESS_MESSAGE = "Prompt sent to Qoder IDE. Waiting for completion."
 
+WORKSPACE_NAME = "AgentBot-qoder-workspace"
+WORKSPACE_BRANCH = "kestrel-qoder"
+QODER_WINDOW_WAIT_SECONDS = 10
+TASK_MAX_PROMPT_CHARS = 6_000
+TASK_MAX_GOAL_CHARS = 4_000
+
 _delegate_lock = threading.Lock()
+_task_guard_lock = threading.Lock()
+_task_delegation_active = False
+_task_guard_generation = 0
 
 
 class DelegateError(Exception):
@@ -40,6 +58,10 @@ class _Aborted(Exception):
 
 
 class _FocusLost(Exception):
+    pass
+
+
+class _Cancelled(Exception):
     pass
 
 
@@ -219,7 +241,9 @@ def _focus_window(
     return False
 
 
-def _check(os_module, window: QoderWindow) -> None:
+def _check(os_module, window: QoderWindow, stop_event=None) -> None:
+    if stop_event is not None and stop_event.is_set():
+        raise _Cancelled()
     if getattr(os_module, "kill_switch_active", lambda: False)():
         raise _Aborted()
     if os_module.foreground_window() != window.hwnd:
@@ -236,6 +260,320 @@ def _resolve_keyboard(keyboard):
     if keyboard is None:
         import pyautogui as keyboard
     return keyboard
+
+
+# ----------------------------------------------------------------------
+# Task Master delegation guard
+# ----------------------------------------------------------------------
+def begin_task_delegation() -> Callable[[], None]:
+    """Claim the process-local Task Master delegation slot.
+
+    Returns an idempotent release callable. The guard is token-based so a
+    stale release from an older delegation cannot clear a newer one.
+    """
+    global _task_delegation_active, _task_guard_generation
+    with _task_guard_lock:
+        if _task_delegation_active:
+            raise DelegateError("A Task Master Qoder delegation is already active")
+        _task_delegation_active = True
+        _task_guard_generation += 1
+        token = _task_guard_generation
+
+    def release():
+        global _task_delegation_active
+        with _task_guard_lock:
+            if _task_guard_generation == token:
+                _task_delegation_active = False
+
+    return release
+
+
+def _task_delegation_is_active() -> bool:
+    with _task_guard_lock:
+        return _task_delegation_active
+
+
+# ----------------------------------------------------------------------
+# Fixed workspace
+# ----------------------------------------------------------------------
+def default_workspace(repo_root) -> Path:
+    return Path(repo_root).resolve().parent / WORKSPACE_NAME
+
+
+def _git_result(repo_root, *args):
+    try:
+        return subprocess.run(
+            ["git", *args], cwd=str(repo_root), text=True, capture_output=True,
+            timeout=20, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise DelegateError(f"Git command failed: {exc}") from exc
+
+
+def _git(repo_root, *args) -> str:
+    result = _git_result(repo_root, *args)
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout or "git command failed").strip()
+        raise DelegateError(detail)
+    return result.stdout.strip()
+
+
+def _same_path(left, right) -> bool:
+    return os.path.normcase(str(Path(left).resolve())) == os.path.normcase(
+        str(Path(right).resolve()))
+
+
+def _git_path(base, value) -> Path:
+    path = Path(value)
+    return path if path.is_absolute() else Path(base) / path
+
+
+def preflight_workspace(repo_root, workspace=None, create=False) -> Path:
+    """Verify the one fixed Qoder worktree, optionally creating it once."""
+    repo_root = Path(repo_root).resolve()
+    workspace = Path(workspace or default_workspace(repo_root)).resolve()
+    if not workspace.exists():
+        if not create:
+            raise DelegateError(f"Qoder workspace does not exist: {workspace}")
+        branch = _git_result(
+            repo_root, "show-ref", "--verify", "--quiet",
+            f"refs/heads/{WORKSPACE_BRANCH}")
+        if branch.returncode == 0:
+            _git(repo_root, "worktree", "add", str(workspace), WORKSPACE_BRANCH)
+        elif branch.returncode == 1:
+            _git(repo_root, "worktree", "add", "-b", WORKSPACE_BRANCH,
+                 str(workspace), "HEAD")
+        else:
+            raise DelegateError((branch.stderr or "Could not inspect branch").strip())
+    if not workspace.is_dir():
+        raise DelegateError(f"Qoder workspace is not a directory: {workspace}")
+    root = _git(workspace, "rev-parse", "--show-toplevel")
+    if not _same_path(root, workspace):
+        raise DelegateError("Qoder workspace path is not the Git worktree root")
+    repo_common = _git_path(
+        repo_root, _git(repo_root, "rev-parse", "--git-common-dir"))
+    workspace_common = _git_path(
+        workspace, _git(workspace, "rev-parse", "--git-common-dir"))
+    if not _same_path(repo_common, workspace_common):
+        raise DelegateError("Qoder workspace belongs to another Git repository")
+    branch = _git(workspace, "branch", "--show-current")
+    if branch != WORKSPACE_BRANCH:
+        raise DelegateError(
+            f"Qoder workspace branch must be {WORKSPACE_BRANCH}; "
+            f"found {branch or 'detached HEAD'}")
+    status = _git(workspace, "status", "--porcelain")
+    if status:
+        raise DelegateError(
+            "Qoder workspace is dirty; clean or preserve its changes manually "
+            "before delegating")
+    behind = _git_result(workspace, "rev-list", "--count", "HEAD..main")
+    if behind.returncode != 0:
+        raise DelegateError((behind.stderr or "Could not compare main").strip())
+    if int(behind.stdout.strip() or "0") > 0:
+        raise DelegateError(
+            "Qoder workspace is behind main; update it manually before delegating")
+    return workspace
+
+
+# ----------------------------------------------------------------------
+# Qoder IDE executable and workspace window
+# ----------------------------------------------------------------------
+def resolve_qoder_executable(env=None, which=None) -> str:
+    """Return a Qoder IDE executable that supports ``--new-window <path>``.
+
+    The help check keeps an unrelated ``qoder`` product from being launched
+    as if it were the IDE.
+    """
+    env = os.environ if env is None else env
+    which = shutil.which if which is None else which
+    candidates = []
+    configured = str(env.get("QODER_IDE_PATH") or "").strip()
+    if configured:
+        candidates.append(configured)
+    local_app = env.get("LOCALAPPDATA")
+    if local_app:
+        base = Path(local_app) / "Programs" / "Qoder IDE" / "bin"
+        candidates.extend(str(base / name) for name in ("qoder.exe", "qoder.cmd", "qoder"))
+    found = which("qoder")
+    if found:
+        candidates.append(found)
+    for candidate in candidates:
+        if not candidate or not Path(candidate).is_file():
+            continue
+        try:
+            result = subprocess.run(
+                [candidate, "--help"], text=True, capture_output=True,
+                timeout=10, check=False)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        help_text = (result.stdout or "") + (result.stderr or "")
+        if result.returncode == 0 and "--new-window" in help_text:
+            return str(candidate)
+    raise DelegateError(
+        "Qoder IDE not found; set QODER_IDE_PATH to a verified qoder executable")
+
+
+def find_workspace_window(workspace, find_windows=None) -> QoderWindow:
+    find_windows = find_windows or find_qoder_windows
+    folder = Path(workspace).name.casefold()
+    for window in find_windows():
+        if folder in window.title.casefold():
+            return window
+    raise DelegateError("No verified Qoder IDE workspace window was found")
+
+
+def open_workspace_window(workspace, *, env=None, find_windows=None,
+                          launch=None, sleep=time.sleep,
+                          monotonic=time.monotonic) -> QoderWindow:
+    """Focus the verified workspace window, launching Qoder IDE if needed."""
+    workspace = Path(workspace).resolve()
+    find_windows = find_windows or find_qoder_windows
+    try:
+        return find_workspace_window(workspace, find_windows)
+    except DelegateError:
+        pass
+    executable = resolve_qoder_executable(env=env)
+    if launch is None:
+        def launch(path):
+            return subprocess.Popen(
+                [executable, "--new-window", str(path)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        launch(workspace)
+    except Exception as exc:
+        raise DelegateError(f"Could not launch Qoder IDE: {exc}") from exc
+    deadline = monotonic() + QODER_WINDOW_WAIT_SECONDS
+    while monotonic() < deadline:
+        try:
+            return find_workspace_window(workspace, find_windows)
+        except DelegateError:
+            sleep(0.25)
+    raise DelegateError(
+        "Qoder IDE did not open a verified workspace window within 10 seconds")
+
+
+# ----------------------------------------------------------------------
+# Submission
+# ----------------------------------------------------------------------
+def _submit_to_window(prompt, goal, window, *, os_module, clipboard,
+                      keyboard, sleep, stop_event=None) -> str:
+    previous = None
+    copied = False
+    try:
+        if stop_event is not None and stop_event.is_set():
+            return "ABORTED: stop was requested before Qoder prompt submission."
+        if not _focus_window(window, os_module, sleep):
+            return ("ERROR: could not bring Qoder IDE to the foreground; "
+                    "refusing to type into another window.")
+        try:
+            previous = clipboard.paste()
+        except Exception:
+            previous = None
+        try:
+            clipboard.copy(prompt)
+            copied = True
+        except Exception as exc:
+            return f"ERROR: could not copy the prompt to the clipboard: {exc}"
+
+        try:
+            _check(os_module, window, stop_event)
+            keyboard.hotkey(*CHAT_SHORTCUT)
+            sleep(SHORTCUT_SETTLE_SECONDS)
+
+            _check(os_module, window, stop_event)
+            keyboard.hotkey("ctrl", "v")
+            sleep(PASTE_SETTLE_SECONDS)
+
+            _check(os_module, window, stop_event)
+            keyboard.press("enter")
+            sleep(SUBMIT_SETTLE_SECONDS)
+        except _Cancelled:
+            return "ABORTED: stop was requested before Qoder prompt submission."
+        except _Aborted:
+            return "ABORTED: kill switch is latched (Ctrl+Alt+Shift+Esc)."
+        except _FocusLost:
+            return ("ERROR: Qoder IDE lost the foreground before the prompt "
+                    "was submitted; the prompt may be in the chat but was not "
+                    "sent.")
+        except Exception as exc:
+            if type(exc).__name__ == "FailSafeException":
+                return ("ABORTED: mouse moved to a screen corner "
+                        "(PyAutoGUI failsafe).")
+            return f"ERROR: keyboard input failed: {exc}"
+        return SUCCESS_MESSAGE
+    finally:
+        if copied and previous is not None:
+            try:
+                clipboard.copy(previous)
+            except Exception:
+                pass
+
+
+def _validate_task_prompt(prompt, goal) -> tuple[str, str]:
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise DelegateError("delegate_task prompt must be non-empty text")
+    if len(prompt) > TASK_MAX_PROMPT_CHARS or "\x00" in prompt:
+        raise DelegateError("delegate_task prompt is too long or contains NUL")
+    if not isinstance(goal, str) or not goal.strip():
+        raise DelegateError("delegate_task goal must be non-empty text")
+    if len(goal) > TASK_MAX_GOAL_CHARS or "\x00" in goal:
+        raise DelegateError("delegate_task goal is too long or contains NUL")
+    return prompt.strip(), goal.strip()
+
+
+def submit_task_prompt(prompt, goal, window, *, os_module=None,
+                       clipboard=None, keyboard=None, sleep=time.sleep,
+                       stop_event=None) -> str:
+    """Submit one Task Master prompt using the larger task prompt limits."""
+    try:
+        prompt, goal = _validate_task_prompt(prompt, goal)
+    except DelegateError as exc:
+        return f"ERROR: {exc}"
+    if not _delegate_lock.acquire(blocking=False):
+        return "ERROR: another Qoder delegation is already running."
+    try:
+        try:
+            os_module = os_module or __import__("os_control")
+            clipboard = _resolve_clipboard(clipboard)
+            keyboard = _resolve_keyboard(keyboard)
+            os_module.ensure_kill_switch()
+        except Exception as exc:
+            return f"ERROR: Qoder delegation dependencies unavailable: {exc}"
+        if getattr(os_module, "kill_switch_active", lambda: False)():
+            return "ABORTED: kill switch is latched (Ctrl+Alt+Shift+Esc)."
+        return _submit_to_window(
+            prompt, goal, window, os_module=os_module, clipboard=clipboard,
+            keyboard=keyboard, sleep=sleep, stop_event=stop_event)
+    finally:
+        _delegate_lock.release()
+
+
+# ----------------------------------------------------------------------
+# Temporary workspace-window capture
+# ----------------------------------------------------------------------
+def capture_workspace_window(workspace, *, find_windows=None) -> str:
+    """Capture only the verified Qoder window and return a temporary PNG."""
+    window = find_workspace_window(workspace, find_windows)
+    try:
+        import mss
+        import mss.tools  # noqa: F401  (the submodule is not always preloaded)
+    except Exception as exc:
+        raise DelegateError(f"Screen capture unavailable: {exc}") from exc
+    fd, path = tempfile.mkstemp(prefix="kestrel-qoder-", suffix=".png")
+    os.close(fd)
+    try:
+        with mss.mss() as capture:
+            shot = capture.grab({
+                "left": int(window.left), "top": int(window.top),
+                "width": int(window.width), "height": int(window.height),
+            })
+            Path(path).write_bytes(mss.tools.to_png(shot.rgb, shot.size))
+    except Exception:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        raise
+    return path
 
 
 # ----------------------------------------------------------------------
@@ -257,10 +595,11 @@ def delegate_to_qoder(
     except DelegateError as exc:
         return f"ERROR: {exc}"
 
+    if _task_delegation_is_active():
+        return "ERROR: a Task Master Qoder delegation is active; wait for it to finish."
+
     if not _delegate_lock.acquire(blocking=False):
         return "ERROR: another Qoder delegation is already running."
-    previous = None
-    copied = False
     try:
         try:
             if os_module is None:
@@ -288,50 +627,8 @@ def delegate_to_qoder(
                     "and try again; its title and process must contain "
                     "'Qoder'.")
 
-        window = windows[0]
-        if not _focus_window(window, os_module, sleep):
-            return ("ERROR: could not bring Qoder IDE to the foreground; "
-                    "refusing to type into another window.")
-
-        try:
-            previous = clipboard.paste()
-        except Exception:
-            previous = None
-        try:
-            clipboard.copy(prompt)
-            copied = True
-        except Exception as exc:
-            return f"ERROR: could not copy the prompt to the clipboard: {exc}"
-
-        try:
-            _check(os_module, window)
-            keyboard.hotkey(*CHAT_SHORTCUT)
-            sleep(SHORTCUT_SETTLE_SECONDS)
-
-            _check(os_module, window)
-            keyboard.hotkey("ctrl", "v")
-            sleep(PASTE_SETTLE_SECONDS)
-
-            _check(os_module, window)
-            keyboard.press("enter")
-            sleep(SUBMIT_SETTLE_SECONDS)
-        except _Aborted:
-            return "ABORTED: kill switch is latched (Ctrl+Alt+Shift+Esc)."
-        except _FocusLost:
-            return ("ERROR: Qoder IDE lost the foreground before the prompt "
-                    "was submitted; the prompt may be in the chat but was not "
-                    "sent.")
-        except Exception as exc:
-            if type(exc).__name__ == "FailSafeException":
-                return ("ABORTED: mouse moved to a screen corner "
-                        "(PyAutoGUI failsafe).")
-            return f"ERROR: keyboard input failed: {exc}"
-
-        return SUCCESS_MESSAGE
+        return _submit_to_window(
+            prompt, goal, windows[0], os_module=os_module, clipboard=clipboard,
+            keyboard=keyboard, sleep=sleep)
     finally:
-        if copied and previous is not None:
-            try:
-                clipboard.copy(previous)
-            except Exception:
-                pass
         _delegate_lock.release()

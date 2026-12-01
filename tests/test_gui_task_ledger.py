@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
 import agent  # noqa: E402
 import agent_gui_qt as g  # noqa: E402
+import config  # noqa: E402
 
 
 class TaskLedgerGuiTests(unittest.TestCase):
@@ -29,8 +31,30 @@ class TaskLedgerGuiTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
+        # Isolation: the conversation store has no AgentWindow kwarg, so the
+        # only lever is config.load_config — memory_dir() calls it on every
+        # access and is not memoized. Started here, before open_window() ever
+        # constructs a window, which is 14 lines after this temp dir exists.
+        patcher = mock.patch.object(config, "load_config", return_value={
+            **config.DEFAULTS, "AGENT_MEMORY_DIR": temporary.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self._memory_dir = temporary.name
+        # Residual writer the load_config lever cannot reach: agent.MOOD_FILE
+        # is resolved once at import time (agent.py:879), so save_mood keeps
+        # hitting the human's real mood.json unless the constant itself is
+        # redirected. conversation.json is safe because _conversation_file()
+        # (agent.py:78) re-resolves through memory_path() on every call.
+        mood_patcher = mock.patch.object(
+            agent, "MOOD_FILE", os.path.join(temporary.name, "mood.json"))
+        mood_patcher.start()
+        self.addCleanup(mood_patcher.stop)
         self.path = Path(temporary.name) / "task_ledger.json"
         self.window = None
+        self.assertTrue(Path(config.memory_dir()).samefile(
+            Path(temporary.name)))
+        self.assertTrue(Path(config.memory_path("conversation.json")
+                             ).is_relative_to(Path(temporary.name)))
 
     def tearDown(self):
         if self.window is not None:
@@ -118,7 +142,7 @@ class TaskLedgerGuiTests(unittest.TestCase):
             def run_agent_turn(self, text, history, on_step=None,
                                stop_event=None, copilot_approval_handler=None,
                                task_ledger_instance=None,
-                               task_update_handler=None):
+                               task_update_handler=None, qoder_runtime=None):
                 task_ledger_instance.add_task("Added by agent")
                 callback_threads.append(threading.get_ident())
                 task_update_handler()
@@ -197,7 +221,7 @@ class TaskLedgerGuiTests(unittest.TestCase):
             def run_agent_turn(self, text, history, on_step=None,
                                stop_event=None, copilot_approval_handler=None,
                                task_ledger_instance=None,
-                               task_update_handler=None):
+                               task_update_handler=None, qoder_runtime=None):
                 mutation_started.set()
                 if not allow_mutation.wait(timeout=5):
                     raise TimeoutError("GUI test did not release the mutation")
@@ -420,6 +444,60 @@ class TaskLedgerGuiTests(unittest.TestCase):
         self.assertIn("Only planned tasks", self.card().error_label.text())
         self.assertTrue(self.card().error_label.isVisible())
         self.assertFalse(self.card().add_button.isEnabled())
+
+    def test_qoder_approval_card_approve_deny_and_timeout(self):
+        window = self.open_window()
+        payload = {
+            "request_id": "one", "task_title": "Fix parser", "goal": "tests pass",
+            "workspace": "C:/workspace", "branch": "kestrel-qoder",
+            "policy": "No secrets or outside changes.",
+            "monitor_limit": "30 minutes",
+            "cancellation": "Qoder may still run.",
+            "warning": "Denial executes nothing.", "timeout_seconds": 60,
+        }
+        card = g.QoderApprovalCard(payload)
+        self.assertIn("Fix parser", card.text())
+        seen = []
+        card.resolved.connect(seen.append)
+        card.approve_btn.click()
+        self.assertEqual(seen, [True])
+        denied = g.QoderApprovalCard(dict(payload, request_id="two", timeout_seconds=0.01))
+        denied_seen = []
+        denied.resolved.connect(denied_seen.append)
+        deadline = time.monotonic() + 1
+        while not denied_seen and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(0.005)
+        self.assertEqual(denied_seen, [False])
+
+    def test_qoder_progress_updates_existing_workspace_activity(self):
+        window = self.open_window()
+        window._on_qoder_progress("Qoder: Tests are still running.")
+        self.assertIn("Qoder: Tests are still running.",
+                      window.task_workspace.steps_text())
+
+    def test_ledger_signal_includes_delegations_and_summary_suffix(self):
+        window = self.open_window()
+        task = self.add_task("Fix parser")
+        window.task_ledger.activate_task(task["id"])
+        window.task_ledger.focus_task(task["id"])
+        window.task_ledger.start_delegation(
+            task["id"], "C:/workspace", "a" * 64, 5)
+        states = []
+        window.ledger_updated.connect(states.append)
+        window._refresh_task_ledger()
+        self.assertIn(task["id"], states[-1]["delegations"])
+        self.assertIn("Qoder: starting", window.task_workspace.ledger_summary.text())
+
+    def test_startup_recovery_marks_active_delegation_unobserved(self):
+        ledger = __import__("task_ledger").TaskLedger(self.path)
+        task = ledger.add_task("Recover me")
+        ledger.activate_task(task["id"])
+        ledger.start_delegation(task["id"], "C:/workspace", "a" * 64, 5)
+        window = self.open_window()
+        record = window.task_ledger.get_delegation(task["id"])
+        self.assertEqual(record["status"], "unobserved")
+        self.assertEqual(record["error"], "MONITORING_LOST_ON_RESTART")
 
     def test_corrupt_ledger_is_visible_and_never_overwritten(self):
         original = b'{"version": 1, "tasks": ['

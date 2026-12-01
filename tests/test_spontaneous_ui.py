@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 import agent_gui_qt as g  # noqa: E402
+import config  # noqa: E402
 
 
 class FakeControl:
@@ -44,10 +45,24 @@ class SpontaneousUiTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.window = g.AgentWindow()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        # Isolation: config.memory_dir() re-reads load_config() on every call,
+        # so patching it before the window is built relocates the conversation
+        # store that tearDown's close() -> hide_to_tray() writes.
+        patcher = mock.patch.object(config, "load_config", return_value={
+            **config.DEFAULTS, "AGENT_MEMORY_DIR": temporary.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.window = g.AgentWindow(
+            task_ledger_path=Path(temporary.name) / "task_ledger.json")
         self.window.show()
         for _ in range(10):
             self.app.processEvents()
+        self.assertTrue(Path(config.memory_dir()).samefile(
+            Path(temporary.name)))
+        self.assertTrue(Path(config.memory_path("conversation.json")
+                             ).is_relative_to(Path(temporary.name)))
 
     def tearDown(self):
         timer = self.window._spontaneous_timer

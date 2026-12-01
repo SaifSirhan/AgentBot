@@ -4,6 +4,7 @@ Run: python -m unittest tests.test_gui_help_autocomplete -v
 """
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -18,6 +19,7 @@ from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
 import agent_gui_qt as g  # noqa: E402
+import config  # noqa: E402
 
 
 class HelpMessageTests(unittest.TestCase):
@@ -48,9 +50,22 @@ class HelpCommandTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.window = g.AgentWindow()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        # Isolation: slash-command handling saves the conversation through
+        # get_agent(), so the store must live in this temp dir.
+        patcher = mock.patch.object(config, "load_config", return_value={
+            **config.DEFAULTS, "AGENT_MEMORY_DIR": temporary.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.window = g.AgentWindow(
+            task_ledger_path=Path(temporary.name) / "task_ledger.json")
         for _ in range(10):
             self.app.processEvents()
+        self.assertTrue(Path(config.memory_dir()).samefile(
+            Path(temporary.name)))
+        self.assertTrue(Path(config.memory_path("conversation.json")
+                             ).is_relative_to(Path(temporary.name)))
 
     def tearDown(self):
         self.window.close()
@@ -223,10 +238,23 @@ class TaskContextTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.window = g.AgentWindow()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        # Isolation: TaskContextTests exercises /new and /forget, both of
+        # which call save_conversation_history([]) against the real store.
+        patcher = mock.patch.object(config, "load_config", return_value={
+            **config.DEFAULTS, "AGENT_MEMORY_DIR": temporary.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.window = g.AgentWindow(
+            task_ledger_path=Path(temporary.name) / "task_ledger.json")
         self.window._agent_ready = True
         for _ in range(10):
             self.app.processEvents()
+        self.assertTrue(Path(config.memory_dir()).samefile(
+            Path(temporary.name)))
+        self.assertTrue(Path(config.memory_path("conversation.json")
+                             ).is_relative_to(Path(temporary.name)))
 
     def tearDown(self):
         self.window.close()

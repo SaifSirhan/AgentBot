@@ -35,7 +35,10 @@ class DragDropTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.window = g.AgentWindow()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.window = g.AgentWindow(
+            task_ledger_path=Path(temporary.name) / "task_ledger.json")
         self.window.show()
         for _ in range(20):
             self.app.processEvents()

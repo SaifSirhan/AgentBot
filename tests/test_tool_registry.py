@@ -151,6 +151,7 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         "focus_task",
         "activate_task",
         "list_tasks",
+        "delegate_task",
         "capability_health",
     }
 
@@ -617,6 +618,35 @@ class PromptCatalogIntegrationTests(unittest.TestCase):
                          "string")
         self.assertLessEqual(
             len(prompt) // 4, self.agent.MAX_PROMPT_TOKENS)
+
+    def test_delegate_task_routes_with_compact_object_schema(self):
+        result = self.route("delegate the active task to Qoder")
+        self.assertIn("- delegate_task:", result.system_prompt)
+        schema = self.schema_for(result.system_prompt, "delegate_task")
+        self.assertEqual(schema["type"], "object")
+        self.assertEqual(set(schema["properties"]), {"task_title", "goal"})
+
+    def test_delegate_task_prompt_catalog_metadata_is_pinned(self):
+        import prompt_catalog
+
+        self.assertIn("delegate_task", prompt_catalog.OS_TOOLS)
+        self.assertEqual(
+            prompt_catalog.DESCRIPTIONS["delegate_task"],
+            "Delegate the active persistent task to Qoder IDE with one approval "
+            "and bounded monitoring; does not complete the task.")
+        self.assertEqual(
+            prompt_catalog.EXTRA_KEYWORDS["delegate_task"],
+            ("task", "tasks", "delegate", "qoder", "active", "monitor",
+             "coding", "build", "workspace"))
+
+    def test_rag_citation_directive_remains_in_static_prompt(self):
+        # _route_prompt returns only the router catalog and its rule sections;
+        # agent.CORE_RULES holds this directive and is appended by
+        # _build_plan_prompt, so the assembled static prompt is what to guard.
+        self.agent._clear_turn_route()
+        self.addCleanup(self.agent._clear_turn_route)
+        prompt = self.agent._build_plan_prompt("hello", "")
+        self.assertIn("use rag_search and cite the retrieved source", prompt)
 
 
 if __name__ == "__main__":

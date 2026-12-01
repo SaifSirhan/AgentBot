@@ -33,7 +33,8 @@ class SmokeAgent:
 
     def run_agent_turn(self, text, history, on_step=None, stop_event=None,
                        copilot_approval_handler=None,
-                       task_ledger_instance=None, task_update_handler=None):
+                       task_ledger_instance=None, task_update_handler=None,
+                       qoder_runtime=None):
         assert callable(copilot_approval_handler)
         assert stop_event is not None
         on_step("Copilot: Planning step 1…")

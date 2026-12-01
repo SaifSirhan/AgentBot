@@ -10,6 +10,7 @@ Run: python -m unittest tests.test_gui_chrome -v
 """
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -38,7 +39,10 @@ class TitleBarPresenceTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.window = g.AgentWindow()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.window = g.AgentWindow(
+            task_ledger_path=Path(temporary.name) / "task_ledger.json")
         self.window.show()
         for _ in range(10):
             self.app.processEvents()
@@ -93,7 +97,10 @@ class TitleBarButtonTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.window = g.AgentWindow()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.window = g.AgentWindow(
+            task_ledger_path=Path(temporary.name) / "task_ledger.json")
         self.window.resize(1100, 700)
         self.window.show()
         for _ in range(10):
@@ -184,7 +191,10 @@ class TitleBarTitleSyncTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.window = g.AgentWindow()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.window = g.AgentWindow(
+            task_ledger_path=Path(temporary.name) / "task_ledger.json")
         self.window.resize(900, 600)
         self.window.show()
         for _ in range(10):

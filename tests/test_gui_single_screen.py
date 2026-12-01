@@ -4,6 +4,7 @@ Run: python -m unittest tests.test_gui_single_screen -v
 """
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -21,6 +22,7 @@ from PySide6.QtWidgets import (  # noqa: E402
 )
 
 import agent_gui_qt as g  # noqa: E402
+import config  # noqa: E402
 
 
 class SingleScreenTests(unittest.TestCase):
@@ -29,12 +31,26 @@ class SingleScreenTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.window = g.AgentWindow()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        # Isolation: this suite reaches the real conversation store through
+        # get_agent(); redirect it into this temp dir via the only available
+        # lever (config.load_config feeds the unmemoized memory_dir()).
+        patcher = mock.patch.object(config, "load_config", return_value={
+            **config.DEFAULTS, "AGENT_MEMORY_DIR": temporary.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.window = g.AgentWindow(
+            task_ledger_path=Path(temporary.name) / "task_ledger.json")
         self.window.resize(1480, 820)
         self.window.show()
         for _ in range(10):
             self.app.processEvents()
         self.addCleanup(self.window.deleteLater)
+        self.assertTrue(Path(config.memory_dir()).samefile(
+            Path(temporary.name)))
+        self.assertTrue(Path(config.memory_path("conversation.json")
+                             ).is_relative_to(Path(temporary.name)))
 
     def tearDown(self):
         self.window.close()

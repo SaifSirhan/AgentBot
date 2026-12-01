@@ -1629,7 +1629,10 @@ class PetStageTests(unittest.TestCase):
         import agent_gui_qt as gui
 
         cls.app = QApplication.instance() or QApplication([])
-        cls.window = gui.AgentWindow()
+        cls._temporary = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._temporary.cleanup)
+        cls.window = gui.AgentWindow(
+            task_ledger_path=Path(cls._temporary.name) / "task_ledger.json")
         cls.window.resize(1480, 820)
         cls.window.show()
         for _ in range(10):
@@ -1673,7 +1676,10 @@ class CoreCardIntegrationTests(unittest.TestCase):
     def test_single_screen_has_no_utility_panel(self):
         import agent_gui_qt as gui
 
-        window = gui.AgentWindow()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        window = gui.AgentWindow(
+            task_ledger_path=Path(temporary.name) / "task_ledger.json")
         try:
             self.assertFalse(window.findChildren(gui.RightPanel))
             self.assertFalse(hasattr(window, "right_panel"))
@@ -1686,7 +1692,10 @@ class CoreCardIntegrationTests(unittest.TestCase):
     def test_owl_stage_has_a_large_opaque_hud(self):
         import agent_gui_qt as gui
 
-        window = gui.AgentWindow()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        window = gui.AgentWindow(
+            task_ledger_path=Path(temporary.name) / "task_ledger.json")
         try:
             hud = window.owl_stage.hud
             self.assertIsInstance(hud, ReactorHud)
@@ -1702,7 +1711,10 @@ class CoreCardIntegrationTests(unittest.TestCase):
     def test_pet_is_attached_to_the_owl_stage_and_to_the_hud(self):
         import agent_gui_qt as gui
 
-        window = gui.AgentWindow()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        window = gui.AgentWindow(
+            task_ledger_path=Path(temporary.name) / "task_ledger.json")
         try:
             pet = window.owl_stage.pet
             hud = window.owl_stage.hud
@@ -1720,7 +1732,10 @@ class CoreCardIntegrationTests(unittest.TestCase):
     def test_the_pet_tracks_the_agent_status_through_one_hook(self):
         import agent_gui_qt as gui
 
-        window = gui.AgentWindow()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        window = gui.AgentWindow(
+            task_ledger_path=Path(temporary.name) / "task_ledger.json")
         try:
             pet = window.owl_stage.pet
             hud = window.owl_stage.hud
@@ -1772,7 +1787,10 @@ class CoreCardIntegrationTests(unittest.TestCase):
     def test_agent_status_maps_to_hud_states(self):
         import agent_gui_qt as gui
 
-        window = gui.AgentWindow()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        window = gui.AgentWindow(
+            task_ledger_path=Path(temporary.name) / "task_ledger.json")
         try:
             hud = window.owl_stage.hud
             window.set_status("Thinking…", busy=True)
@@ -1816,7 +1834,10 @@ class CoreCardIntegrationTests(unittest.TestCase):
     def test_continuous_off_clears_the_hud_and_title(self):
         import agent_gui_qt as gui
 
-        window = gui.AgentWindow()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        window = gui.AgentWindow(
+            task_ledger_path=Path(temporary.name) / "task_ledger.json")
         try:
             hud = window.owl_stage.hud
             window._recording = True
@@ -1853,7 +1874,10 @@ class PetToolPoseTests(unittest.TestCase):
 
         cls.app = QApplication.instance() or QApplication([])
         cls.gui = gui
-        cls.window = gui.AgentWindow()
+        cls._temporary = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls._temporary.cleanup)
+        cls.window = gui.AgentWindow(
+            task_ledger_path=Path(cls._temporary.name) / "task_ledger.json")
 
     @classmethod
     def tearDownClass(cls):

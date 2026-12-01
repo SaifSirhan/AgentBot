@@ -5,6 +5,7 @@ Run: python -m unittest tests.test_voice_pipeline -v
 import os
 import queue
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -461,7 +462,20 @@ class GuiVoicePipelineTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.window = g.AgentWindow()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        # Isolation: voice turns go through the real AgentWorker, which
+        # persists the conversation. Redirect the store into this temp dir.
+        patcher = mock.patch.object(config, "load_config", return_value={
+            **config.DEFAULTS, "AGENT_MEMORY_DIR": temporary.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.window = g.AgentWindow(
+            task_ledger_path=Path(temporary.name) / "task_ledger.json")
+        self.assertTrue(Path(config.memory_dir()).samefile(
+            Path(temporary.name)))
+        self.assertTrue(Path(config.memory_path("conversation.json")
+                             ).is_relative_to(Path(temporary.name)))
         self.window._continuous_enabled = False
         self.window._continuous_paused = False
         self.window._continuous_listening = False

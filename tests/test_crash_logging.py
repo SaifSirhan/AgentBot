@@ -104,7 +104,8 @@ class _RecordingAgent:
 
     def run_agent_turn(self, text, history, on_step=None, stop_event=None,
                        copilot_approval_handler=None,
-                       task_ledger_instance=None, task_update_handler=None):
+                       task_ledger_instance=None, task_update_handler=None,
+                       qoder_runtime=None):
         self.calls.append("turn")
         if self.error is not None:
             raise self.error

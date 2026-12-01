@@ -554,5 +554,266 @@ class TaskToolTests(unittest.TestCase):
         self.assertEqual(agent._current_task_runtime(), (None, None))
 
 
+class QoderDelegationToolTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.path = Path(temporary.name) / "task_ledger.json"
+        self.ledger = task_ledger.TaskLedger(self.path)
+        self.task = self.ledger.add_task("Fix parser")
+        self.ledger.activate_task(self.task["id"])
+        self.updates = []
+        self.approvals = []
+        self.progress = []
+        self.monitors = []
+        agent._clear_turn_route()
+        agent._set_task_runtime(self.ledger, lambda: self.updates.append(None))
+        self.addCleanup(agent._clear_turn_route)
+        self.addCleanup(agent._clear_task_runtime)
+        self.addCleanup(agent._clear_qoder_runtime)
+        for name, value in (("GROUP_MODE", False),
+                            ("note_tool_result", mock.Mock())):
+            patcher = mock.patch.object(agent, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        class Runtime:
+            def request_approval(runtime, payload, timeout=60):
+                self.approvals.append((payload, timeout))
+                return True
+
+            def report_progress(runtime, text):
+                self.progress.append(text)
+
+            def register_monitor(runtime, monitor):
+                self.monitors.append(monitor)
+
+        self.runtime = Runtime()
+        agent._set_qoder_runtime(self.runtime)
+
+    def call(self, title="Fix parser", goal="Run parser tests"):
+        return agent.execute_tool({
+            "tool": "delegate_task",
+            "input": {"task_title": title, "goal": goal},
+        })
+
+    def test_success_starts_one_record_and_monitor_without_completing_task(self):
+        import qoder_delegate as qd
+
+        class FakeMonitor:
+            def __init__(self, ledger, task_id, goal, stop_event, capture,
+                         analyze, progress, release_guard=None):
+                self.release_guard = release_guard
+                self.started = False
+
+            def start(self):
+                self.started = True
+
+        with mock.patch.object(qd, "preflight_workspace",
+                               return_value=Path("C:/workspace")), \
+                mock.patch.object(qd, "open_workspace_window",
+                                  return_value=qd.QoderWindow(
+                                      1, "workspace - Qoder IDE", "Qoder IDE.exe",
+                                      0, 0, 100, 100)), \
+                mock.patch.object(qd, "submit_task_prompt",
+                                  return_value=qd.SUCCESS_MESSAGE), \
+                mock.patch("qoder_monitor.QoderMonitor", FakeMonitor):
+            result = self.call()
+        self.addCleanup(self.monitors[0].release_guard)
+        self.assertIn("Monitoring started", result)
+        self.assertEqual(len(self.approvals), 1)
+        self.assertEqual(self.approvals[0][1], 60)
+        # Spec 7.2: a successful return means the prompt was submitted and
+        # monitoring is active, so the record is `running` (not `starting`).
+        self.assertEqual(self.ledger.get_delegation(self.task["id"])["status"],
+                         "running")
+        self.assertTrue(self.monitors[0].started)
+        self.assertTrue(qd._task_delegation_is_active())
+        self.assertEqual(self.ledger.list_tasks()[0]["status"], "active")
+        raw = self.path.read_text(encoding="utf-8")
+        self.assertNotIn("Run parser tests", raw)
+
+    def _clear_delegation_guard(self):
+        """Force the process-local delegation guard free.
+
+        Registered as a cleanup so a regression in a failure path cannot leak
+        the guard into later tests even when an assertion fails first.
+        """
+        import qoder_delegate as qd
+        with qd._task_guard_lock:
+            qd._task_delegation_active = False
+            qd._task_guard_generation += 1
+
+    def _submission_patches(self, qd, submitted):
+        return (
+            mock.patch.object(qd, "preflight_workspace",
+                              return_value=Path("C:/workspace")),
+            mock.patch.object(qd, "open_workspace_window",
+                              return_value=qd.QoderWindow(
+                                  1, "workspace - Qoder IDE", "Qoder IDE.exe",
+                                  0, 0, 100, 100)),
+            mock.patch.object(qd, "submit_task_prompt", return_value=submitted),
+        )
+
+    def _run_with_submission(self, submitted):
+        import qoder_delegate as qd
+        preflight, open_window, submit = self._submission_patches(qd, submitted)
+        with preflight, open_window, submit:
+            return self.call()
+
+    def test_submission_error_records_failure_and_releases_guard(self):
+        import qoder_delegate as qd
+        self.addCleanup(self._clear_delegation_guard)
+
+        result = self._run_with_submission("ERROR: clipboard unavailable")
+
+        self.assertTrue(result.startswith("ERROR:"), result)
+        record = self.ledger.get_delegation(self.task["id"])
+        self.assertEqual(record["status"], "failed")
+        self.assertEqual(record["error"], "SUBMIT_FAILED")
+        self.assertFalse(qd._task_delegation_is_active())
+        self.assertEqual(self.monitors, [])
+        raw = self.path.read_text(encoding="utf-8")
+        self.assertNotIn("Run parser tests", raw)
+        self.assertNotIn("Work only inside this workspace", raw)
+
+    def test_submission_aborted_records_cancellation_and_releases_guard(self):
+        import qoder_delegate as qd
+        self.addCleanup(self._clear_delegation_guard)
+        aborted = "ABORTED: kill switch is latched (Ctrl+Alt+Shift+Esc)."
+
+        result = self._run_with_submission(aborted)
+
+        self.assertTrue(result.startswith("ABORTED"), result)
+        record = self.ledger.get_delegation(self.task["id"])
+        self.assertEqual(record["status"], "cancelled")
+        self.assertEqual(record["error"],
+                         "MONITORING_CANCELLED_QODER_MAY_CONTINUE")
+        self.assertFalse(qd._task_delegation_is_active())
+        self.assertEqual(self.monitors, [])
+
+    def test_monitor_start_failure_records_unobserved_and_releases_guard(self):
+        import qoder_delegate as qd
+        self.addCleanup(self._clear_delegation_guard)
+
+        class FailingMonitor:
+            def __init__(self, *args, **kwargs):
+                self.started = False
+
+            def start(self):
+                self.started = True
+                raise RuntimeError("monitor thread refused to start")
+
+        preflight, open_window, submit = self._submission_patches(
+            qd, qd.SUCCESS_MESSAGE)
+        with preflight, open_window, submit, \
+                mock.patch("qoder_monitor.QoderMonitor", FailingMonitor):
+            result = self.call()
+
+        self.assertTrue(result.startswith("ERROR:"), result)
+        self.assertIn("prompt was submitted", result)
+        self.assertIn("monitoring could not start", result)
+        self.assertIn("Qoder may still be running", result)
+        self.assertIn("monitor thread refused to start", result)
+        self.assertEqual(len(self.monitors), 1)
+        self.assertTrue(self.monitors[0].started)
+        record = self.ledger.get_delegation(self.task["id"])
+        self.assertEqual(record["status"], "unobserved")
+        self.assertEqual(record["error"], "MONITOR_UNAVAILABLE")
+        self.assertIn("Qoder may still be running", record["last_observation"])
+        self.assertIsNotNone(record["finished_at"])
+        self.assertFalse(qd._task_delegation_is_active())
+
+    def test_missing_duplicate_and_inactive_tasks_fail_before_approval(self):
+        self.ledger.add_task("Fix parser")
+        for title in ("Missing", "Fix parser"):
+            original = self.path.read_bytes()
+            result = self.call(title=title)
+            self.assertTrue(result.startswith("ERROR:"), result)
+            self.assertEqual(self.path.read_bytes(), original)
+        done = self.ledger.add_task("Done")
+        self.ledger.complete_task(done["id"])
+        original = self.path.read_bytes()
+        result = self.call(title="Done")
+        self.assertIn("active", result)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(self.approvals, [])
+
+    def test_denied_approval_creates_no_record_or_workspace(self):
+        import qoder_delegate as qd
+        self.runtime.request_approval = lambda payload, timeout=60: False
+        missing = self.path.parent / "missing-agentbot-qoder-workspace"
+        with mock.patch.object(qd, "default_workspace", return_value=missing), \
+                mock.patch.object(qd, "preflight_workspace") as preflight:
+            result = self.call()
+        self.assertIn("not approved", result)
+        preflight.assert_not_called()
+        self.assertEqual(self.ledger.list_delegations(), {})
+        self.assertEqual(self.updates, [])
+
+    def test_active_delegation_guard_blocks_raw_submission(self):
+        import qoder_delegate as qd
+        release = qd.begin_task_delegation()
+        self.addCleanup(release)
+        result = qd.delegate_to_qoder(
+            "ad hoc", os_module=mock.Mock(), find_windows=lambda: [],
+            clipboard=mock.Mock(), keyboard=mock.Mock(), sleep=lambda _: None)
+        self.assertIn("Task Master", result)
+
+    def test_group_chat_cannot_delegate(self):
+        with mock.patch.object(agent, "GROUP_MODE", True):
+            result = self.call()
+        self.assertIn("disabled in group chats", result)
+        self.assertEqual(self.approvals, [])
+        self.assertEqual(self.ledger.list_delegations(), {})
+
+    def test_list_tasks_includes_bounded_redacted_delegation_suffix(self):
+        import hashlib
+        goal = "tests"
+        self.ledger.start_delegation(
+            self.task["id"], "C:/workspace", hashlib.sha256(goal.encode()).hexdigest(),
+            len(goal))
+        secret = "sk-" + "a" * 24
+        self.ledger.update_delegation(
+            self.task["id"], "running", secret + " " + "x" * 300)
+        result = agent.execute_tool({"tool": "list_tasks", "input": ""})
+        self.assertIn("Qoder: running;", result)
+        self.assertNotIn(secret, result)
+        self.assertLessEqual(len(result), 700)
+        self.assertEqual(self.updates, [])
+
+        # Redaction swallows long tokens wholesale, so a secret alone never
+        # exercises the 120-char observation cap. Short words survive
+        # redaction and force the truncation branch (117 chars + "...").
+        words = "ab " * 120
+        self.ledger.update_delegation(self.task["id"], "running", words)
+        bounded = agent.execute_tool({"tool": "list_tasks", "input": ""})
+        self.assertIn("ab ab", bounded)
+        observation = bounded.split("Qoder: running; ", 1)[1].strip()
+        self.assertTrue(observation.endswith("..."), observation)
+        self.assertEqual(len(observation), 120)
+        self.assertLessEqual(len(bounded), 700)
+        self.assertEqual(self.updates, [])
+
+    def test_registry_schema_and_native_object_input_are_preserved(self):
+        spec = agent.TOOL_REGISTRY.get("delegate_task")
+        self.assertIsNotNone(spec)
+        self.assertEqual(spec.effect_class, "system_control")
+        self.assertEqual(set(spec.input_schema["properties"]), {"task_title", "goal"})
+        self.assertIn("delegate_task", agent.OBJECT_INPUT_TOOLS)
+        import native_tools
+        message = {"role": "assistant", "content": "", "tool_calls": [{
+            "id": "c0", "type": "function",
+            "function": {"name": "delegate_task", "arguments": json.dumps({
+                "task_title": "Fix parser", "goal": "tests pass"})},
+        }]}
+        actions, errors = native_tools.actions_from_tool_calls(
+            message, valid_names={"delegate_task"}, allowed={"delegate_task"},
+            object_input_tools=agent.OBJECT_INPUT_TOOLS)
+        self.assertEqual(errors, [])
+        self.assertEqual(actions[0]["input"], {
+            "task_title": "Fix parser", "goal": "tests pass"})
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

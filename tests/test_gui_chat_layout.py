@@ -9,8 +9,10 @@ Run: python -m unittest tests.test_gui_chat_layout -v
 """
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -20,6 +22,7 @@ from PySide6.QtCore import QPoint  # noqa: E402
 from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
 import agent_gui_qt as g  # noqa: E402
+import config  # noqa: E402
 
 LONG_TEXT = ("A longer agent reply that should wrap across the full width of "
              "the terminal column with room to spare, and land at the same "
@@ -32,11 +35,25 @@ class MessageColumnTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.window = g.AgentWindow()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        # Isolation: config.memory_dir() re-reads load_config() on every call,
+        # so patching it before the window is built relocates the conversation
+        # store — tearDown's close() reaches it via hide_to_tray().
+        patcher = mock.patch.object(config, "load_config", return_value={
+            **config.DEFAULTS, "AGENT_MEMORY_DIR": temporary.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.window = g.AgentWindow(
+            task_ledger_path=Path(temporary.name) / "task_ledger.json")
         self.window.resize(1480, 820)
         self.window.show()
         for _ in range(10):
             self.app.processEvents()
+        self.assertTrue(Path(config.memory_dir()).samefile(
+            Path(temporary.name)))
+        self.assertTrue(Path(config.memory_path("conversation.json")
+                             ).is_relative_to(Path(temporary.name)))
         self.addCleanup(self.window.deleteLater)
 
     def tearDown(self):
