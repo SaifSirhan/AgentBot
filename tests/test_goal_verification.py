@@ -404,6 +404,21 @@ class GoalVerificationTests(unittest.TestCase):
         verifier.before_tool("skill_manage", {"input": "list"})
         self.assertTrue(verifier.verify((action("skill_manage", "Available skills"),)).achieved)
 
+    def test_cluster_write_action_reaches_existing_engine(self):
+        """The cluster's write action must still owe save/create evidence, as `save_screenshot` did."""
+        verifier = self.verifier("Capture the screen and save a screenshot")
+        verifier.before_tool("screen", {"action": "save", "input": ""})
+        result = verifier.verify((action("screen", "Screenshot saved: shot.png"),))
+        self.assertTrue(result.achieved, result.evidence)
+        self.assertIn("save", self.payload()["execution_receipts"][0]["verified_actions"])
+
+    def test_cluster_read_action_does_not_demand_mutation_evidence(self):
+        verifier = self.verifier("Read what is on the screen")
+        verifier.before_tool("screen", {"action": "read", "input": ""})
+        result = verifier.verify((action("screen", "Text visible on screen:\nrevenue up 12%"),))
+        self.assertTrue(result.achieved, result.evidence)
+        self.assertNotIn("save", self.payload()["execution_receipts"][0]["verified_actions"])
+
     def test_delegation_needs_terminal_evidence_after_latest_delegation(self):
         histories = (
             (action("delegate_to_qoder", "Prompt sent; goal: Build successful"),),

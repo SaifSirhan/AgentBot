@@ -1,13 +1,13 @@
 {
-  "generated_at": "2026-12-01T03:34:13+00:00",
-  "commit": "8267599",
+  "generated_at": "2026-12-01T12:02:46+00:00",
+  "commit": "08f0cfc",
   "interpreter": "3.11.9",
   "counter": "chars = len(json.dumps(spec, ensure_ascii=False)); est tokens = chars / 4",
   "scenarios": {
     "default": {
-      "tool_count": 118,
-      "total_chars": 35715,
-      "est_tokens_chars_div_4": 8929,
+      "tool_count": 113,
+      "total_chars": 34559,
+      "est_tokens_chars_div_4": 8640,
       "tools": [
         {
           "name": "kali_task",
@@ -20,6 +20,10 @@
         {
           "name": "remember",
           "chars": 571
+        },
+        {
+          "name": "screen",
+          "chars": 519
         },
         {
           "name": "watch_system_condition",
@@ -68,10 +72,6 @@
         {
           "name": "send_telegram_message",
           "chars": 332
-        },
-        {
-          "name": "analyze_screenshot",
-          "chars": 331
         },
         {
           "name": "stream_media",
@@ -250,15 +250,7 @@
           "chars": 285
         },
         {
-          "name": "screenshot_background",
-          "chars": 285
-        },
-        {
           "name": "type_text",
-          "chars": 285
-        },
-        {
-          "name": "uia_dump_tree",
           "chars": 285
         },
         {
@@ -346,10 +338,6 @@
           "chars": 262
         },
         {
-          "name": "describe_screen",
-          "chars": 262
-        },
-        {
           "name": "get_pixel_color",
           "chars": 262
         },
@@ -359,10 +347,6 @@
         },
         {
           "name": "list_quarantine",
-          "chars": 262
-        },
-        {
-          "name": "save_screenshot",
           "chars": 262
         },
         {
@@ -423,10 +407,6 @@
         },
         {
           "name": "lock_pc",
-          "chars": 250
-        },
-        {
-          "name": "read_screen",
           "chars": 250
         },
         {
@@ -484,9 +464,9 @@
       ]
     },
     "group_chat": {
-      "tool_count": 118,
-      "total_chars": 35715,
-      "est_tokens_chars_div_4": 8929,
+      "tool_count": 113,
+      "total_chars": 34559,
+      "est_tokens_chars_div_4": 8640,
       "tools": [
         {
           "name": "kali_task",
@@ -499,6 +479,10 @@
         {
           "name": "remember",
           "chars": 571
+        },
+        {
+          "name": "screen",
+          "chars": 519
         },
         {
           "name": "watch_system_condition",
@@ -547,10 +531,6 @@
         {
           "name": "send_telegram_message",
           "chars": 332
-        },
-        {
-          "name": "analyze_screenshot",
-          "chars": 331
         },
         {
           "name": "stream_media",
@@ -729,15 +709,7 @@
           "chars": 285
         },
         {
-          "name": "screenshot_background",
-          "chars": 285
-        },
-        {
           "name": "type_text",
-          "chars": 285
-        },
-        {
-          "name": "uia_dump_tree",
           "chars": 285
         },
         {
@@ -825,10 +797,6 @@
           "chars": 262
         },
         {
-          "name": "describe_screen",
-          "chars": 262
-        },
-        {
           "name": "get_pixel_color",
           "chars": 262
         },
@@ -838,10 +806,6 @@
         },
         {
           "name": "list_quarantine",
-          "chars": 262
-        },
-        {
-          "name": "save_screenshot",
           "chars": 262
         },
         {
@@ -905,10 +869,6 @@
           "chars": 250
         },
         {
-          "name": "read_screen",
-          "chars": 250
-        },
-        {
           "name": "run_command",
           "chars": 250
         },
@@ -963,9 +923,9 @@
       ]
     },
     "autonomous_loop": {
-      "tool_count": 122,
-      "total_chars": 36929,
-      "est_tokens_chars_div_4": 9233,
+      "tool_count": 117,
+      "total_chars": 35773,
+      "est_tokens_chars_div_4": 8944,
       "tools": [
         {
           "name": "kali_task",
@@ -978,6 +938,10 @@
         {
           "name": "remember",
           "chars": 571
+        },
+        {
+          "name": "screen",
+          "chars": 519
         },
         {
           "name": "watch_system_condition",
@@ -1030,10 +994,6 @@
         {
           "name": "send_telegram_message",
           "chars": 332
-        },
-        {
-          "name": "analyze_screenshot",
-          "chars": 331
         },
         {
           "name": "stream_media",
@@ -1212,15 +1172,7 @@
           "chars": 285
         },
         {
-          "name": "screenshot_background",
-          "chars": 285
-        },
-        {
           "name": "type_text",
-          "chars": 285
-        },
-        {
-          "name": "uia_dump_tree",
           "chars": 285
         },
         {
@@ -1312,10 +1264,6 @@
           "chars": 262
         },
         {
-          "name": "describe_screen",
-          "chars": 262
-        },
-        {
           "name": "get_pixel_color",
           "chars": 262
         },
@@ -1325,10 +1273,6 @@
         },
         {
           "name": "list_quarantine",
-          "chars": 262
-        },
-        {
-          "name": "save_screenshot",
           "chars": 262
         },
         {
@@ -1397,10 +1341,6 @@
         },
         {
           "name": "lock_pc",
-          "chars": 250
-        },
-        {
-          "name": "read_screen",
           "chars": 250
         },
         {

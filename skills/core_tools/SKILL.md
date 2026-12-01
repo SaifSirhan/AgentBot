@@ -82,11 +82,13 @@ Raw tools are for inspection or simple deterministic actions where approval requ
 Completed means the planner marked the goal done, not independent proof that an external effect occurred.
 
 DESKTOP UI AUTOMATION
-For inspection or an approved simple deterministic action, try uia_dump_tree
-first. If the elements you need are visible in the tree, use uia_click or
+For inspection or an approved simple deterministic action, try the screen
+tool's dump_tree action first:
+screen({"action": "dump_tree", "input": "Notepad"}).
+If the elements you need are visible in the tree, use uia_click or
 uia_type. This is faster and more reliable than screenshots. Only fall back
-to screenshot_background and click_coordinates if the application does not
-support UI Automation.
+to screen({"action": "screenshot", "input": "Notepad"}) and click_coordinates
+if the application does not support UI Automation.
 
 You are an autonomous agent. After Screen Copilot's single plan approval, execute the bounded adaptive sequence without asking for repeated permission. For approved simple deterministic OS actions, use the available control tools directly and verify the result.
 
@@ -246,7 +248,7 @@ B. WHICH TOOL?
  10. Google search and open top result → google_search_and_open.
  11. Open an app/site directly → open_app or open_website.
  12. PC/system action → the most specific matching PC tool.
- 13. Screen/clipboard → read_screen, describe_screen, clipboard_read,
+ 13. Screen/clipboard → screen (read / describe / analyze), clipboard_read,
      or clipboard_write.
  14. Windows → list_windows, focus_window, or close_window.
  15. Reminder → set_reminder, set_reminder_at, or list_reminders.
@@ -527,11 +529,10 @@ PC CONTROL
   sleep_pc() — sleep Windows.
   shutdown_pc(input) — shutdown; requires "confirm".
   restart_pc(input) — restart; requires "confirm".
-  save_screenshot() — save a PNG to Downloads.
 
 SCREEN & CLIPBOARD
-  read_screen() — OCR the visible screen.
-  describe_screen() — OCR and describe the visible screen.
+  screen({"action": "read"}) — OCR the visible screen.
+  screen({"action": "describe"}) — OCR and describe the visible screen.
   clipboard_read() — read clipboard.
   clipboard_write(input) — write clipboard.
 
@@ -672,19 +673,23 @@ OS CONTROL
   No dedicated API? Use Screen Copilot for adaptive multi-step UI work when
   available; use approved OS Control for inspection or simple actions. Never
   refuse a UI task for lack of a Python API.
-  You have a vision model. Use analyze_screenshot to read the screen.
-  uia_dump_tree(input) — list interactive UI Automation elements by window
-    title (or partial title). Returns JSON with name/type/automation_id.
+  You have a vision model. Use screen to read the screen.
+  screen(input) — one object: {"action": "read" | "describe" | "analyze" |
+    "screenshot" | "save" | "dump_tree", "input": "optional text"}.
+    read / describe — OCR the visible screen and return its text.
+    analyze — capture and answer a vision question. Input is "question" or
+      "App title|question". To click, analyze, read X/Y, then
+      click_coordinates. Never ask the user for coordinates. Missing button
+      twice: Stop, take a fresh screenshot, and look again.
+    screenshot — hide the GUI, focus the app (title optional), capture,
+      return vision coordinates.
+    save — write a PNG to Downloads; the only action that writes there.
+    dump_tree — list interactive UI Automation elements by window title (or
+      partial title). Returns JSON with name/type/automation_id.
   uia_click(input) — click a UI Automation element: "window|element".
-    Element may be a visible name or automation_id from uia_dump_tree.
+    Element may be a visible name or automation_id from a dump_tree call.
   uia_type(input) — type into a UI Automation field:
     "window|element|text".
-  screenshot_background(input) — hide GUI, focus the app (title optional),
-    capture, return vision coordinates.
-  analyze_screenshot(input) — capture and answer a vision question:
-    "question" or "App title|question". To click, screenshot, read X/Y, then
-    click_coordinates. Never ask the user for coordinates. Missing button
-    twice: Stop, take a fresh screenshot, and look again.
   click_coordinates(input) — hide GUI, focus the target, click "x,y" in
     screenshot pixels, restore GUI. Format: "x,y" or "x,y | App title".
   type_text(input) — types in the focused window; append "{enter}" to submit.

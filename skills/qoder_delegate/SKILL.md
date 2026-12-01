@@ -36,9 +36,9 @@ The tool returns as soon as the prompt is submitted. It does not wait for the
 build. The ReAct loop must inspect the result before saying DONE:
 
 1. Take a screenshot of Qoder IDE and look at the terminal/output panel.
-   Prefer `analyze_screenshot("Qoder IDE|Does the terminal say 'Server
-   running' or 'Build successful', or does it show an error? Quote the
-   relevant lines.")`.
+   Prefer `screen({"action": "analyze", "input": "Qoder IDE|Does the terminal
+   say 'Server running' or 'Build successful', or does it show an error? Quote
+   the relevant lines."})`.
 2. If the terminal says **"Server running"** or **"Build successful"**, the
    goal is achieved and you may report success.
 3. If it says **"Error"** or shows a failure, read the exact error, correct

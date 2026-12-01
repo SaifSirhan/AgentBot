@@ -13,6 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import agent  # noqa: E402
+import tool_registry  # noqa: E402
 
 
 class FullToolsetTurnTests(unittest.TestCase):
@@ -61,7 +62,8 @@ class FullToolsetTurnTests(unittest.TestCase):
         )
         self.assertEqual(
             first_allowed[0],
-            set(agent.VALID_TOOLS) - agent.prompt_catalog.SECURITY_TOOLS)
+            set(agent.VALID_TOOLS) - agent.prompt_catalog.SECURITY_TOOLS
+            - set(tool_registry.ALIASES))
 
         second_allowed = []
         self.run_turn(
@@ -72,7 +74,8 @@ class FullToolsetTurnTests(unittest.TestCase):
         )
         self.assertEqual(
             second_allowed[0],
-            set(agent.VALID_TOOLS) - agent.prompt_catalog.SECURITY_TOOLS)
+            set(agent.VALID_TOOLS) - agent.prompt_catalog.SECURITY_TOOLS
+            - set(tool_registry.ALIASES))
 
     def test_a_tool_used_before_an_aborted_turn_is_still_available(self):
         history = []
@@ -104,7 +107,11 @@ class FullToolsetTurnTests(unittest.TestCase):
             history,
             followup_allowed,
         )
-        self.assertIn("screenshot_background", followup_allowed[0])
+        # The step was spelled with a retired name, so stickiness must carry the
+        # cluster it resolves to rather than pin a name the catalog no longer
+        # advertises.
+        self.assertIn("screen", followup_allowed[0])
+        self.assertNotIn("screenshot_background", followup_allowed[0])
 
     def test_group_turns_do_not_publish_a_turn_allowlist(self):
         with mock.patch.object(agent, "GROUP_MODE", True):

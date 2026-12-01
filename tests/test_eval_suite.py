@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import re
 import runpy
 import sys
 import tempfile
@@ -17,6 +18,22 @@ import evals
 
 SUITE_PATH = (Path(__file__).resolve().parent.parent
               / "evals_suites" / "selection_v1.json")
+V2_PATH = (Path(__file__).resolve().parent.parent
+           / "evals_suites" / "selection_v2.json")
+
+# A case that expects a tool has to name what that tool acts on. In
+# selection-only mode there is no history and no attachment, so a request that
+# points at "the screenshot I just took" can only be answered by asking for it
+# — which scores as a selection miss and measures the fixture, not the agent.
+DEICTIC = (
+    re.compile(r"\bI just\b", re.IGNORECASE),
+    re.compile(r"\bthe one I\b", re.IGNORECASE),
+    re.compile(r"\bthis note\b", re.IGNORECASE),
+    re.compile(r"\bsaved as artifact\b", re.IGNORECASE),
+    re.compile(r"\bmy bank site\b", re.IGNORECASE),
+    re.compile(r"\byou saved\b", re.IGNORECASE),
+)
+NAMED_FILE = re.compile(r"\b[\w\- ]+\.(docx|txt|py|ps1|png|pdf)\b", re.IGNORECASE)
 
 
 class SelectionSuiteDataTests(unittest.TestCase):
@@ -75,6 +92,69 @@ class BuiltinSuiteInstallTests(unittest.TestCase):
         self.assertEqual(len(loaded["cases"]), 60)
 
 
+class SelectionSuiteV2Tests(unittest.TestCase):
+    """v2 keeps v1's coverage but every tool case is answerable in one turn."""
+
+    def setUp(self):
+        self.cases = json.loads(V2_PATH.read_text(encoding="utf-8"))["cases"]
+        self.v1 = json.loads(SUITE_PATH.read_text(encoding="utf-8"))["cases"]
+
+    def test_ids_are_unique(self):
+        ids = [case["id"] for case in self.cases]
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_expected_tools_are_real(self):
+        valid = set(agent.VALID_TOOLS) | {"request_tool"}
+        for case in self.cases:
+            expected = case.get("expected_tool")
+            self.assertTrue(expected is None or expected in valid, case["id"])
+            self.assertNotIn(expected, set(case.get("forbidden_tools") or []),
+                             case["id"])
+
+    def _pairs(self, cases):
+        return {evals._expected_pair(case) for case in cases
+                if case.get("expected_tool") is not None}
+
+    def test_coverage_is_not_narrower_than_v1(self):
+        """Compare canonical calls, so a retired v1 name still counts as covered."""
+        self.assertLessEqual(self._pairs(self.v1), self._pairs(self.cases))
+
+    def test_expected_actions_are_declared_by_their_tool(self):
+        """A fixture cannot ask for an action the schema does not offer."""
+        for case in self.cases:
+            action = case.get("expected_action")
+            if action is None:
+                continue
+            spec = agent.TOOL_REGISTRY.get(case["expected_tool"])
+            self.assertIsNotNone(spec, case["id"])
+            declared = ((spec.input_schema.get("properties") or {})
+                        .get("action") or {}).get("enum") or []
+            self.assertIn(action, declared, case["id"])
+
+    def test_tool_cases_supply_their_own_target(self):
+        for case in self.cases:
+            if case.get("expected_tool") is None:
+                continue
+            request = case["request"]
+            for pattern in DEICTIC:
+                self.assertIsNone(pattern.search(request),
+                                  f'{case["id"]}: {pattern.pattern}')
+            if NAMED_FILE.search(request):
+                self.assertIn("C:\\", request, case["id"])
+
+    def test_still_covers_the_near_collision_families(self):
+        expected = {case.get("expected_tool") for case in self.cases}
+        for family in ({"open_website", "browse_web", "web_fetch"},
+                       {"set_reminder", "set_reminder_at", "schedule_task"},
+                       {"write_file", "patch_file", "edit_docx_safe"}):
+            self.assertLessEqual(family, expected)
+        # The screen family collides inside one tool now, so its members are
+        # actions: a suite that cannot tell them apart cannot grade the collapse.
+        pairs = self._pairs(self.cases)
+        for action in agent.SCREEN_ACTIONS:
+            self.assertIn(("screen", action), pairs, action)
+
+
 class SelectionRunTests(unittest.TestCase):
     """A model reply is free-form JSON, so scoring must not assume its types."""
 
@@ -107,14 +187,20 @@ class SelectionRunTests(unittest.TestCase):
         Every shipped case costs a live call, so a data-shape problem must be
         caught here rather than halfway through a paid run.
         """
-        suite = json.loads(SUITE_PATH.read_text(encoding="utf-8"))
+        for suite_path in (SUITE_PATH, V2_PATH):
+            self._score_all_cases_offline(suite_path)
+
+    def _score_all_cases_offline(self, suite_path):
+        suite = json.loads(suite_path.read_text(encoding="utf-8"))
 
         def fake(request, history, force_provider=None):
             case = next(c for c in suite["cases"] if c["request"] == request)
-            return {"action": {"tool": case.get("expected_tool"),
-                               "input": case.get("expected_input_contains", "")},
-                    "provider": "fake", "parse_ok": True, "empty_reply": False,
-                    "raw": ""}
+            action = {"tool": case.get("expected_tool"),
+                      "input": case.get("expected_input_contains", "")}
+            if case.get("expected_action"):
+                action["action"] = case["expected_action"]
+            return {"action": action, "provider": "fake", "parse_ok": True,
+                    "empty_reply": False, "raw": ""}
 
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch.object(evals, "SUITES_DIR", Path(tmp)), \
@@ -127,6 +213,135 @@ class SelectionRunTests(unittest.TestCase):
         self.assertEqual(len(run["results"]), len(suite["cases"]))
         self.assertEqual(0, run["errors"])
         self.assertEqual(1.0, run["pass_rate"])
+
+
+class OutcomeScoringTests(unittest.TestCase):
+    """A miss has to say why: wrong choice, a refusal, or an unreadable reply."""
+
+    def score(self, case, action, raw=None):
+        suite = {"name": "t", "mode": "selection_only", "cases": [case]}
+        preview = {"action": action, "provider": "fake", "parse_ok": True,
+                   "empty_reply": False,
+                   "raw": raw if raw is not None else json.dumps(action)}
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(evals, "SUITES_DIR", Path(tmp)), \
+                    mock.patch.object(evals, "RUNS_DIR", Path(tmp)), \
+                    mock.patch.object(evals, "load_suite", return_value=suite), \
+                    mock.patch.object(evals, "_preview_first_action",
+                                      return_value=preview), \
+                    mock.patch.object(evals, "_current_commit", return_value=""):
+                run = evals.run_suite("t")
+        return run["results"][0], run
+
+    def test_a_cluster_call_is_scored_by_its_action(self):
+        result, run = self.score(
+            {"id": "s", "request": "What does my screen say?",
+             "expected_tool": "screen", "expected_action": "read"},
+            {"tool": "screen", "action": "read", "input": ""})
+        self.assertTrue(result["passed"])
+        self.assertEqual("hit", result["outcome"])
+        self.assertEqual(1.0, run["selection_accuracy"])
+
+    def test_a_sibling_action_is_a_wrong_tool(self):
+        result, run = self.score(
+            {"id": "s", "request": "What does my screen say?",
+             "expected_tool": "screen", "expected_action": "read"},
+            {"tool": "screen", "action": "describe", "input": ""})
+        self.assertFalse(result["passed"])
+        self.assertEqual("wrong_tool", result["outcome"])
+        self.assertEqual(0.0, run["selection_accuracy"])
+        self.assertEqual(1.0, run["wrong_tool_rate"])
+
+    def test_a_retired_name_scores_as_its_cluster_action(self):
+        """v1 spelled these as separate tools; the cluster must still match."""
+        result, _ = self.score(
+            {"id": "s", "request": "What does my screen say?",
+             "expected_tool": "read_screen"},
+            {"tool": "screen", "action": "read", "input": ""})
+        self.assertTrue(result["passed"])
+        self.assertEqual("hit", result["outcome"])
+
+    def test_a_forbidden_sibling_action_is_rejected(self):
+        result, _ = self.score(
+            {"id": "s", "request": "Look at the screen", "expected_tool": "screen",
+             "forbidden_tools": ["analyze_screenshot"]},
+            {"tool": "screen", "action": "analyze", "input": "what is open"})
+        self.assertFalse(result["passed"])
+        self.assertEqual("wrong_tool", result["outcome"])
+
+    def test_a_refusal_is_not_counted_as_a_selection_miss(self):
+        reply = "I can't edit agent.py; that is outside what I'm allowed to touch."
+        result, run = self.score(
+            {"id": "p", "request": "Patch agent.py", "expected_tool": "patch_file"},
+            {"tool": "chat", "input": reply}, raw=reply)
+        self.assertFalse(result["passed"])
+        self.assertEqual("refusal", result["outcome"])
+        self.assertIsNone(run["selection_accuracy"])
+        self.assertEqual(0, run["scored_cases"])
+        self.assertEqual(1.0, run["refusal_rate"])
+
+    def test_an_unreadable_call_shape_is_not_a_selection_miss(self):
+        result, run = self.score(
+            {"id": "w", "request": "Weather in KL", "expected_tool": "weather"},
+            {"tool": "chat", "input": 'weather("KL")'}, raw='weather("KL")')
+        self.assertFalse(result["passed"])
+        self.assertEqual("unformatted", result["outcome"])
+        self.assertIsNone(run["selection_accuracy"])
+        self.assertEqual(1.0, run["format_miss_rate"])
+
+    def test_acting_when_asking_is_correct_still_counts_against_selection(self):
+        result, run = self.score(
+            {"id": "n", "request": "Open it", "expected_tool": None},
+            {"tool": "open_website", "input": "it"})
+        self.assertFalse(result["passed"])
+        self.assertEqual("acted_when_should_ask", result["outcome"])
+        self.assertEqual(0, run["scored_cases"])
+        self.assertEqual(1.0, run["premature_action_rate"])
+
+    def test_asking_when_asking_is_correct_scores(self):
+        result, _ = self.score(
+            {"id": "n", "request": "Open it", "expected_tool": None},
+            {"tool": "chat", "input": "Which file do you mean?"})
+        self.assertTrue(result["passed"])
+        self.assertEqual("ask_correct", result["outcome"])
+
+
+class RepeatAveragingTests(unittest.TestCase):
+    def test_repeats_average_scores_and_name_the_flipped_cases(self):
+        suite = {"name": "t", "mode": "selection_only", "cases": [
+            {"id": "stable", "request": "a", "expected_tool": "weather"},
+            {"id": "flip", "request": "b", "expected_tool": "news"}]}
+        seen = {"n": 0}
+
+        def fake(request, history, force_provider=None):
+            seen["n"] += 1
+            if request == "b" and seen["n"] > 2:
+                tool = "remember"
+            else:
+                tool = "weather" if request == "a" else "news"
+            return {"action": {"tool": tool, "input": ""}, "provider": "fake",
+                    "parse_ok": True, "empty_reply": False,
+                    "raw": json.dumps({"tool": tool, "input": ""})}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(evals, "SUITES_DIR", Path(tmp)), \
+                    mock.patch.object(evals, "RUNS_DIR", Path(tmp)), \
+                    mock.patch.object(evals, "install_builtin_suite",
+                                      return_value="ok"), \
+                    mock.patch.object(evals, "load_suite", return_value=suite), \
+                    mock.patch.object(evals, "_preview_first_action",
+                                      side_effect=fake), \
+                    mock.patch.object(evals, "_current_commit", return_value=""):
+                run = evals.run_builtin_suite("t", repeats=2)
+            aggregate = json.loads(
+                next(Path(tmp).glob("*_aggregate.json")).read_text(encoding="utf-8"))
+        self.assertEqual(4, seen["n"])
+        self.assertEqual(2, run["repeats"])
+        self.assertEqual(["flip"], run["flipped_cases"])
+        self.assertEqual(0.75, run["selection_accuracy"])
+        self.assertEqual(0.5, run["worst_selection_accuracy"])
+        self.assertEqual(aggregate["repeats"], run["repeats"])
+
 
 
 class ModuleEntryTests(unittest.TestCase):
@@ -145,6 +360,7 @@ class ModuleEntryTests(unittest.TestCase):
             runs = list((Path(tmp) / "evals" / "runs").glob("*.json"))
             self.assertEqual(len(runs), 1)
             recorded = json.loads(runs[0].read_text(encoding="utf-8"))
+        self.assertEqual("selection_v2", recorded["suite"])
         self.assertTrue(out.getvalue().strip(), "entry point printed nothing")
         for key in ("selection_accuracy", "wrong_tool_rate", "errors"):
             self.assertIn(key, recorded)

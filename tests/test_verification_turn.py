@@ -109,6 +109,77 @@ class VerificationTurnTests(unittest.TestCase):
         self.assertNotIn("System: " + agent.verification_adapter.RETRY_MESSAGE, step_log)
         self.assertEqual(final_message(step_log), "Done — saved notes.txt.")
 
+    def test_cluster_action_reaches_the_verifier_from_the_turn_loop(self):
+        """`screen(save)` keeps its verb beside `input`; the ledger must see it.
+
+        The loop records the display input, and for a cluster call that is the
+        query text, not the action. Dropping the verb makes every write claim
+        from a collapsed tool unverifiable.
+        """
+        def execute(action):
+            if action["tool"] == "screen":
+                return (r"Screenshot saved: C:\Users\USER\Downloads"
+                        r"\screenshot_20261201_201655.png")
+            return f"AI: {action['input']}"
+
+        step_log, calls = self.run_turn([
+            ({"tool": "screen", "action": "save", "input": ""}, None),
+            ({"tool": "chat",
+              "input": "I saved the screenshot to your Downloads folder."}, None),
+            ({"tool": "chat", "input": "never reached"}, None),
+        ], execute=execute)
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn(
+            "System: " + agent.verification_adapter.RETRY_MESSAGE, step_log)
+        self.assertEqual(
+            final_message(step_log),
+            "I saved the screenshot to your Downloads folder.")
+
+    def test_cluster_capture_action_evidences_its_file(self):
+        """`screen(screenshot)` writes a PNG and reports its path.
+
+        The flat name `screenshot_background` had no evidence entry either, so
+        this gap predates the collapse: a truthful "I saved a screenshot" turn
+        was answered with "you did not actually run the tool".
+        """
+        def execute(action):
+            if action["tool"] == "screen":
+                return ("Screenshot saved: C:\\Users\\USER\\AppData\\Local"
+                        "\\Kestrel\\AgentMemory\\screenshots\\screen_x.png\n"
+                        "Image: 1920x1080 pixels\nVISION:\na desktop")
+            return f"AI: {action['input']}"
+
+        step_log, calls = self.run_turn([
+            ({"tool": "screen", "action": "screenshot", "input": "Notepad"}, None),
+            ({"tool": "chat", "input": "I saved a screenshot of Notepad."}, None),
+            ({"tool": "chat", "input": "never reached"}, None),
+        ], execute=execute)
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn(
+            "System: " + agent.verification_adapter.RETRY_MESSAGE, step_log)
+        self.assertEqual(final_message(step_log),
+                         "I saved a screenshot of Notepad.")
+
+    def test_cluster_read_action_cannot_support_a_sibling_write_claim(self):
+        """Guard: the fix must stay per-action, not per-tool.
+
+        A blanket `screen` evidence entry would let screen(read) prove a save.
+        Passes before and after the caller fix; it kills the wrong fix.
+        """
+        def execute(action):
+            if action["tool"] == "screen":
+                return "Text visible on screen:\nNotepad"
+            return f"AI: {action['input']}"
+
+        step_log, _ = self.run_turn([
+            ({"tool": "screen", "action": "read", "input": ""}, None),
+            ({"tool": "chat", "input": "I saved the screenshot."}, None),
+            ({"tool": "chat", "input": "I only read the screen."}, None),
+        ], execute=execute)
+        self.assertIn(
+            "System: " + agent.verification_adapter.RETRY_MESSAGE, step_log)
+        self.assertEqual(final_message(step_log), "I only read the screen.")
+
     def test_python_file_edit_claim_is_accepted_with_receipt(self):
         with tempfile.TemporaryDirectory(prefix="python_turn_") as directory, \
                 mock.patch.dict(os.environ, {"PYTHON_SANDBOX_ROOTS": directory}):

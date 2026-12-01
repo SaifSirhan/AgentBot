@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import agent  # noqa: E402
 import native_tools  # noqa: E402
+import tool_registry  # noqa: E402
 
 
 def _tool_call_message(name="search_web", arguments='{"input": "news"}',
@@ -227,7 +228,8 @@ class ToolArrayTests(unittest.TestCase):
         self.assertEqual(
             {spec["function"]["name"] for spec in tools},
             agent.VALID_TOOLS - {"chat", "done"}
-            - agent.prompt_catalog.SECURITY_TOOLS,
+            - agent.prompt_catalog.SECURITY_TOOLS
+            - set(tool_registry.ALIASES),
         )
 
 

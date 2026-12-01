@@ -4,10 +4,10 @@ When the prompt is near capacity, DeepSeek sometimes emits its raw DSML tags
 instead of the JSON tool call the prompt asks for. parse_action must recover
 the call instead of echoing the markup back to the user as chat.
 
-Run: python -m pytest tests/test_dsml_parse.py -v
-Or without pytest: python tests/test_dsml_parse.py
+Run: python -m unittest tests.test_dsml_parse -v
 """
 import sys
+import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -34,49 +34,27 @@ RAW_DSML_MULTILINE = (
 )
 
 
-def test_dsml_leak_parses_exact_string():
-    """The exact leaked string must parse as a load_skill call."""
-    action, error = agent.parse_action(RAW_DSML_LEAK)
-    assert error is None
-    assert action == {"tool": "load_skill", "input": "local:stremio"}
+class DsmlParseTests(unittest.TestCase):
+    def test_dsml_leak_parses_exact_string(self):
+        """The exact leaked string must parse as a load_skill call."""
+        action, error = agent.parse_action(RAW_DSML_LEAK)
+        self.assertIsNone(error)
+        self.assertEqual({"tool": "load_skill", "input": "local:stremio"}, action)
 
+    def test_dsml_leak_multiline_input(self):
+        """Single-bar DSML tokens must parse, and multi-line input must survive."""
+        action, error = agent.parse_action(RAW_DSML_MULTILINE)
+        self.assertIsNone(error)
+        self.assertEqual({"tool": "execute_python",
+                          "input": 'print("a")\nprint("b")'}, action)
 
-def test_dsml_leak_multiline_input():
-    """Single-bar DSML tokens must parse, and multi-line input must survive."""
-    action, error = agent.parse_action(RAW_DSML_MULTILINE)
-    assert error is None
-    assert action == {"tool": "execute_python",
-                      "input": 'print("a")\nprint("b")'}
-
-
-def test_dsml_unknown_tool_rejected():
-    """A DSML call naming an unknown tool must not bypass VALID_TOOLS."""
-    action, error = agent.parse_action(
-        RAW_DSML_LEAK.replace("load_skill", "definitely_not_a_tool"))
-    assert action is None
-    assert error
-
-
-def _run_standalone():
-    tests = [
-        test_dsml_leak_parses_exact_string,
-        test_dsml_leak_multiline_input,
-        test_dsml_unknown_tool_rejected,
-    ]
-    failures = 0
-    for fn in tests:
-        try:
-            fn()
-            print(f"PASS: {fn.__name__}")
-        except AssertionError as e:
-            failures += 1
-            print(f"FAIL: {fn.__name__}: {e}")
-        except Exception as e:
-            failures += 1
-            print(f"ERROR: {fn.__name__}: {e!r}")
-    print(f"{len(tests) - failures}/{len(tests)} passed")
-    return failures
+    def test_dsml_unknown_tool_rejected(self):
+        """A DSML call naming an unknown tool must not bypass VALID_TOOLS."""
+        action, error = agent.parse_action(
+            RAW_DSML_LEAK.replace("load_skill", "definitely_not_a_tool"))
+        self.assertIsNone(action)
+        self.assertTrue(error)
 
 
 if __name__ == "__main__":
-    sys.exit(1 if _run_standalone() else 0)
+    unittest.main()
