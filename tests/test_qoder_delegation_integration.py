@@ -22,8 +22,8 @@ import task_ledger
 # The monitor is a daemon thread. If one ever outlives the test that started
 # it, that test's patches unwind and the thread is free to call the REAL
 # qd.capture_workspace_window (a live mss screen grab written into %TEMP% via
-# tempfile.mkstemp, qoder_delegate.py:553-576) and the REAL agent.describe_image
-# (a paid vision API call, agent.py:5314). A test must not be able to spend the
+# tempfile.mkstemp, qoder_delegate.py:600-667) and the REAL agent.describe_image
+# (a paid vision API call, agent.py:5413). A test must not be able to spend the
 # user's money or grab their screen on its own failure path.
 #
 # These module-scoped stubs sit UNDER every per-test patch, so no single test
@@ -200,7 +200,7 @@ class QoderDelegationIntegrationTests(unittest.TestCase):
         self.assertEqual(len(monitors), 1)
         self.assertFalse(monitors[0].is_alive())
         self.assertEqual(len(capture_calls), 1)
-        # The production capture closure (agent.py:5844-5845) must hand the
+        # The production capture closure (agent.py:5968-5970) must hand the
         # resolved workspace to the window-scoped capture. This is the argument
         # the chain actually depends on; the previous line here compared
         # fake_capture's own return value against a path fake_capture built
@@ -227,7 +227,7 @@ class QoderDelegationIntegrationTests(unittest.TestCase):
         # Ruling 2, as the code implements it: the capture is written inside
         # this test's own temp dir (see capture_calls above) and the monitor
         # unlinks it in its per-observation finally
-        # (qoder_monitor.py:213-218), so nothing is left behind. The plan's
+        # (qoder_monitor.py:254-259), so nothing is left behind. The plan's
         # literal "== 1" is unachievable.
         self.assertEqual(len(list(captures.iterdir())), 0)
         # Honest scope of the %TEMP% count: with qd.capture_workspace_window

@@ -11,6 +11,7 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import config
 import memory
 
 
@@ -39,8 +40,24 @@ class MemoryManagerTests(unittest.TestCase):
         cwd_patcher.start()
         self.addCleanup(cwd_patcher.stop)
 
+        # Guards this real AgentWindow against reaching the live AgentMemory
+        # directory, which holds the user's real conversation store. The
+        # memory_path patch above covers path building, but the window reads
+        # config directly on construction, so load_config is redirected too.
+        # addCleanup is LIFO: this stops after deleteLater below, so the guard
+        # is still live while the window tears down.
+        load_patcher = mock.patch.object(config, "load_config", return_value={
+            **config.DEFAULTS, "AGENT_MEMORY_DIR": str(self.root)})
+        load_patcher.start()
+        self.addCleanup(load_patcher.stop)
+
         self.window = self.g.AgentWindow(
             task_ledger_path=self.root / "task_ledger.json")
+        self.assertTrue(
+            Path(config.memory_dir()).samefile(self.root),
+            "memory dir must stay inside this test's temp dir")
+        self.assertTrue(Path(config.memory_path("conversation.json")
+                          ).is_relative_to(self.root))
         self.addCleanup(self.window.deleteLater)
 
     def cards(self, overlay):
