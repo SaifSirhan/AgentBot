@@ -366,6 +366,10 @@ prompts, skill docs, and stored macros rather than live config.
    because §4.4 names it the likeliest accuracy regression, it is the clearest demonstration that
    per-action classes preserve read-only batching, and it carries two of the four polling flags.
 3. **Description/schema trimming pass** — inserted 2026-12-01 by §13 decision 11, **and it blocks step 4**.
+   **First slice landed 2026-12-02: `0f22f34`, merged into `main` as `5018a93`.** The ≥394-char condition that
+   blocked step 4 is met (§9.6: −808 static-prompt chars → 15,988 = 3,997.0 est, both live budget guards green
+   again; −748 payload chars), so `files` may proceed. The pass itself is **not** finished — 16,443 chars still
+   separate the tree from ≤17,857, and what is left is schema text rather than prose (§14 item 12).
    The ≤17,857-char gate is unreachable by renaming: 35,048 chars are in the payload today (`4a7fa32`), so
    **17,191 must still come off**, and the `screen` collapse — six names into one declaration, the largest
    per-name saving available — measured **1,156**. The remaining cut is therefore description and schema
@@ -397,6 +401,8 @@ a valid result per §4.3, not a failure.
   merging `info` into `web` is explicitly not allowed. Measured target **≤ 17,857 chars** (50% of 35,715).
   Current **35,048 chars / 114 tools** at `4a7fa32`, so **17,191 chars remain** to cut and step 2's collapse
   contributed 1,156 of them; the gate is met only by §8 step 3, which is why that step exists.
+  **Re-dumped after step 3's first slice: 34,300 chars / 114 tools at `5018a93`** (§9.6) — 16,443 chars still
+  to cut, and the declaration count did not move, as expected for a description pass.
 - LoopGuard §5.5: every case listed there green, and every pre-existing case in
   `tests/test_loop_guard.py` green without edit — the block thresholds are the safety property this
   phase must not weaken.
@@ -492,7 +498,52 @@ Two consequences are now on record: the **delegation merge spent the ~13 tokens 
 by adding +448 prompt chars (+1 tool, +489 chars in `docs/reports/tool-payload-2026-12-01.json`), and a
 worktree-derived baseline is silently ~478 chars lighter than the prompt the guards actually run against.
 **Budget guards must therefore be swept in the project tree**; matching the §9.1 table is not sufficient to
-clear them. Buying the 394 chars back is §8 step 3.
+clear them. Buying the 394 chars back is §8 step 3, whose first slice is now landed (§9.6).
+
+**Re-derived a fourth time after step 3's first slice (HEAD `5018a93`, the merge of `0f22f34`), in the
+populated tree.** Two sweeps, one subprocess per module, never overlapping (`scratch/sweep_merged_trim.py` →
+`scratch/sweep_merged_trim.txt` and `scratch/sweep_full.py` → `scratch/sweep_full_5018a93.txt`):
+
+| Sweep | scope | result |
+| --- | --- | --- |
+| targeted | the 23 modules that read the prompt, registry, router or descriptions | **678 tests, 20 green**, 3 red |
+| full | **112 discovered, 110 run** (both hangs excluded) | **2,338 tests, 106 green**, 4 red, **0 `NO_RESULT`**, and 110 `Ran` lines for 110 targets so no module silently collected zero |
+
+The module count is up from step 2's 108 discovered / 106 run because of exactly four new suites, all from
+the delegation merge: `test_qoder_delegation_integration`, `test_qoder_monitor`, `test_qoder_workspace` and
+`test_task_ledger_delegations` (set-diff of the two sweep logs; nothing left the population). The full
+sweep's red set is exactly the four name-matched rows above, and the targeted sweep's three are the same
+rows minus `test_stop_signal`, which was outside its 23-module scope. The four are:
+`test_verification_turn` `Ran 11 tests in 1.908s FAILED (errors=2)` (same 2
+names), `test_verification_adapter` `Ran 37 tests in 364.411s FAILED (failures=9, errors=1)` (same 10 names),
+`test_autonomous_task_integration` `Ran 38 tests in 11.241s FAILED (failures=1)` (same name), and
+`test_stop_signal` `Ran 7 tests in 1.800s FAILED (failures=2)` — `test_cancelled_python_does_not_count_as_a_failed_run`
+(`1 != 0`) and `test_stop_terminates_a_running_python_process`, whose assertion text is the root cause itself:
+`'ERROR: cannot run sandboxed Python: The existing … refusing to reuse it.' != 'ERROR: Task cancelled by
+user.'`. All four still trace to the sandbox profile's missing ACL state, not to any prompt change. The
+durations above come from the full sweep log; the failing **names** come from the targeted sweep, whose log
+carries each module's stderr, plus one solo `python -m unittest tests.test_stop_signal` re-run (`Ran 7 tests
+in 1.812s`) because the full sweep prints only summaries.
+
+The two budget guards this step exists to clear are **green in both sweeps** (`test_kali_routing` 18 OK,
+`test_skills_integration` 27 OK, plus `test_tool_registry` 71 and `test_user_model` 29), which retires the
+`4198.5` rows §9.5 added; no assertion was edited to get there (§9.6).
+
+**Sequencing, so the runner rule holds:** the targeted sweep ran first; the two excluded hangs were then
+re-probed in their own chained job (`scratch/hangs_merged.sh`), and `scratch/after_hangs.sh` waited for that
+job's second result line before starting the full sweep. At no point were two runners live, which matters here
+because these modules share the sandbox profile whose ACL state is the failure being attributed.
+
+Two modules are still excluded as hangs, and both were re-proved rather than inherited:
+`tests.test_execute_python` **`NO_RESULT at 300 s`** and `tests.test_python_sandbox` **`NO_RESULT at 300 s`**
+(`scratch/hangs_merged.sh` → `scratch/hangs_merged.txt`). The caps are 300 s here, against the 240 s and 900 s
+of the `08f0cfc` row, so the second figure is bounded at 300 s and does **not** re-measure the earlier
+900 s claim — it only shows the module still has not finished in five minutes.
+
+**Denominator, stated rather than implied:** the full population — every `tests/test_*.py` the tree contains
+except the two recorded hangs — is what the gate is judged on here, not the 23-module prompt subset. The
+subset exists because the description text is asserted in 20 modules and only some of them are prompt tests;
+the full sweep closes the other 8.
 - No test deleted or weakened; every retarget listed in the report.
 - A real GUI smoke of three eval-set requests through `agent_gui_qt.py`. Compile success is not
   evidence.
@@ -694,6 +745,64 @@ end against the real desktop: `GUI screen-cluster smoke passed. bridge: [('hide'
 The 19-module sweep is in §9.1's third re-derivation; the only deltas were the two prompt-budget guards,
 which reproduce with this step's code reverted.
 
+### 9.6 Step 3, first slice — the description trim (branch `0f22f34`, merged as `5018a93`, 2026-12-02)
+
+§13 decision 11 required ≥394 prompt chars back before another cluster ships. The slice landed on
+`kestrel-qoder-delegation` and `main` stayed red until it was merged, because a worktree that cannot see
+the project-scoped `[LEARNED LESSONS]` block (§14 item 10) reads green at the same commit.
+
+**Change, and what it provably is not.** Compressed wording only: 43 tool descriptions (28 `ToolSpec`
+strings in `agent.py`, 15 `prompt_catalog.DESCRIPTIONS` entries), `CORE_PERSONA` 1,998 → 1,804,
+`prompt_router.RULES["os"]`/`["python"]` 119/194 → 104/187, and the plan-prompt response tail. Verified
+against the diff rather than asserted —
+`git show 0f22f34 | grep -E "^[+-]" | grep -E "input_schema|effect_class|timeout=|action_effects|polling_actions|\"enum\"|maxLength|minLength|pattern|4100|4500|MAX_PROMPT_TOKENS|reserve_tokens|EXTRA_KEYWORDS"`
+returns exactly one line, `find_files`' prose `'folder|pattern1,pattern2'`, matched on the word *pattern*
+and not on a schema key. No tool left the catalog, no threshold or budget assertion was edited, and every
+input-contract fragment (`'filename|content'`, `'x,y'`, `'{enter}'`, `'window|element'`,
+`condition|target_percent|message`) survived.
+
+**Measured prompt** (`scratch/prompt_no_blocks.py`, populated tree, and the same two guards the step was
+created to clear):
+
+| Tree | before | after | est tokens after |
+| --- | --- | --- | --- |
+| bare (lessons + user-model suppressed) | 16,318 | **15,510** | 3,877.5 |
+| with this project's 478-char lessons block | 16,796 | **15,988** | **3,997.0 — green, 103 under the cap** |
+
+At the `MAX_INJECT_CHARS = 500` cap the same prompt is 4,002.5, so the margin is real but thin: the guard
+still moves with every lesson the agent writes.
+
+**Guards.** Run per module in `C:\Users\USER\AgentBot` at `5018a93`: `test_kali_routing` 18 OK,
+`test_skills_integration` 27 OK, `test_tool_registry` 71 OK, `test_user_model` 29 OK. This closes the two
+rows §9.1 added as new-at-`4a7fa32`; no retarget was needed — the assertions still read 4100/4500.
+
+**Measured payload (§3.1).** `docs/reports/tool-payload-2026-12-02.json` (`commit: 5018a93`): default turn
+and group chat **114 tools / 34,300 chars (8,575 est)**, autonomous loop **118 / 35,514 (8,879)** —
+**−748 in every scenario** against the `261347e` figures (35,048 / 36,262), with the declaration count
+unchanged, which is the point: a description pass buys characters, not names. Largest per-tool drops:
+`remember` 571 → 487, `sprite_control` 679 → 602, `screen` 519 → 462, `check_battery_health` 445 → 393,
+`watch_system_condition` 485 → 435, `delegate_to_qoder` 475 → 442, `delegate_task` 456 → 425;
+`kali_task` untouched at 969. The prompt fell 808 while the payload fell 748 because the two counters see
+different text (persona, rules and tail are prompt-only; the payload counts each whole native spec JSON) —
+the per-tool sum in the report is exactly 748, so the payload figure stands on its own measurement and the
+808/572/748 attribution split is not reconciled further here.
+
+**Gate state after the slice.** ≤17,857 is now **16,443 chars** away, not 17,191: the trim reclaimed 4.4% of
+it. What remains is not prose — the migrated tools put a serialized `input:` schema on every registry line
+of the static catalog, and most of the payload's 34,300 chars is `native_tools.build_specs` parameter
+blocks. Cutting those changes validation, which §8 step 3 forbids, so the next slice must either decide
+**which constraints may move from the advertised schema into the dispatcher** or renegotiate the target.
+Recorded as §14 item 12 rather than settled here.
+
+**Not verified.** A description is a selection signal (§4.4), and this step's own condition was to re-run
+the §3.2 eval after the pass. **It has not been run** — `python -m evals` spends paid provider calls and
+needs explicit approval, so the gate reads "harness ready, number not produced" for the trim. The suites
+that do cover this tree (110 modules, §9.1's fourth re-derivation) check routing plumbing and parsing, not
+which tool a model would choose. **§9's GUI-smoke condition is likewise unmet for this slice**: no
+`agent_gui_qt.py` request was driven after the trim, so no live evidence yet shows the compressed wording
+still routes correctly. Green suites prove the prose did not break a pinned assertion, which is a weaker
+claim than the one §4.4 is about.
+
 ## 10. Risks and mitigations
 
 | Risk | Mitigation |
@@ -709,7 +818,7 @@ here**: `grep 4100 tests/` finds it asserted in four places (`test_kali_routing.
 `test_normal_route_stays_within_the_4100_token_budget`, `test_user_model.py:358`), so the +26 chars this
 cluster costs lands inside a real, runnable guard; `agent.MAX_PROMPT_TOKENS` (7,800) is the production wall,
 not the binding limit. All four host modules passed in the step-2 sweep (18 / 27 / 68 / 29 tests), so the
-guard absorbed the +26 chars as measured. Both numbers must be re-measured per cluster, not re-estimated, and name collapse is a **declaration-count** lever, not a character lever. **Superseded by measurement at `4a7fa32`: the guard is now red.** `test_kali_routing::test_static_prompt_stays_in_budget_and_hides_kali` and `test_skills_integration::test_progressive_disclosure_prompt_budget` both report **4,198.5 est tokens (16,794 chars)** in the project tree — **98.5 over** — with the tree at `4a7fa32` and my step files reverted, so the overage is inherited from the delegation merge (+448 prompt chars, +1 tool / +489 payload chars), not from a cluster. The step-2 figure this row recorded (~4,086) was real and is now spent. `scratch/prompt_no_blocks.py` is the discriminator: it separates the **478-char project-scoped `[LEARNED LESSONS]` block** (present in `C:\Users\USER\AgentBot`, absent in any worktree) from the prompt the code builds, so a budget claim must say which of the two it measured. Mitigation is §8 step 3, not more renaming. |
+guard absorbed the +26 chars as measured. Both numbers must be re-measured per cluster, not re-estimated, and name collapse is a **declaration-count** lever, not a character lever. **Superseded by measurement at `4a7fa32`: the guard is now red.** `test_kali_routing::test_static_prompt_stays_in_budget_and_hides_kali` and `test_skills_integration::test_progressive_disclosure_prompt_budget` both report **4,198.5 est tokens (16,794 chars)** in the project tree — **98.5 over** — with the tree at `4a7fa32` and my step files reverted, so the overage is inherited from the delegation merge (+448 prompt chars, +1 tool / +489 payload chars), not from a cluster. The step-2 figure this row recorded (~4,086) was real and is now spent. `scratch/prompt_no_blocks.py` is the discriminator: it separates the **478-char project-scoped `[LEARNED LESSONS]` block** (present in `C:\Users\USER\AgentBot`, absent in any worktree) from the prompt the code builds, so a budget claim must say which of the two it measured. Mitigation is §8 step 3, not more renaming. **Mitigation landed: §9.6's first slice reclaimed 808 chars, and `main` at `5018a93` measures 15,988 = 3,997.0 est in this tree — both guards green again.** |
 | **Approval bypass** | The §7.3 wrappers remain the only executors; the dispatcher routes the resolved action through them instead of calling raw handlers. A test asserts `files(action="move", input="…|confirm")` is still rejected. |
 | **Big-bang in a 7,994-line file** | One cluster per commit; each step leaves the old name working as an alias. |
 | **Delegation branch collision** | `delegate_to_qoder` and `delegate_task` stay out of the collapse; both branches touch `agent.py`/`native_tools.py`/`prompt_catalog.py`, so the dump is re-measured after the merge. |
@@ -725,6 +834,10 @@ formats for the new enum surface).
 not in `README.md`, `TESTING.md` or `ARCHITECTURE.md` — the collapse strands no user-facing doc. Those
 three files stay on this list for §8 step 9, where the phase-end numbers (declaration count, router
 behaviour) are what actually need restating.
+
+**Scope as landed for step 3's first slice:** no documentation moved. `0f22f34` touches `agent.py`,
+`prompt_catalog.py` and `prompt_router.py` only, and `skills/core_tools/SKILL.md` stays the source of record
+for exact input formats — which is what makes trimming the prompt's one-line glosses defensible.
 
 ## 12. Out of scope, restated
 
@@ -797,6 +910,13 @@ commit or push without a new explicit ask.
     needs −17,191, and the largest rename available (six `screen` names → one declaration) measured −1,156.
     The step also has a hard reason to run early — the 4,100 static-prompt guard is red in the project tree
     today (§9.1), so the 394-char overage must be bought back before another cluster ships.
+12. **A budget fix is not landed until it is green in the populated tree** (applied 2026-12-02). The trim
+    shipped as `0f22f34` on `kestrel-qoder-delegation`, where the same code reads green only because that
+    checkout never sees the 478 chars this project's lessons contribute (§14 item 10). Rather than leave
+    `main` red with the fix sitting on a branch, the branch was merged (`5018a93`) and the two guards were
+    re-run there: 18 / 27 / 71 / 29 OK, 15,988 chars = 3,997.0 est. **Rule for the rest of the phase:** any
+    number that a guard depends on is measured in `C:\Users\USER\AgentBot`, and a worktree figure is cited
+    only with the words "bare" or "worktree" attached.
 
 ## 14. Still open
 
@@ -850,11 +970,26 @@ commit or push without a new explicit ask.
     project tree and cited with which blocks were suppressed (`scratch/prompt_no_blocks.py`). Still open:
     whether `MAX_INJECT_CHARS = 500` should shrink, whether the guards should pin the lessons-free prompt,
     and whether the baseline worktree should carry a copy of the lessons store at all.
-11. **The trimming pass (§8 step 3) has no design yet — only a number.** 17,191 chars of the 35,048 must
-    go, 394 of them immediately to clear the red guard, and the pass touches every tool description, which
-    is exactly the surface §4.4 says drives selection. What may be cut per tool (one-line purpose vs
-    per-action enumerations in schema properties), how to keep the router's keyword behaviour intact, and
-    how much of the cut can be verified without spending eval calls all need deciding before it runs.
+    **Sharper after §9.6:** the guards are green at 3,997.0 with the real 478-char block and would read
+    4,002.5 at the 500-char cap, so 103 est tokens of margin now sits *inside* a block that grows without
+    being edited by anyone. The first option (shrink `MAX_INJECT_CHARS`) is the only one of the three that
+    protects the guard from future drift; the other two only make the number honest.
+11. **The trimming pass (§8 step 3) has no design yet — only a number.** ~~fully open~~ **Half answered by
+    §9.6:** the prose policy is now decided and landed — one-line purpose per tool, no input-shape sentence
+    where the serialized `input:` schema states it (`sprite_control`, `remember`), contract fragments kept
+    verbatim because no schema states them, effect classes and timeouts untouched. What is **not** decided
+    is the schema half of the step, which is where the remaining 16,443 chars live → item 12.
+12. **The remaining payload mass is validation, not wording** (opened by §9.6, 2026-12-02). Prose bought
+    748 payload chars for 114 tools; ≤17,857 needs 16,443 more, and the candidates are all schema text the
+    spec currently forbids cutting (§8 step 3: an `action_effects` member must stay in the schema `action`
+    enum; `ToolSpec.__post_init__` enforces it). Three levers need a ruling before any of them is used:
+    (a) advertise a coarser schema than the dispatcher enforces — e.g. keep `enum` validation server-side
+    and send only `"type": "string"`, which moves the constraint rather than removing it; (b) drop
+    `additionalProperties`/`required` boilerplate from the advertised copy while `validate()` keeps it,
+    which makes the prompt and the enforcer disagree; (c) renegotiate the gate. (a) and (b) both mean the
+    advertised payload stops being the contract, so they are design changes and need their own spec
+    section, not a trim commit. Nothing here is scheduled; step 4 (`files`) goes first on the strength of
+    §9.6's 808 chars.
 
 ## 15. Where this step's evidence lives
 
@@ -866,3 +1001,16 @@ the working tree), `scratch/item3_probe.py` (alias-in-batch table), `scratch/pro
 `[('hide', True), ('show', False)]`) and its negative control with the `("screen", "analyze")` evidence
 entry removed (leg 4 rejected). Scratch is gitignored, so these logs die with the checkout; the durable
 record is this section plus §9.5.
+
+**Step 3's slice adds:** `scratch/prompt_no_blocks.py` (the 16,796 → 15,988 / 3,997.0 figure, and the
+bare-vs-lessons split every prompt claim in §9.6 carries), `scratch/static_catalog_cost.py` (the prompt's
+112 catalog lines and their prose/schema split — the file that turned "trim descriptions" into a number),
+`scratch/catalog_lines.py` (full text of the costliest lines, used to check which fragments a schema
+already states), `scratch/payload_diff2.py` + `scratch/payload_tools.py` (scenario totals and the per-tool
+−748 attribution), `scratch/sweep_merged_trim.txt` (23 modules, one subprocess each, on the merged tree),
+`scratch/sweep_full_5018a93.txt` (the full 112-discovered / 110-run sweep, 2,338 tests, 4 red) and
+`scratch/after_hangs.sh` (the wait-then-sweep chain that keeps two runners off the sandbox profile at once),
+`scratch/hangs_merged.txt` (both excluded hangs re-probed with a 300 s cap), and
+`docs/reports/tool-payload-2026-12-02.json` (`commit: 5018a93`, 114 / 34,300). The two budget guards, the
+payload dump and the sweeps are all reproducible from this tree; the selection eval is not, because it has
+not been run (§9.6, "Not verified").

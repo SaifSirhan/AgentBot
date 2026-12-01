@@ -166,9 +166,18 @@ Suggested groupings, derived from the actual `VALID_TOOLS` set:
    collapse is a declaration-count lever: the `screen` collapse removed six names for **−1,156** chars, while
    the ≥50% gate needs **−17,191** from the 35,048 chars measured at `4a7fa32`. So the character budget is a
    separate pass over `description` strings and schema property boilerplate, re-dumped with §3.1 after each
-   group. It runs **before** further clusters: the 4,100-token static-prompt guard is red in the project tree
-   today by 98.5 est tokens (394 chars), so no cluster ships until that is bought back. Cutting a description
+   group. It runs **before** further clusters: the 4,100-token static-prompt guard was red in the project tree
+   by 98.5 est tokens (394 chars), and no cluster ships while it is red. Cutting a description
    cuts a selection signal, so §3.2 re-runs afterwards — paid calls, approval required.
+   **First slice landed 2026-12-02** (`0f22f34` on the delegation branch, merged into `main` as `5018a93`):
+   prose only — 43 tool descriptions, `CORE_PERSONA`, two `prompt_router.RULES` sections and the plan tail, with
+   every schema, effect class, timeout and threshold untouched. Static prompt **16,796 → 15,988 chars
+   (3,997.0 est)** in the populated tree, so the guard is green again, and the §3.1 dump drops **748 chars**
+   (35,048 → 34,300 at 114 declarations). Full per-module sweep re-run on the merged tree: **112 modules
+   discovered, 110 run, 2,338 tests, 106 green**, and the 4 red are §9.1's same-named sandbox rows. The step
+   is *not* finished: **16,443 chars still separate the tree
+   from ≤17,857**, and what is left is parameter blocks and per-tool schemas, not adjectives. The §3.2 re-run
+   for this slice is still owed.
 3. For each cluster: write the domain tool as a thin dispatcher over the **existing handlers** — do not move handler bodies. Registration stays in the 31 `ToolSpec(` sites; consider a per-file layout (Phase 5.3) only if the diff gets unreadable.
 4. Keep every old name registered as an **alias** (§3.3) that resolves to `(domain, action)` and is marked deprecated in logs.
 5. Update the `AVAILABLE:` prompt text (`agent.py:1186`: *"If a tool is not listed, call request_tool with its name."*) — it already supports the recovery path and needs no change. Confirm the wording still reads correctly with 15 names.
@@ -177,7 +186,7 @@ Suggested groupings, derived from the actual `VALID_TOOLS` set:
 
 ### 4.3 Gates
 
-- Payload dump shows top-level declarations ≤ 20 and total tool chars **down ≥ 50%** vs §3.1 baseline. Not reachable by collapsing names alone — measured 114 declarations / 35,048 chars at `4a7fa32`, `screen`'s collapse worth 1,156 of the ~17,191 needed (see §4.2 step 2).
+- Payload dump shows top-level declarations ≤ 20 and total tool chars **down ≥ 50%** vs §3.1 baseline. Not reachable by collapsing names alone — measured 114 declarations / 35,048 chars at `4a7fa32`, `screen`'s collapse worth 1,156 of the ~17,191 needed (see §4.2 step 2). Re-dumped after the trim slice at **114 / 34,300** (`5018a93`, `docs/reports/tool-payload-2026-12-02.json`): declarations unmoved by a description pass, 16,443 chars still to cut.
 - Selection accuracy (§3.2) **≥ baseline**. If a cluster *hurts* accuracy (likely candidate: `screen`'s five near-synonyms), split it back out and record why — that is a valid result, not a failure.
 - `python -m pytest tests/ -q` fully green with **no test deleted or weakened**; retarget assertions that name old tools and disclose each retarget.
 - A real GUI smoke: three requests from the eval set executed end-to-end in `agent_gui_qt.py`. **Compile success is not evidence.**
