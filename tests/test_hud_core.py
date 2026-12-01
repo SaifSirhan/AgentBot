@@ -64,6 +64,7 @@ from hud_core import (  # noqa: E402
     pet_sleep_after,
     pet_zzz_progress,
 )
+import config  # noqa: E402
 
 STATES = (
     "IDLE", "LISTENING", "CONTINUOUS", "THINKING", "SPEAKING", "ERROR")
@@ -1631,6 +1632,14 @@ class PetStageTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
         cls._temporary = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls._temporary.cleanup)
+        # Class-level memory guard: this window is built in setUpClass, so it
+        # already exists before any test runs and a setUp patcher would start
+        # too late to cover the constructor's conversation-history read.
+        cls._memory_tmp = tempfile.TemporaryDirectory()
+        cls._memory_patcher = mock.patch.object(
+            config, "load_config", return_value={
+                **config.DEFAULTS, "AGENT_MEMORY_DIR": cls._memory_tmp.name})
+        cls._memory_patcher.start()
         cls.window = gui.AgentWindow(
             task_ledger_path=Path(cls._temporary.name) / "task_ledger.json")
         cls.window.resize(1480, 820)
@@ -1643,8 +1652,17 @@ class PetStageTests(unittest.TestCase):
         cls.window.close()
         cls.window.deleteLater()
         cls.app.processEvents()
+        # Stop the patcher only after the window is gone, so any teardown
+        # history write still lands in the temp dir; then remove the dir.
+        cls._memory_patcher.stop()
+        cls._memory_tmp.cleanup()
 
     def setUp(self):
+        self.assertTrue(
+            Path(config.memory_dir()).samefile(Path(self._memory_tmp.name)),
+            "memory dir must stay inside this test's temp dir")
+        self.assertTrue(Path(config.memory_path("conversation.json")
+                          ).is_relative_to(Path(self._memory_tmp.name)))
         self.pet = self.window.owl_stage.pet
         self.pet._cursor = _far_cursor
         self.pet._near = False
@@ -1672,6 +1690,21 @@ class CoreCardIntegrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        # Every test here builds its own AgentWindow in the test body, so a
+        # per-test guard installed before the body runs covers all of them.
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        patcher = mock.patch.object(config, "load_config", return_value={
+            **config.DEFAULTS, "AGENT_MEMORY_DIR": temporary.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.assertTrue(
+            Path(config.memory_dir()).samefile(Path(temporary.name)),
+            "memory dir must stay inside this test's temp dir")
+        self.assertTrue(Path(config.memory_path("conversation.json")
+                          ).is_relative_to(Path(temporary.name)))
 
     def test_single_screen_has_no_utility_panel(self):
         import agent_gui_qt as gui
@@ -1876,6 +1909,14 @@ class PetToolPoseTests(unittest.TestCase):
         cls.gui = gui
         cls._temporary = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls._temporary.cleanup)
+        # Class-level memory guard: this shared window is built in setUpClass,
+        # before any test method runs, so a setUp patcher would start too late
+        # to cover the constructor's conversation-history read.
+        cls._memory_tmp = tempfile.TemporaryDirectory()
+        cls._memory_patcher = mock.patch.object(
+            config, "load_config", return_value={
+                **config.DEFAULTS, "AGENT_MEMORY_DIR": cls._memory_tmp.name})
+        cls._memory_patcher.start()
         cls.window = gui.AgentWindow(
             task_ledger_path=Path(cls._temporary.name) / "task_ledger.json")
 
@@ -1884,10 +1925,19 @@ class PetToolPoseTests(unittest.TestCase):
         cls.window.close()
         cls.window.deleteLater()
         cls.app.processEvents()
+        # Stop the patcher only after the window is gone, so any teardown
+        # history write still lands in the temp dir; then remove the dir.
+        cls._memory_patcher.stop()
+        cls._memory_tmp.cleanup()
 
     def setUp(self):
         gui = self.gui
         window = self.window
+        self.assertTrue(
+            Path(config.memory_dir()).samefile(Path(self._memory_tmp.name)),
+            "memory dir must stay inside this test's temp dir")
+        self.assertTrue(Path(config.memory_path("conversation.json")
+                          ).is_relative_to(Path(self._memory_tmp.name)))
         self.pet = window.owl_stage.pet
         window._recording = False
         window._continuous_listening = False

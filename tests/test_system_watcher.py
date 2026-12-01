@@ -1,4 +1,5 @@
 import sys
+import tempfile
 import threading
 import unittest
 from pathlib import Path
@@ -10,12 +11,62 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import config
 import system_watcher
 
-with mock.patch.object(config, "load_config", return_value=dict(config.DEFAULTS)):
-    import agent
+# The redirect has to outlive the import, and it has to carry a real directory.
+#
+# agent.py freezes memory paths into module constants the first time it is
+# imported (TODO_FILE at agent.py:248, SKILLS_DIR at :254, MOOD_FILE at :882,
+# AGENT_NAME_FILE at :4914), so a `with` block that closes right after
+# `import agent` leaves those four pointing wherever the import resolved to --
+# no later patch can move them.
+#
+# The block this replaces did both halves of the bug: it was scoped to the
+# import, and its return value was dict(config.DEFAULTS), whose
+# AGENT_MEMORY_DIR is "". config.memory_dir() treats an empty value as unset and
+# falls through to DEFAULT_MEMORY_DIR, the user's live AgentMemory directory. So
+# the patch read like a guard while actually aiming the import straight at the
+# real conversation store.
+_memory_tmp = tempfile.TemporaryDirectory()
+_memory_patcher = mock.patch.object(config, "load_config", return_value={
+    **config.DEFAULTS, "AGENT_MEMORY_DIR": _memory_tmp.name})
+_memory_mock = _memory_patcher.start()
+import agent  # noqa: E402
+
+# Premise check, and the only place the import-time snapshot can be observed:
+# if agent.py ever stops pointing its cached constants at this temp dir, the
+# rest of this module is writing to the user's store again.
+assert Path(config.memory_dir()).samefile(Path(_memory_tmp.name)), \
+    "memory dir must stay inside this module's temp dir"
+assert Path(config.memory_path("conversation.json")).is_relative_to(
+    Path(_memory_tmp.name))
+assert Path(agent.TODO_FILE).is_relative_to(Path(_memory_tmp.name)), \
+    "agent's import-time path constants must not resolve to the live store"
+
+
+def _arm_memory_guard():
+    """Re-arm the module redirect if something else tore it down.
+
+    The whole test tree shares one process under unittest discovery, and
+    mock.patch.stopall() -- called by tests/test_gui_capability_health.py --
+    stops every patcher that is currently started, including a module-level one
+    that began during collection. The identity check is what makes this safe:
+    starting an already-applied patcher would record the mock as its own
+    "original" and leave config.load_config patched permanently.
+    """
+    if config.load_config is not _memory_mock:
+        _memory_patcher.start()
+    return _memory_tmp.name
+
+
+def tearDownModule():
+    # Stop the patcher before removing the directory, so any late history write
+    # still resolves inside it.
+    _memory_patcher.stop()
+    _memory_tmp.cleanup()
 
 
 class SystemWatcherTests(unittest.TestCase):
     def setUp(self):
+        _arm_memory_guard()
         patcher = mock.patch.object(agent, "note_tool_result")
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -192,6 +243,7 @@ class SystemWatcherTests(unittest.TestCase):
 
 class SystemWatcherToolTests(unittest.TestCase):
     def setUp(self):
+        _arm_memory_guard()
         patcher = mock.patch.object(agent, "note_tool_result")
         patcher.start()
         self.addCleanup(patcher.stop)

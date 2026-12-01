@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (  # noqa: E402
 
 import agent_gui_qt as g  # noqa: E402
 import capability_health  # noqa: E402
+import config  # noqa: E402
 
 
 def make_report(state=capability_health.HealthState.HEALTHY, *, critical=False):
@@ -226,14 +227,44 @@ class CapabilityHealthWindowTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
+        # Guards this real AgentWindow against reaching the live AgentMemory
+        # directory, which holds the user's real conversation store. The ledger
+        # is already redirected by kwarg; this covers the rest, including the
+        # window-construction history read.
+        patcher = mock.patch.object(config, "load_config", return_value={
+            **config.DEFAULTS, "AGENT_MEMORY_DIR": temporary.name})
+        self._memory_mock = patcher.start()
+        self.addCleanup(patcher.stop)
+        self._memory_patcher = patcher
+        self._memory_tmp = temporary
         self.window = g.AgentWindow(
             task_ledger_path=Path(temporary.name) / "task_ledger.json")
+        self.assertTrue(
+            Path(config.memory_dir()).samefile(Path(temporary.name)),
+            "memory dir must stay inside this test's temp dir")
+        self.assertTrue(Path(config.memory_path("conversation.json")
+                          ).is_relative_to(Path(temporary.name)))
         self.window.resize(1480, 820)
         self.window.show()
         for _ in range(10):
             self.app.processEvents()
 
     def tearDown(self):
+        # test_start_services_requests_initial_health ends with
+        # mock.patch.stopall(), which is process-global: it stops every patcher
+        # that is currently started, including the memory guard above. Without
+        # re-arming here, the window close below runs unpatched and
+        # AgentWindow.closeEvent -> hide_to_tray -> agent.save_conversation_history
+        # writes straight into the user's live conversation store.
+        #
+        # The identity check matters: starting a patcher that is already applied
+        # would record the mock as the "original" and leave config.load_config
+        # patched forever once it is stopped, so only a killed guard is re-armed.
+        if config.load_config is not self._memory_mock:
+            self._memory_patcher.start()
+        self.assertTrue(
+            Path(config.memory_dir()).samefile(Path(self._memory_tmp.name)),
+            "memory guard must be live before the window closes")
         self.window._capability_health_refresh.close()
         self.window.close()
         self.window.deleteLater()

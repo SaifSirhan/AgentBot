@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -23,6 +24,7 @@ from PySide6.QtGui import QMouseEvent  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 import agent_gui_qt as g  # noqa: E402
+import config  # noqa: E402
 
 
 def mouse_event(event_type, buttons, position=None):
@@ -41,8 +43,19 @@ class TitleBarPresenceTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
+        # Guards this real AgentWindow against reaching the live AgentMemory
+        # directory, which holds the user's real conversation store.
+        patcher = mock.patch.object(config, "load_config", return_value={
+            **config.DEFAULTS, "AGENT_MEMORY_DIR": temporary.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.window = g.AgentWindow(
             task_ledger_path=Path(temporary.name) / "task_ledger.json")
+        self.assertTrue(
+            Path(config.memory_dir()).samefile(Path(temporary.name)),
+            "memory dir must stay inside this test's temp dir")
+        self.assertTrue(Path(config.memory_path("conversation.json")
+                          ).is_relative_to(Path(temporary.name)))
         self.window.show()
         for _ in range(10):
             self.app.processEvents()
@@ -99,8 +112,19 @@ class TitleBarButtonTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
+        # Same guard as TitleBarPresenceTests.setUp: without it the constructor's
+        # history read resolves the live AgentMemory directory.
+        patcher = mock.patch.object(config, "load_config", return_value={
+            **config.DEFAULTS, "AGENT_MEMORY_DIR": temporary.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.window = g.AgentWindow(
             task_ledger_path=Path(temporary.name) / "task_ledger.json")
+        self.assertTrue(
+            Path(config.memory_dir()).samefile(Path(temporary.name)),
+            "memory dir must stay inside this test's temp dir")
+        self.assertTrue(Path(config.memory_path("conversation.json")
+                          ).is_relative_to(Path(temporary.name)))
         self.window.resize(1100, 700)
         self.window.show()
         for _ in range(10):
@@ -193,8 +217,19 @@ class TitleBarTitleSyncTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
+        # Same guard as TitleBarPresenceTests.setUp: without it the constructor's
+        # history read resolves the live AgentMemory directory.
+        patcher = mock.patch.object(config, "load_config", return_value={
+            **config.DEFAULTS, "AGENT_MEMORY_DIR": temporary.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.window = g.AgentWindow(
             task_ledger_path=Path(temporary.name) / "task_ledger.json")
+        self.assertTrue(
+            Path(config.memory_dir()).samefile(Path(temporary.name)),
+            "memory dir must stay inside this test's temp dir")
+        self.assertTrue(Path(config.memory_path("conversation.json")
+                          ).is_relative_to(Path(temporary.name)))
         self.window.resize(900, 600)
         self.window.show()
         for _ in range(10):
