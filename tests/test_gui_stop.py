@@ -391,11 +391,11 @@ class GuiStopTests(unittest.TestCase):
         self.assertEqual(len(cards), 1)
         self.assertFalse(cards[0]._resolved)
         # Review Finding 3: the single-window constraint has to hold *while the
-        # Qoder card is on screen*. These are the two counts
-        # tests/test_gui_copilot.py:124-127 makes for the copilot card, ported
-        # literally; they only measure this test because the tearDown above now
-        # flushes DeferredDelete the way copilot's does. The card must stay an
-        # inline child of the existing chat body, not a window of its own.
+        # Qoder card is on screen*. These are the counts ported literally from
+        # tests/test_gui_copilot.py:137 (QMainWindow) and :139 (QDialog); they
+        # only measure this test because the tearDown above now flushes
+        # DeferredDelete the way copilot's does. The card must stay an inline
+        # child of chat._body, as copilot asserts at :119-120 and :179.
         self.app.processEvents()
         self.assertTrue(cards[0].isVisibleTo(self.window))
         self.assertEqual(
