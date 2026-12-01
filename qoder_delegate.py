@@ -241,11 +241,36 @@ def _focus_window(
     return False
 
 
-def _check(os_module, window: QoderWindow, stop_event=None) -> None:
+def _check_abort(os_module, stop_event=None) -> None:
+    """Refuse to proceed once the turn was stopped or the kill switch latched.
+
+    Unlike :func:`_check` this needs no window, so it guards the steps that run
+    before any window exists: workspace creation and the Qoder IDE launch.
+    ``os_module`` may be ``None`` (no kill switch is then consulted), which is
+    what every pre-existing caller passes.
+    """
     if stop_event is not None and stop_event.is_set():
         raise _Cancelled()
-    if getattr(os_module, "kill_switch_active", lambda: False)():
+    if os_module is not None and getattr(
+            os_module, "kill_switch_active", lambda: False)():
         raise _Aborted()
+
+
+def _check_abort_after_launch(os_module, stop_event=None) -> None:
+    """Abort check for a point where Qoder IDE may already have been spawned.
+
+    The raised exception is tagged so the caller can tell the user that a Qoder
+    window may exist even though Kestrel stopped.
+    """
+    try:
+        _check_abort(os_module, stop_event)
+    except (_Cancelled, _Aborted) as exc:
+        exc.window_may_exist = True
+        raise
+
+
+def _check(os_module, window: QoderWindow, stop_event=None) -> None:
+    _check_abort(os_module, stop_event)
     if os_module.foreground_window() != window.hwnd:
         raise _FocusLost()
 
@@ -327,19 +352,28 @@ def _git_path(base, value) -> Path:
     return path if path.is_absolute() else Path(base) / path
 
 
-def preflight_workspace(repo_root, workspace=None, create=False) -> Path:
-    """Verify the one fixed Qoder worktree, optionally creating it once."""
+def preflight_workspace(repo_root, workspace=None, create=False, *,
+                        os_module=None, stop_event=None) -> Path:
+    """Verify the one fixed Qoder worktree, optionally creating it once.
+
+    ``os_module`` and ``stop_event`` are optional; when supplied, the creation
+    step is cancellable so a Stop press or a latched kill switch after approval
+    can prevent ``git worktree add`` from running.
+    """
     repo_root = Path(repo_root).resolve()
     workspace = Path(workspace or default_workspace(repo_root)).resolve()
     if not workspace.exists():
         if not create:
             raise DelegateError(f"Qoder workspace does not exist: {workspace}")
+        _check_abort(os_module, stop_event)
         branch = _git_result(
             repo_root, "show-ref", "--verify", "--quiet",
             f"refs/heads/{WORKSPACE_BRANCH}")
         if branch.returncode == 0:
+            _check_abort(os_module, stop_event)
             _git(repo_root, "worktree", "add", str(workspace), WORKSPACE_BRANCH)
         elif branch.returncode == 1:
+            _check_abort(os_module, stop_event)
             _git(repo_root, "worktree", "add", "-b", WORKSPACE_BRANCH,
                  str(workspace), "HEAD")
         else:
@@ -423,26 +457,39 @@ def find_workspace_window(workspace, find_windows=None) -> QoderWindow:
 
 def open_workspace_window(workspace, *, env=None, find_windows=None,
                           launch=None, sleep=time.sleep,
-                          monotonic=time.monotonic) -> QoderWindow:
-    """Focus the verified workspace window, launching Qoder IDE if needed."""
+                          monotonic=time.monotonic, os_module=None,
+                          stop_event=None) -> QoderWindow:
+    """Focus the verified workspace window, launching Qoder IDE if needed.
+
+    With ``os_module``/``stop_event`` the launch is cancellable: the abort is
+    re-checked before the executable probe (which can spend ten seconds per
+    candidate), again immediately before the IDE process is spawned, and on
+    every poll iteration. An abort raised after the spawn carries
+    ``window_may_exist`` so the caller can warn about a window that is already
+    open.
+    """
     workspace = Path(workspace).resolve()
     find_windows = find_windows or find_qoder_windows
+    _check_abort(os_module, stop_event)
     try:
         return find_workspace_window(workspace, find_windows)
     except DelegateError:
         pass
+    _check_abort(os_module, stop_event)
     executable = resolve_qoder_executable(env=env)
     if launch is None:
         def launch(path):
             return subprocess.Popen(
                 [executable, "--new-window", str(path)],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    _check_abort(os_module, stop_event)
     try:
         launch(workspace)
     except Exception as exc:
         raise DelegateError(f"Could not launch Qoder IDE: {exc}") from exc
     deadline = monotonic() + QODER_WINDOW_WAIT_SECONDS
     while monotonic() < deadline:
+        _check_abort_after_launch(os_module, stop_event)
         try:
             return find_workspace_window(workspace, find_windows)
         except DelegateError:

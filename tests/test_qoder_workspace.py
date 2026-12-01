@@ -37,9 +37,9 @@ class FakeClipboard:
 
 
 class FakeOS:
-    def __init__(self, hwnd):
+    def __init__(self, hwnd, kill=False):
         self.hwnd = hwnd
-        self.kill = False
+        self.kill = kill
 
     def ensure_kill_switch(self):
         pass
@@ -79,6 +79,10 @@ class QoderWorkspaceTests(unittest.TestCase):
         return subprocess.run(
             ["git", *args], cwd=cwd, text=True, capture_output=True,
             check=True).stdout.strip()
+
+    def worktree_count(self):
+        return len(self.git(self.repo, "worktree", "list", "--porcelain")
+                   .split("worktree ")) - 1
 
     def test_workspace_is_created_once_on_the_fixed_branch(self):
         self.assertEqual(qd.preflight_workspace(self.repo, create=True), self.workspace)
@@ -126,6 +130,117 @@ class QoderWorkspaceTests(unittest.TestCase):
             with self.assertRaisesRegex(qd.DelegateError, "not found"):
                 qd.open_workspace_window(self.workspace)
 
+    # ------------------------------------------------------------------
+    # F1 — post-approval setup must be cancellable
+    # ------------------------------------------------------------------
+    def test_stop_event_prevents_the_worktree_mutation(self):
+        import threading
+        stop_event = threading.Event()
+        stop_event.set()
+        with self.assertRaises(qd._Cancelled):
+            qd.preflight_workspace(
+                self.repo, self.workspace, create=True, stop_event=stop_event)
+        self.assertFalse(self.workspace.exists())
+        self.assertEqual(self.worktree_count(), 1)
+
+    def test_latched_kill_switch_prevents_the_worktree_mutation(self):
+        with self.assertRaises(qd._Aborted):
+            qd.preflight_workspace(
+                self.repo, self.workspace, create=True,
+                os_module=FakeOS(self.window.hwnd, kill=True))
+        self.assertFalse(self.workspace.exists())
+        self.assertEqual(self.worktree_count(), 1)
+
+    def test_stop_event_prevents_the_ide_launch(self):
+        import threading
+        launched = []
+        stop_event = threading.Event()
+        stop_event.set()
+        with mock.patch.object(qd, "resolve_qoder_executable",
+                                  return_value="qoder-ide.exe"):
+            with self.assertRaises(qd._Cancelled):
+                qd.open_workspace_window(
+                    self.workspace, find_windows=lambda: [],
+                    launch=launched.append, sleep=lambda _: None,
+                    stop_event=stop_event)
+        self.assertEqual(launched, [])
+
+    def test_latched_kill_switch_prevents_the_ide_launch(self):
+        launched = []
+        with mock.patch.object(qd, "resolve_qoder_executable",
+                                  return_value="qoder-ide.exe"):
+            with self.assertRaises(qd._Aborted):
+                qd.open_workspace_window(
+                    self.workspace, find_windows=lambda: [],
+                    launch=launched.append, sleep=lambda _: None,
+                    os_module=FakeOS(self.window.hwnd, kill=True))
+        self.assertEqual(launched, [])
+
+    def test_kill_switch_latched_after_the_executable_probe_still_refuses_to_launch(self):
+        # The executable probe is the long uninterruptible step (up to 10 s per
+        # candidate), so the abort must be re-checked after it and before Popen.
+        launched = []
+        os_module = FakeOS(self.window.hwnd)
+
+        def resolve(**kwargs):
+            os_module.kill = True
+            return "qoder-ide.exe"
+
+        with mock.patch.object(qd, "resolve_qoder_executable", side_effect=resolve):
+            with self.assertRaises(qd._Aborted):
+                qd.open_workspace_window(
+                    self.workspace, find_windows=lambda: [],
+                    launch=launched.append, sleep=lambda _: None,
+                    os_module=os_module)
+        self.assertEqual(launched, [])
+
+    def test_stop_during_the_window_poll_reports_a_may_be_open_window(self):
+        import threading
+        launched = []
+        stop_event = threading.Event()
+
+        class Clock:
+            value = 0.0
+
+            def monotonic(self):
+                return self.value
+
+            def sleep(self, seconds):
+                self.value += seconds
+
+        clock = Clock()
+
+        def record_launch(path):
+            launched.append(path)
+            stop_event.set()
+
+        with mock.patch.object(qd, "resolve_qoder_executable",
+                               return_value="qoder-ide.exe"):
+            try:
+                qd.open_workspace_window(
+                    self.workspace, find_windows=lambda: [],
+                    launch=record_launch, sleep=clock.sleep,
+                    monotonic=clock.monotonic, stop_event=stop_event)
+            except qd._Cancelled as exc:
+                outcome = exc
+            else:
+                self.fail("the poll loop ignored the stop request")
+        self.assertEqual(launched, [self.workspace])
+        self.assertIs(getattr(outcome, "window_may_exist", False), True)
+
+    def test_setup_without_os_module_or_stop_event_is_unchanged(self):
+        launched = []
+        with mock.patch.object(qd, "resolve_qoder_executable",
+                               return_value="qoder-ide.exe"):
+            window = qd.open_workspace_window(
+                self.workspace, find_windows=lambda: [self.window],
+                launch=launched.append, sleep=lambda _: None)
+        self.assertEqual(window, self.window)
+        self.assertEqual(launched, [])
+
+    # ------------------------------------------------------------------
+    # Submission guards
+    # ------------------------------------------------------------------
     def test_raw_submission_is_blocked_while_task_guard_is_active(self):
         release = qd.begin_task_delegation()
         self.addCleanup(release)

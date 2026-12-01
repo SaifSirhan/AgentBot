@@ -318,5 +318,142 @@ class QoderDelegationIntegrationTests(unittest.TestCase):
             self.assertEqual(_floor_trips, [])
 
 
+class SetupCancellationTests(unittest.TestCase):
+    """F1 — a Stop or a latched kill switch must bind post-approval setup."""
+
+    def setUp(self):
+        previous = qd._task_delegation_active
+        qd._task_delegation_active = False
+        self.addCleanup(setattr, qd, "_task_delegation_active", previous)
+        _floor_trips.clear()
+
+    def _delegate_with_setup_abort(self, *, preflight=None, opener=None,
+                                   stop_event=None):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        path = Path(temporary.name) / "task_ledger.json"
+        ledger = task_ledger.TaskLedger(path)
+        task = ledger.add_task("Fix parser")
+        ledger.activate_task(task["id"])
+        if stop_event is None:
+            stop_event = threading.Event()
+        os_calls = []
+
+        class Runtime:
+            def request_approval(self, payload, **kwargs):
+                return True
+
+            def report_progress(self, text):
+                pass
+
+            def register_monitor(self, monitor):
+                _live_monitors.append(monitor)
+
+        agent._clear_turn_route()
+        agent._set_task_runtime(ledger, lambda: None)
+        agent._set_qoder_runtime(Runtime())
+        self.addCleanup(agent._clear_turn_route)
+        self.addCleanup(agent._clear_task_runtime)
+        self.addCleanup(agent._clear_qoder_runtime)
+
+        class SetupOS:
+            def kill_switch_active(self):
+                return False
+
+        sentinel = SetupOS()
+
+        def record_os():
+            os_calls.append(sentinel)
+            return sentinel
+
+        workspace = Path(temporary.name) / "AgentBot-qoder-workspace"
+        with mock.patch.object(agent, "_current_stop_event",
+                               return_value=stop_event), \
+                mock.patch.object(agent, "note_tool_result"), \
+                mock.patch.object(agent, "_os_control_module", record_os), \
+                mock.patch.object(qd, "default_workspace",
+                                  return_value=workspace), \
+                mock.patch.object(qd, "preflight_workspace",
+                                  side_effect=preflight,
+                                  return_value=workspace) as pre, \
+                mock.patch.object(qd, "open_workspace_window",
+                                  side_effect=opener) as open_window, \
+                mock.patch.object(qd, "submit_task_prompt") as submit, \
+                mock.patch.object(agent, "describe_image") as describe:
+            result = agent.execute_tool({
+                "tool": "delegate_task",
+                "input": {"task_title": "Fix parser",
+                          "goal": "Run parser tests"},
+            })
+        self.submitted = submit.called
+        self.described = describe.called
+        self.pre = pre
+        self.open_window = open_window
+        self.os_calls = os_calls
+        self.sentinel = sentinel
+        record = ledger.list_delegations().get(task["id"])
+        return result, record, ledger, task["id"]
+
+    def test_stop_during_preflight_finishes_cancelled_not_submit_failed(self):
+        def preflight(*args, **kwargs):
+            raise qd._Cancelled()
+
+        result, record, ledger, _task_id = self._delegate_with_setup_abort(
+            preflight=preflight)
+        self.assertEqual(record["status"], "cancelled")
+        self.assertEqual(record["error"], "SETUP_CANCELLED")
+        self.assertNotEqual(record["error"], "SUBMIT_FAILED")
+        self.assertTrue(result.startswith("ABORTED:"), result)
+        self.assertIn("Qoder IDE was not launched", result)
+        self.assertFalse(self.submitted)
+        self.assertFalse(self.described)
+        self.assertFalse(qd._task_delegation_is_active())
+        self.assertEqual(_floor_trips, [])
+
+    def test_kill_switch_during_preflight_is_cancelled_and_reaches_os_module(self):
+        def preflight(*args, **kwargs):
+            raise qd._Aborted()
+
+        result, record, _ledger, _task_id = self._delegate_with_setup_abort(
+            preflight=preflight)
+        self.assertEqual(record["status"], "cancelled")
+        self.assertEqual(record["error"], "SETUP_CANCELLED")
+        self.assertIn("kill switch", result.casefold())
+        # The preflight call must be handed the OS module and the stop event,
+        # and the abort must stop the chain before any IDE launch is attempted.
+        self.assertIn("os_module", self.pre.call_args.kwargs)
+        self.assertIn("stop_event", self.pre.call_args.kwargs)
+        self.assertIs(self.pre.call_args.kwargs["os_module"], self.sentinel)
+        self.open_window.assert_not_called()
+        self.assertTrue(self.os_calls)
+
+    def test_stop_after_the_launch_reports_a_may_be_open_window(self):
+        aborted = qd._Cancelled()
+        aborted.window_may_exist = True
+
+        def opener(*args, **kwargs):
+            raise aborted
+
+        result, record, _ledger, _task_id = self._delegate_with_setup_abort(
+            opener=opener)
+        self.assertEqual(record["status"], "cancelled")
+        self.assertEqual(record["error"], "SETUP_CANCELLED_QODER_MAY_CONTINUE")
+        self.assertIn("may already be open", result)
+        self.assertNotEqual(record["error"], "SUBMIT_FAILED")
+        self.assertIn("os_module", self.open_window.call_args.kwargs)
+        self.assertIn("stop_event", self.open_window.call_args.kwargs)
+        self.assertIs(
+            self.open_window.call_args.kwargs["os_module"], self.sentinel)
+
+    def test_a_pre_existing_stop_still_short_circuits_before_setup(self):
+        stop_event = threading.Event()
+        stop_event.set()
+        result, _record, ledger, task_id = self._delegate_with_setup_abort(
+            preflight=lambda *a, **k: self.fail("setup must not run after a stop"),
+            stop_event=stop_event)
+        self.assertIn("before Qoder delegation started", result)
+        self.assertNotIn(task_id, ledger.list_delegations())
+
+
 if __name__ == "__main__":
     unittest.main()

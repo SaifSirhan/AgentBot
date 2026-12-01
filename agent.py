@@ -5898,14 +5898,39 @@ def delegate_task(input_value):
         ledger.start_delegation(task_id, str(workspace), digest, len(goal))
         record_started = True
         _notify_task_ledger_updated()
-        workspace = qd.preflight_workspace(repo_root, workspace, create=True)
-        window = qd.open_workspace_window(workspace)
+        os_module = _os_control_module()
+        workspace = qd.preflight_workspace(
+            repo_root, workspace, create=True,
+            os_module=os_module, stop_event=stop_event)
+        window = qd.open_workspace_window(
+            workspace, os_module=os_module, stop_event=stop_event)
         prompt = _build_qoder_task_prompt(task["title"], goal, workspace)
         result = qd.submit_task_prompt(
             prompt, goal, window,
             os_module=_os_control_module(),
             stop_event=stop_event,
             sleep=time.sleep)
+    except (qd._Cancelled, qd._Aborted) as exc:
+        # Post-approval setup was stopped by the user, so this is a cancellation
+        # with its own reason code rather than a submission failure. The IDE may
+        # or may not already have a window depending on where the abort landed.
+        may_exist = bool(getattr(exc, "window_may_exist", False))
+        reason = ("SETUP_CANCELLED_QODER_MAY_CONTINUE" if may_exist
+                  else "SETUP_CANCELLED")
+        cause = ("kill switch" if isinstance(exc, qd._Aborted) else "Stop")
+        detail = (f"{cause} cancelled Qoder setup after approval; "
+                  "a Qoder IDE window may already be open." if may_exist else
+                  f"{cause} cancelled Qoder setup after approval; "
+                  "Qoder IDE was not launched.")
+        if record_started:
+            try:
+                ledger.finish_delegation(task_id, "cancelled", detail, reason)
+            except Exception:
+                pass
+        if release is not None:
+            release()
+        _notify_task_ledger_updated()
+        return "ABORTED: " + detail[0].upper() + detail[1:]
     except Exception as exc:
         if record_started:
             try:
