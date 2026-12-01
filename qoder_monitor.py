@@ -265,11 +265,14 @@ class QoderMonitor:
                         "MONITOR_LIMIT_REACHED")
                     return
                 failures = 0
+                # `failures` counts consecutive capture/analysis misses only. The
+                # two weak-evidence branches below deliberately keep observing,
+                # so they must not spend that budget: a parsed observation is a
+                # successful observation, and the reset above already happened.
                 status = parsed["status"]
                 evidence = parsed["evidence"]
                 if status == "DONE":
                     if not _done_evidence_is_valid(self.goal, evidence):
-                        failures += 1
                         self._report(
                             "Completion evidence was insufficient; continuing to observe.")
                         continue
@@ -277,7 +280,6 @@ class QoderMonitor:
                     return
                 if status == "FAILED":
                     if not _failed_evidence_is_valid(evidence):
-                        failures += 1
                         self._report(
                             "Failure evidence was insufficient; continuing to observe.")
                         continue

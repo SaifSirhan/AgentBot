@@ -388,6 +388,36 @@ class QoderMonitorTests(unittest.TestCase):
             ["Qoder: Observation unavailable (1/3).",
              "Qoder: Observation unavailable (2/3)."])
 
+    def test_weak_evidence_does_not_inflate_the_failure_counter(self):
+        # F4: continuing after weak evidence is intended, so that branch must not
+        # spend the consecutive-failure budget. Before the fix the weak DONE left
+        # failures=1 and two later misses tripped MONITOR_UNAVAILABLE early.
+        responses = iter([
+            json.dumps({"status": "DONE", "evidence": "still editing files"}),
+            RuntimeError("vision unavailable"),
+            RuntimeError("vision unavailable"),
+            json.dumps({"status": "DONE", "evidence": "tests passed"}),
+        ])
+
+        def analyze(path, question):
+            value = next(responses)
+            if isinstance(value, Exception):
+                raise value
+            return value
+
+        def capture():
+            return temp_capture()
+
+        self.build(capture, analyze)
+        self.assertEqual(self.ledger.get_delegation(self.task_id)["status"],
+                         "completed")
+        with self.assertRaises(StopIteration):
+            next(responses)
+        self.assertEqual(
+            [line for line in self.progress if "Observation unavailable" in line],
+            ["Qoder: Observation unavailable (1/3).",
+             "Qoder: Observation unavailable (2/3)."])
+
     def test_duration_limit_marks_unobserved(self):
         with mock.patch.object(qm, "MAX_DURATION_SECONDS", 1), \
                 mock.patch.object(qm, "POLL_INTERVAL_SECONDS", 2):
