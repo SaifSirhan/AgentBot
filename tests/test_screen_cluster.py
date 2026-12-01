@@ -1,10 +1,10 @@
 """The `screen` domain tool (roadmap Phase 1 step 2).
 
-`screen` is the first mixed-effect cluster: four read-only actions, one write
-and one system_control share a single declaration. Everything in this file
-exists because a cluster that collapses six names into one can silently lose a
-property each name used to carry — batch parallelism, the polling grace, the
-fast-path exemption, the read-screen reply rule, and the evidence a "saved a
+`screen` is the first mixed-effect cluster: three read-only actions, one write
+and two system_control actions share a single declaration. Everything in this
+file exists because a cluster that collapses six names into one can silently
+lose a property each name used to carry — batch parallelism, the polling grace,
+the fast-path exemption, the read-screen reply rule, and the evidence a "saved a
 screenshot" claim needs. Each test pins one of those properties on the
 *resolved action*, not the tool name.
 
@@ -25,8 +25,11 @@ from tool_registry import (
     effective_effect_class, effective_is_polling,
 )
 
-READ_ONLY_ACTIONS = ("read", "describe", "analyze", "dump_tree")
-ALL_ACTIONS = READ_ONLY_ACTIONS + ("save", "screenshot")
+READ_ONLY_ACTIONS = ("read", "describe", "dump_tree")
+# Both capture the screen: they hide the Kestrel GUI, write a PNG and read it
+# back through a vision model, so neither is a plain observation.
+CAPTURE_ACTIONS = ("analyze", "screenshot")
+ALL_ACTIONS = READ_ONLY_ACTIONS + CAPTURE_ACTIONS + ("save",)
 
 
 def _call(action, text=""):
@@ -60,8 +63,10 @@ class ScreenRegistrationTests(unittest.TestCase):
                 effective_effect_class(spec, _call(action)), "read_only", action)
         self.assertEqual(
             effective_effect_class(spec, _call("save")), "write")
-        self.assertEqual(
-            effective_effect_class(spec, _call("screenshot")), "system_control")
+        for action in CAPTURE_ACTIONS:
+            self.assertEqual(
+                effective_effect_class(spec, _call(action)),
+                "system_control", action)
 
     def test_an_unlisted_action_falls_back_to_the_worst_class(self):
         # Fail closed: a payload whose action the map does not know cannot be
@@ -94,6 +99,27 @@ class ScreenBatchTests(unittest.TestCase):
 
     def test_the_hidden_gui_action_is_not_treated_as_a_read(self):
         self.assertEqual(self.mode(_call("read"), _call("screenshot")),
+                         BATCH_SEQUENTIAL)
+
+    def test_two_captures_never_run_at_once(self):
+        # Both capture actions hide the GUI, write a PNG and restore it. Run
+        # concurrently they race on window visibility and one reads a screenshot
+        # taken while the other still has the window hidden.
+        self.assertEqual(self.mode(_call("analyze"), _call("screenshot")),
+                         BATCH_SEQUENTIAL)
+
+    def test_a_capture_never_batches_as_a_read(self):
+        for action in CAPTURE_ACTIONS:
+            with self.subTest(action=action):
+                self.assertEqual(self.mode(_call("read"), _call(action)),
+                                 BATCH_SEQUENTIAL)
+
+    def test_a_retired_capture_name_is_not_a_read_either(self):
+        # A macro recorded before the collapse still spells the capture by its old
+        # name, and its action comes from ALIASES rather than the payload, so the
+        # class has to resolve after the alias. At HEAD this batch was parallel.
+        self.assertEqual(self.mode({"tool": "read_screen", "args": {}},
+                                   {"tool": "analyze_screenshot", "args": {}}),
                          BATCH_SEQUENTIAL)
 
     def test_two_retired_read_names_still_batch_in_parallel(self):
@@ -224,6 +250,21 @@ class ScreenVerificationTests(unittest.TestCase):
 
     def test_a_read_action_evidences_reading_only(self):
         self.assertEqual(agent_verification_actions("read"), frozenset({"read"}))
+        self.assertEqual(
+            agent_verification_actions("describe"), frozenset({"read"}))
+
+    def test_the_vision_capture_still_evidences_only_a_read(self):
+        """`analyze` is not a read: it hides the GUI and writes a PNG.
+
+        Its effect class must therefore refuse batch parallelism, while the claim
+        it can substantiate stays "I looked" — it reports text, not a file it
+        promised to save. Once the class is no longer read_only the evidence can
+        only come from the action table, not from `_actions_for`'s read_only
+        fallback, so this pins both halves together.
+        """
+        spec = _spec()
+        self.assertNotEqual(
+            effective_effect_class(spec, _call("analyze")), "read_only")
         self.assertEqual(
             agent_verification_actions("analyze"), frozenset({"read"}))
 

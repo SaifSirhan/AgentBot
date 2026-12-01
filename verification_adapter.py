@@ -233,6 +233,11 @@ DOMAIN_ACTION_EVIDENCE = {
     # claim is as provable as a save claim. `screenshot_background` never had
     # this entry; the collapse is where the gap became visible.
     ("screen", "screenshot"): frozenset({"save", "create"}),
+    # `analyze` is classed with the captures because it hides the GUI, but the
+    # only claim it can substantiate is that it looked: it reports text, not a
+    # file it promised. Listed here because a non-read_only class removes it
+    # from tool_is_read_only's fallback, and that fallback is not evidence.
+    ("screen", "analyze"): frozenset({READ_ACTION}),
 }
 
 

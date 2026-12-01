@@ -1,6 +1,6 @@
 """Manual GUI smoke for the `screen` cluster (roadmap Phase 1 step 2 gate).
 
-Runs three screen-cluster requests through AgentWindow._start_agent_turn with the
+Runs four screen-cluster requests through AgentWindow._start_agent_turn with the
 real dispatcher, the real desktop and the real hide/show bridge. Only the planner
 and the vision model are stubbed: a live call would make this smoke measure the
 model instead of the plumbing, and the cluster's own dispatch is what changed.
@@ -58,15 +58,16 @@ os_control.set_gui_visibility_handlers(_tracked_hide, _tracked_show)
 pump(5)
 
 
-def drive(request, action, timeout=240):
+def drive(request, action, timeout=240, finish=None):
     """One scripted turn. Returns the activity lines the GUI rendered."""
     seen = {"n": 0}
+    final = finish or {"tool": "done", "input": "smoke finished"}
 
     def scripted(user_request, context, max_retries=2):
         seen["n"] += 1
         if seen["n"] == 1:
             return action, None
-        return {"tool": "done", "input": "smoke finished"}, None
+        return final, None
 
     real_planner = agent.get_valid_action
     agent.get_valid_action = scripted
@@ -145,6 +146,31 @@ assert_accepted(steps, "screen(screenshot)")
 assert ("hide", True) in bridge_log, f"bridge never hid the window: {bridge_log}"
 assert ("show", False) in bridge_log, f"bridge never restored the window: {bridge_log}"
 assert w.isVisible(), "window left hidden after screen(screenshot)"
+
+# 4. system_control + a read claim: `analyze` hides the GUI the same way and
+#    writes its own PNG, but the only claim it must substantiate is "I looked".
+#    Its effect class says non-read, so the evidence has to come from the action
+#    table; if it does not, this reply is rejected and the turn calls an honest
+#    agent a fabricator. Removing ("screen", "analyze") from
+#    verification_adapter.DOMAIN_ACTION_EVIDENCE makes this leg fail.
+bridge_log.clear()
+real_vision = agent.describe_image
+agent.describe_image = lambda text: "stub vision: a desktop with windows"
+try:
+    steps = drive(
+        "Look at my screen and tell me what the window says",
+        {"tool": "screen", "action": "analyze",
+         "input": "Nonexistent Window Zzz|What does the window say?"},
+        finish={"tool": "done",
+                "input": "Done - I checked the screen and it shows a desktop "
+                         "with windows."})
+finally:
+    agent.describe_image = real_vision
+shot = assert_dispatched(steps, "analyze", "VISION:")
+assert ("hide", True) in bridge_log, f"analyze never hid the window: {bridge_log}"
+assert ("show", False) in bridge_log, f"analyze never restored the window: {bridge_log}"
+assert_accepted(steps, "screen(analyze)")
+assert w.isVisible(), "window left hidden after screen(analyze)"
 
 os_control.set_gui_visibility_handlers(_real_hide, _real_show)
 pump(10)

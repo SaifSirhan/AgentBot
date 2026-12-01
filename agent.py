@@ -5830,9 +5830,12 @@ SCREEN_ACTIONS = {
 SCREEN_ACTION_EFFECTS = {
     "read": "read_only",
     "describe": "read_only",
-    "analyze": "read_only",
     "dump_tree": "read_only",
     "save": "write",
+    # Both captures hide the Kestrel GUI, write a PNG and restore it, so neither
+    # is an observation: `read` and `dump_tree` may batch in parallel, a capture
+    # may not batch beside anything.
+    "analyze": "system_control",
     "screenshot": "system_control",
 }
 
