@@ -37,12 +37,14 @@ import kali_bridge
 import kali_bus
 import sprite_bus
 from tool_registry import (
+    ALIASES,
     InputValidationError,
     MAX_BATCH_ACTIONS,
     BATCH_PARALLEL,
     ToolRegistry,
     ToolSpec,
     batch_execution_mode,
+    resolve_alias,
 )
 from uia_control import uia_click, uia_dump_tree, uia_type
 import screen
@@ -1275,9 +1277,17 @@ def _closest_tool_name(name):
     return matches[0] if matches else None
 
 
+def _canonical_tool(name):
+    """Resolve a historical alias and note it, so old names stay visible."""
+    canonical = resolve_alias(name)
+    if canonical != name:
+        print(f"[alias] {name} -> {canonical}", file=sys.stderr)
+    return canonical
+
+
 def _grant_requested_tool(name):
     """Add one valid tool to the current turn allowlist. Fail closed."""
-    name = str(name).strip()
+    name = _canonical_tool(str(name).strip())
     if name in ("chat", "done"):
         return False, f"Cannot add unknown tool '{name}'."
     if name not in VALID_TOOLS:
@@ -1694,7 +1704,7 @@ def _native_action(user_request, native_context, transcript, max_retries=2):
 
         actions, rejects = native_tools.actions_from_tool_calls(
             message, valid_names=VALID_TOOLS, allowed=allowed,
-            object_input_tools=OBJECT_INPUT_TOOLS)
+            object_input_tools=OBJECT_INPUT_TOOLS, aliases=ALIASES)
         if rejects:
             print(f"\n[Native call rejected] {rejects[0]}")
             messages.append({"role": "assistant",
@@ -6557,7 +6567,7 @@ OBJECT_INPUT_TOOLS = frozenset({
 
 
 def _execute_tool_impl(action):
-    tool = action.get('tool')
+    tool = _canonical_tool(action.get('tool'))
     inp = action.get('input', '')
     if tool == "delegate_to_qoder" and not inp:
         inp = action.get('prompt', '')
@@ -7047,7 +7057,7 @@ def _autonomous_native_reply(messages):
     actions, rejects = native_tools.actions_from_tool_calls(
         message, valid_names=VALID_TOOLS | extras,
         allowed=allowed | extras,
-        object_input_tools=OBJECT_INPUT_TOOLS)
+        object_input_tools=OBJECT_INPUT_TOOLS, aliases=ALIASES)
     if rejects:
         print(f"\n[Autonomous native call rejected] {rejects[0]}")
         return None

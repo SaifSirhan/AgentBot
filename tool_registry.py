@@ -28,6 +28,28 @@ BATCH_GRANT_ERROR = (
 
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
+# Names that were renamed after prompts, skills docs, and macros had already
+# been written against them. Resolved at the dispatch boundary and when a tool
+# is granted, so an old name reaches the canonical handler and its validation.
+# A Phase 1 collapse adds (domain, action) targets: the old name keeps working
+# while only the domain tool is declared.
+ALIASES = {
+    "list_files": "find_files",
+    "get_status": "system_status",
+    "remember_fact": "remember",
+}
+
+
+def _alias_target(name: str):
+    return ALIASES.get(name, name)
+
+
+def resolve_alias(name: str) -> str:
+    """Canonical tool name for `name`; unknown names pass through."""
+    target = _alias_target(name)
+    return target[0] if isinstance(target, tuple) else target
+
+
 
 class InputValidationError(ValueError):
     """Raised when a tool input does not match its ToolSpec schema."""
