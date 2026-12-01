@@ -29,6 +29,7 @@ from verification_engine import (
     VerificationEngine,
     _check_cancelled,
 )
+from tool_registry import effective_effect_class
 
 RETRY_MESSAGE = (
     "ERROR: Your claim was rejected by the verification engine because you "
@@ -83,15 +84,19 @@ LEGACY_READ_ONLY_TOOLS = frozenset({
 })
 
 
-def tool_is_read_only(tool: str) -> bool:
-    """True when the tool only observes. The registry answers for itself."""
+def tool_is_read_only(tool: str, tool_input=None) -> bool:
+    """True when the call only observes. The registry answers for itself.
+
+    A domain tool's declared class is its worst action, so the payload decides
+    when it carries an action: `files(read)` observes, `files(write)` does not.
+    """
     try:
         import agent
         spec = agent.TOOL_REGISTRY.get(tool)
     except Exception:
         spec = None
     if spec is not None:
-        return getattr(spec, "effect_class", None) == "read_only"
+        return effective_effect_class(spec, tool_input) == "read_only"
     return tool in LEGACY_READ_ONLY_TOOLS
 
 
@@ -218,13 +223,18 @@ TOOL_EVIDENCE = {
 
 
 def _actions_for(tool, tool_input):
+    """Evidence actions for one recorded call.
+
+    `tool_input` stays raw so a domain tool's own action can decide whether the
+    call observed or mutated; the evidence callables still receive text.
+    """
     entry = TOOL_EVIDENCE.get(tool)
     if entry is None:
-        if tool_is_read_only(tool):
+        if tool_is_read_only(tool, tool_input):
             return frozenset({READ_ACTION})
         return frozenset()
     if callable(entry):
-        return frozenset(entry(tool_input))
+        return frozenset(entry(_text(tool_input)))
     return entry
 
 
@@ -553,7 +563,7 @@ def build_engine(executions: Iterable[tuple[str, object, object]],
     pending = []
     for index, (tool, tool_input, output) in enumerate(executions):
         _check_cancelled(stop_event)
-        actions = _actions_for(tool, _text(tool_input))
+        actions = _actions_for(tool, tool_input)
         text = _text(output)
         python_actions = verified_python_actions(text) if tool == "execute_python" else frozenset()
         actions = actions | python_actions

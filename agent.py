@@ -45,6 +45,7 @@ from tool_registry import (
     ToolSpec,
     batch_execution_mode,
     resolve_alias,
+    resolve_alias_target,
 )
 from uia_control import uia_click, uia_dump_tree, uia_type
 import screen
@@ -1562,6 +1563,30 @@ def _normalize_action(raw_action):
         action['input'] = action.get('prompt', '')
     action.setdefault('input', '')
     return action
+
+
+def _guard_identity(action):
+    """Return (canonical tool, action-bearing payload) for one guard key.
+
+    A domain tool bundles several actions, and the payloads of two of them can
+    be the same string. Keying the guard on the tool name and raw input alone
+    would let `files(read)` and `files(write)` count as each other's repeat,
+    so the resolved action has to travel inside the payload.
+    """
+    name, payload = resolve_alias_target(action.get("tool"),
+                                         action.get("input", ""))
+    if not isinstance(payload, dict):
+        declared = action.get("action")
+        if isinstance(declared, str) and declared.strip():
+            payload = {"action": declared.strip(), "input": payload}
+    return name, payload
+
+
+def _batch_guard_key(actions):
+    """Guard key for a whole batch; JSON so the step log stays readable."""
+    return json.dumps(
+        [[name, payload] for name, payload in map(_guard_identity, actions)],
+        sort_keys=True, ensure_ascii=False)
 
 
 def _validate_parsed_batch(items):
@@ -6784,8 +6809,7 @@ def run_read_only_batch(actions):
     Returns (ordered_results, rejection). Unregistered tools and oversized
     batches are rejected before anything runs.
     """
-    mode, rejection = batch_execution_mode(
-        [action.get('tool') for action in actions], TOOL_REGISTRY)
+    mode, rejection = batch_execution_mode(actions, TOOL_REGISTRY)
     if rejection:
         return [], rejection
     results = []
@@ -7629,14 +7653,15 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
             _raise_if_stopped(stop_event)
             qtool = qa.get('tool')
             qinp = qa.get('input', '')
-            if loop_guard.check(qtool, qinp) == GuardVerdict.BLOCK:
+            qname, qpayload = _guard_identity(qa)
+            if loop_guard.check(qname, qpayload) == GuardVerdict.BLOCK:
                 if _guard_block(qtool):
                     return False
                 continue
             try:
                 qout = execute_tool(qa)
                 _raise_if_stopped(stop_event)
-                loop_guard.record(qtool, qinp, qout)
+                loop_guard.record(qname, qpayload, qout)
                 if qtool != 'chat':
                     tool_executions_this_turn.append((qtool, qinp, qout))
                 print(f"\n{qout}")
@@ -7645,7 +7670,7 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
                 raise
             except Exception as e:
                 _raise_if_stopped(stop_event)
-                loop_guard.record(qtool, qinp, f"ERROR: {e}")
+                loop_guard.record(qname, qpayload, f"ERROR: {e}")
                 step_log.append(f"Action: {qtool}({qinp}) -> ERROR: {e}")
         _raise_if_stopped(stop_event)
         return True
@@ -7741,9 +7766,7 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
             break
 
         if isinstance(action, list):
-            batch_key = json.dumps(
-                [[item.get('tool'), item.get('input', '')] for item in action],
-                sort_keys=True, ensure_ascii=False)
+            batch_key = _batch_guard_key(action)
             if loop_guard.check('batch', batch_key) == GuardVerdict.BLOCK:
                 if _guard_block("the same tool batch"):
                     break
@@ -7784,18 +7807,20 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
             step_log.append(f"Done: {inp}")
             break
 
+        guard_name, guard_payload = _guard_identity(action)
+
         if tool == 'request_tool':
             _raise_if_stopped(stop_event)
             granted_last, message = _grant_requested_tool(inp)
             _raise_if_stopped(stop_event)
-            loop_guard.record(tool, inp, message)
+            loop_guard.record(guard_name, guard_payload, message)
             if granted_last:
                 work_steps -= 1
             print(f"\n[Tool request] {message}")
             step_log.append("System: " + message)
             continue
 
-        if loop_guard.check(tool, inp) == GuardVerdict.BLOCK:
+        if loop_guard.check(guard_name, guard_payload) == GuardVerdict.BLOCK:
             if _guard_block(tool):
                 break
             continue
@@ -7805,7 +7830,7 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
             _raise_if_stopped(stop_event)
             output = execute_tool(action)
             _raise_if_stopped(stop_event)
-            loop_guard.record(tool, inp, output)
+            loop_guard.record(guard_name, guard_payload, output)
             tool_executions_this_turn.append((tool, inp, output))
             print(f"\n{output}")
             step_log.append(f"Action: {tool}({inp}) -> Result: {output}")
@@ -7843,7 +7868,7 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
             _raise_if_stopped(stop_event)
             output = execute_tool(action)
             _raise_if_stopped(stop_event)
-            loop_guard.record(tool, inp, output)
+            loop_guard.record(guard_name, guard_payload, output)
             if not _run_queued(action):
                 break
             _raise_if_stopped(stop_event)
@@ -7858,7 +7883,7 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
         _raise_if_stopped(stop_event)
         output = execute_tool(action)
         _raise_if_stopped(stop_event)
-        loop_guard.record(tool, inp, output)
+        loop_guard.record(guard_name, guard_payload, output)
         tool_executions_this_turn.append((tool, inp, output))
         print(f"\n{output}")
         step_log.append(f"Action: {tool}({inp}) -> Result: {output}")
