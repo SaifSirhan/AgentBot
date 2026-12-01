@@ -339,6 +339,7 @@ class SetupCancellationTests(unittest.TestCase):
         ledger.activate_task(task["id"])
         if stop_event is None:
             stop_event = threading.Event()
+        self.stop_event = stop_event
         os_calls = []
 
         class Runtime:
@@ -426,6 +427,10 @@ class SetupCancellationTests(unittest.TestCase):
         self.assertIn("os_module", self.pre.call_args.kwargs)
         self.assertIn("stop_event", self.pre.call_args.kwargs)
         self.assertIs(self.pre.call_args.kwargs["os_module"], self.sentinel)
+        # Presence is not enough: passing stop_event=None would satisfy it and
+        # leave a real Stop unable to cancel a real setup.
+        self.assertIs(
+            self.pre.call_args.kwargs["stop_event"], self.stop_event)
         self.open_window.assert_not_called()
         self.assertTrue(self.os_calls)
 
@@ -446,6 +451,8 @@ class SetupCancellationTests(unittest.TestCase):
         self.assertIn("stop_event", self.open_window.call_args.kwargs)
         self.assertIs(
             self.open_window.call_args.kwargs["os_module"], self.sentinel)
+        self.assertIs(
+            self.open_window.call_args.kwargs["stop_event"], self.stop_event)
 
     def test_a_pre_existing_stop_still_short_circuits_before_setup(self):
         stop_event = threading.Event()
