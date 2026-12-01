@@ -27,6 +27,7 @@ except OSError:
 
 import agent
 import skill_manager as sm
+import tool_registry
 
 MAX_PROMPT_TOKENS = 7800  # chars / 4 estimate, with headroom over the measured baseline
 
@@ -101,8 +102,11 @@ class SkillIntegrationTests(unittest.TestCase):
             'To call a tool, output ONLY a JSON object: {"tool": "tool_name", '
             '"input": "tool_input"}. Never write tool("arg") or XML.', prompt)
         self.assertLess(len(agent.TOOL_DESCRIPTIONS), 2000)
+        # Only advertised tools need a description; a retired alias is
+        # dispatchable but is deliberately not announced.
         for name in (agent.VALID_TOOLS - {"chat", "done"}
                      - agent.prompt_catalog.SECURITY_TOOLS
+                     - set(tool_registry.ALIASES)
                      - {agent.copilot_tool.SCREEN_COPILOT_TOOL}):
             self.assertIn(name, agent.TOOL_DESCRIPTIONS)
 

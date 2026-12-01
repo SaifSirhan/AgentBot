@@ -8,7 +8,8 @@ from collections import deque
 from enum import Enum
 from typing import Any, Collection
 
-from tool_registry import ToolRegistry, action_of, effective_is_polling
+from tool_registry import (
+    ToolRegistry, action_of, call_action, effective_is_polling)
 
 
 class GuardVerdict(str, Enum):
@@ -33,6 +34,9 @@ class LoopGuard:
 
     Polling tools are safe to call repeatedly while waiting for a state
     change, so short runs pass. Control tools are exempt entirely.
+    `polling_tools` and `exempt_tools` accept a bare tool name (every action of
+    that tool) or a `(tool, action)` pair, so one safe action of a cluster tool
+    cannot inherit an exemption written for another.
 
     A domain tool that bundles several actions is judged per action: its
     polling allowance and its click rule apply only to the action that
@@ -48,8 +52,8 @@ class LoopGuard:
         self,
         *,
         registry: ToolRegistry | None = None,
-        polling_tools: Collection[str] = (),
-        exempt_tools: Collection[str] = (),
+        polling_tools: Collection = (),
+        exempt_tools: Collection = (),
         click_targets: Collection[tuple] = (),
         window_size: int = 10,
         threshold: int = 3,
@@ -62,13 +66,16 @@ class LoopGuard:
         for label, names in (
                 ("polling_tools", polling_tools),
                 ("exempt_tools", exempt_tools)):
-            if any(not isinstance(name, str) or not name.strip()
+            if any(self._normalize_guard_target(name) is None
                    for name in names):
-                raise ValueError(f"{label} must contain tool names")
+                raise ValueError(f"{label} must contain tool names or "
+                                 "(tool, action) pairs")
 
         self._registry = registry
-        self._polling_tools = frozenset(polling_tools)
-        self._exempt_tools = frozenset(exempt_tools)
+        self._polling_tools = frozenset(
+            self._normalize_guard_target(name) for name in polling_tools)
+        self._exempt_tools = frozenset(
+            self._normalize_guard_target(name) for name in exempt_tools)
         self._click_targets = ({(self.CLICK_TOOL, None)}
                                | {self._normalize_click_target(target)
                                   for target in click_targets})
@@ -98,8 +105,8 @@ class LoopGuard:
 
     @staticmethod
     def _action_key(tool_name: str, input_data: Any) -> tuple:
-        """(tool, resolved action): one domain tool is many distinct calls."""
-        return (tool_name, action_of(input_data))
+        """(canonical tool, resolved action): one domain tool is many calls."""
+        return call_action(tool_name, input_data)
 
     def _is_click(self, tool_name: str, input_data: Any) -> bool:
         return self._action_key(tool_name, input_data) in self._click_targets
@@ -153,12 +160,39 @@ class LoopGuard:
             raise ValueError("click_targets must be (tool, action) tuples")
         return (parts[0], parts[1] if len(parts) == 2 else None)
 
+    @staticmethod
+    def _normalize_guard_target(entry: Any) -> tuple | None:
+        """A bare tool name or a (tool, action) pair, as one comparable tuple."""
+        if isinstance(entry, str):
+            return (entry, None) if entry.strip() else None
+        if isinstance(entry, (tuple, list)) and entry:
+            parts = tuple(entry)
+            if (len(parts) > 2
+                    or any(not isinstance(part, str) or not part.strip()
+                           for part in parts)):
+                return None
+            return (parts[0], parts[1] if len(parts) == 2 else None)
+        return None
+
+    @classmethod
+    def _declares(cls, targets: frozenset, pair: tuple) -> bool:
+        """Whether a name/pair set covers this call's resolved identity."""
+        name, action = pair
+        if (name, None) in targets:
+            return True
+        return action is not None and (name, action) in targets
+
+    def _is_exempt(self, tool_name: str, input_data: Any = None) -> bool:
+        return self._declares(self._exempt_tools,
+                              self._action_key(tool_name, input_data))
+
     def _is_polling(self, tool_name: str, input_data: Any = None) -> bool:
-        if tool_name in self._polling_tools:
+        key = self._action_key(tool_name, input_data)
+        if self._declares(self._polling_tools, key):
             return True
         if self._registry is None:
             return False
-        spec = self._registry.get(tool_name)
+        spec = self._registry.get(key[0])
         return bool(spec is not None and effective_is_polling(spec, input_data))
 
     @staticmethod
@@ -174,11 +208,11 @@ class LoopGuard:
                 payload = repr(value).encode("utf-8")
         return hashlib.sha256(payload).hexdigest()[:16]
 
-    def _forms_ping_pong(self, tool_name: str, input_hash: str) -> bool:
+    def _forms_ping_pong(self, canonical: str, input_hash: str) -> bool:
         pairs = [
             (row[0], row[1]) for row in list(self._window)[-5:]
         ]
-        pairs.append((tool_name, input_hash))
+        pairs.append((canonical, input_hash))
         return (
             len(pairs) == 6
             and pairs[0] == pairs[2] == pairs[4]
@@ -195,7 +229,7 @@ class LoopGuard:
         comes from completed actions. Outcomes are deliberately ignored for
         block detection: noisy output must not hide the same repeated call.
         """
-        if tool_name in self._exempt_tools:
+        if self._is_exempt(tool_name, input_data):
             return GuardVerdict.PASS
         key = self._action_key(tool_name, input_data)
         if self._is_polling(tool_name, input_data):
@@ -212,19 +246,19 @@ class LoopGuard:
                 return GuardVerdict.BLOCK
 
         input_hash = self._hash(input_data)
-        if self._forms_ping_pong(tool_name, input_hash):
+        if self._forms_ping_pong(key[0], input_hash):
             return GuardVerdict.BLOCK
 
         repeats = sum(
             1 for row in self._window
-            if row[0] == tool_name and row[1] == input_hash
+            if row[0] == key[0] and row[1] == input_hash
         )
         if repeats >= self._threshold:
             return GuardVerdict.BLOCK
         return GuardVerdict.PASS
 
     def record(self, tool_name: str, input_data: Any, outcome_data: Any) -> None:
-        if tool_name in self._exempt_tools:
+        if self._is_exempt(tool_name, input_data):
             self._clear_poll_streak()
             return
         key = self._action_key(tool_name, input_data)
@@ -238,7 +272,7 @@ class LoopGuard:
         self._record_click(tool_name, input_data)
         self._clear_poll_streak()
         self._window.append((
-            tool_name,
+            key[0],
             self._hash(input_data),
             self._hash(outcome_data),
         ))

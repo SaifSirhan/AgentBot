@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import prompt_catalog as pc
 import prompt_router as pr
+import tool_registry
 
 
 def example_tools():
@@ -355,8 +356,8 @@ class AgentRoutingTests(unittest.TestCase):
         self.assertIn(pr.RULES["stremio"], prompt)
         self.assertIn(pr.RULES["os"], prompt)
         self.assertNotIn(pr.RULES["python"], prompt)
-        for name in ("play_macro", "open_app", "screenshot_background",
-                     "analyze_screenshot", "click_coordinates", "load_skill"):
+        for name in ("play_macro", "open_app", "screen",
+                     "click_coordinates", "load_skill"):
             self.assertIn(name, prompt)
         self.assertIn(
             '{"tool": "tool_name", "input": "tool_input"}', prompt)
@@ -428,7 +429,8 @@ class AgentRoutingTests(unittest.TestCase):
         self.agent._set_turn_route("watch a movie")
         allowed = self.agent._ROUTED.allowed
         self.assertEqual(allowed,
-                         set(self.agent.VALID_TOOLS) - pc.SECURITY_TOOLS)
+                         set(self.agent.VALID_TOOLS) - pc.SECURITY_TOOLS
+                         - set(tool_registry.ALIASES))
         self.assertIn("read_file", allowed)
         self.assertIn("search_web", allowed)
         action, error = self.agent.parse_action(
@@ -451,7 +453,7 @@ class AgentRoutingTests(unittest.TestCase):
     def test_group_mode_keeps_the_existing_tool_index(self):
         with mock.patch.object(self.agent, "GROUP_MODE", True):
             prompt = self.agent._build_plan_prompt("hello", "")
-        self.assertIn("screenshot_background", prompt)
+        self.assertIn("screen", prompt)
         self.assertIsNone(getattr(self.agent._ROUTED, "allowed", None))
 
 

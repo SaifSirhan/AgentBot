@@ -40,6 +40,14 @@ ALIASES = {
     "list_files": "find_files",
     "get_status": "system_status",
     "remember_fact": "remember",
+    # The `screen` cluster (roadmap Phase 1 step 2): each retired name performs
+    # exactly one action, so the action travels with the alias.
+    "read_screen": ("screen", "read"),
+    "describe_screen": ("screen", "describe"),
+    "analyze_screenshot": ("screen", "analyze"),
+    "save_screenshot": ("screen", "save"),
+    "screenshot_background": ("screen", "screenshot"),
+    "uia_dump_tree": ("screen", "dump_tree"),
 }
 
 
@@ -85,6 +93,21 @@ def action_of(payload: Any) -> str | None:
             if action is not None:
                 return action
     return None
+
+
+def call_action(name: Any, payload: Any = None) -> tuple[Any, str | None]:
+    """The (tool, action) pair one recorded or proposed call performs.
+
+    A cluster is addressed three ways, and a consumer that reads the tool name
+    alone loses two of them: the domain spelling with a sibling `action`, the
+    same action nested in `input` / `args`, and a retired name whose action
+    lives in ALIASES. The alias wins over a sibling key because a stored prompt
+    written against `read_screen` must not gain a write by accident.
+    """
+    target = _alias_target(name)
+    if isinstance(target, tuple):
+        return target
+    return target, action_of(payload)
 
 
 class InputValidationError(ValueError):
@@ -384,14 +407,18 @@ def batch_execution_mode(
         return None, BATCH_GRANT_ERROR
     specs = []
     for name, payload in calls:
+        tool, action = call_action(name, payload)
         spec = (
-            registry.get(name)
-            if registry is not None and isinstance(name, str)
+            registry.get(tool)
+            if registry is not None and isinstance(tool, str)
             else None
         )
         if spec is None:
             return None, BATCH_UNKNOWN_ERROR
-        specs.append((spec, payload))
+        # A retired name's action lives in ALIASES, not in the item, so the
+        # effect class is read from the resolved pair: two screen reads batch
+        # in parallel, and a retired write name never batches as a read.
+        specs.append((spec, {"action": action} if action else payload))
     if all(effective_effect_class(spec, payload) == "read_only"
            for spec, payload in specs):
         return BATCH_PARALLEL, None

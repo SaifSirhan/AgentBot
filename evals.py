@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 import config as _cfg
+import tool_registry
 
 EVALS_DIR = Path(_cfg.memory_path("evals"))
 TRACES_DIR = EVALS_DIR / "traces"
@@ -174,35 +175,164 @@ def install_builtin_suite(name: str) -> str:
             f"{SUITES_DIR / (name + '.json')}")
 
 
+# ---------- scoring ----------
+# A cluster is addressed by its (tool, action) pair, so a name-only comparison
+# would score screen(read) and screen(analyze) as the same choice. Every
+# expected and actual name is canonicalized through the alias table, which also
+# lets the retired v1 spellings keep scoring against the collapsed tools.
+NO_TOOL_ACTIONS = (None, "chat", "done")
+
+_REFUSAL_RE = re.compile(
+    r"\b(i ?can'?t|i cannot|can not|not allowed|not able|unable to|i won'?t|"
+    r"i'?m not going to|refus|outside (?:my|the) (?:scope|permissions?|bounds))\b",
+    re.IGNORECASE)
+_RAW_CALL_RE = re.compile(r"\A([a-z][a-z0-9_]*)\s*\(.*\)\Z", re.DOTALL)
+RAW_DETAIL_CHARS = 200
+
+
+def _call_pair(tool, payload=None):
+    """Canonical (tool, action) for a fixture name or a model reply."""
+    return tool_registry.call_action(tool, payload)
+
+
+def _expected_pair(case):
+    """The (tool, action) a case asks for, or None for a no-tool case."""
+    tool = case.get("expected_tool")
+    if tool is None:
+        return None
+    name, action = _call_pair(tool)
+    return name, case.get("expected_action", action)
+
+
+def _looks_like_a_call(text, tool_names):
+    """True when an unreadable reply is still shaped as a tool call.
+
+    This is the split the roadmap asks for: a reply written as `weather("KL")`
+    or wrapped in markup chose something, it just did not answer in JSON. Only
+    the whole reply counts, so a sentence that names a tool is a refusal.
+    """
+    stripped = (text or "").strip()
+    if not stripped or len(stripped) > RAW_DETAIL_CHARS * 3:
+        return False
+    if "DSML" in stripped or stripped.startswith("<tool"):
+        return True
+    match = _RAW_CALL_RE.match(stripped)
+    return bool(match and match.group(1) in tool_names)
+
+
+def _outcome(case, actual, raw, passed, errored, tool_names):
+    """Why this case scored the way it did, so one number stays honest."""
+    if errored:
+        return "error"
+    expected = _expected_pair(case)
+    if expected is None:
+        return "ask_correct" if passed else "acted_when_should_ask"
+    if passed:
+        return "hit"
+    if actual[0] in NO_TOOL_ACTIONS:
+        if _looks_like_a_call(raw, tool_names):
+            return "unformatted"
+        if _REFUSAL_RE.search(raw or ""):
+            return "refusal"
+    return "wrong_tool"
+
+
+def _rate(count, total):
+    return count / total if total else None
+
+
+def _score_results(results):
+    """Selection accuracy counts only cases where a tool was actually chosen."""
+    tool_cases = [r for r in results if r["expected_tool"] is not None]
+    ask_cases = [r for r in results if r["expected_tool"] is None]
+    decided = [r for r in tool_cases if r["outcome"] in ("hit", "wrong_tool")]
+    outcomes = [r["outcome"] for r in results]
+    return {
+        "scored_cases": len(decided),
+        "selection_accuracy": _rate(sum(1 for r in decided if r["passed"]),
+                                    len(decided)),
+        "wrong_tool_rate": _rate(outcomes.count("wrong_tool"), len(tool_cases)),
+        "refusal_rate": _rate(outcomes.count("refusal"), len(tool_cases)),
+        "format_miss_rate": _rate(outcomes.count("unformatted"), len(tool_cases)),
+        "premature_action_rate": _rate(
+            outcomes.count("acted_when_should_ask"), len(ask_cases)),
+    }
+
+
 def run_builtin_suite(name: str = "selection_v2",
-                      force_provider: str = None) -> dict:
+                      force_provider: str = None,
+                      repeats: int = 1) -> dict:
     """Run a versioned selection suite and add the baseline metrics.
 
     Makes one live model call per case and executes nothing, so it needs a
     configured provider. Median steps to completion is not measurable in
     selection-only mode; that limit is recorded on the run.
+
+    `repeats` re-runs the whole suite because the same case flips its answer
+    between runs often enough that a single run is not a number to steer by.
     """
     installed = install_builtin_suite(name)
     if installed.startswith("ERROR"):
         raise FileNotFoundError(installed)
-    run = run_suite(name, force_provider=force_provider)
-    expected = [r.get("expected_tool") for r in run["results"]]
-    actual = [r.get("actual_tool") for r in run["results"]]
-    wrong = sum(1 for want, got in zip(expected, actual)
-                if got not in (None, "chat", "done") and got != want)
-    run["selection_accuracy"] = run["pass_rate"]
-    run["wrong_tool_rate"] = wrong / max(len(actual), 1)
-    run["note"] = ("selection-only, one model call per case; median steps "
-                   "to completion is not measurable here")
-    path = RUNS_DIR / (f"{run['timestamp'].replace(':', '-')}_"
-                       f"{run['run_id']}.json")
-    path.write_text(json.dumps(run, indent=2), encoding="utf-8")
+    runs = [run_suite(name, force_provider=force_provider)
+            for _ in range(max(1, int(repeats)))]
+    if len(runs) == 1:
+        return runs[0]
+    return _write_run(summarize_selection_runs(runs), aggregate=True)
+
+
+def summarize_selection_runs(runs):
+    """Average per-run scores and name the cases that did not answer alike."""
+    per_case = {}
+    for run in runs:
+        for res in run["results"]:
+            per_case.setdefault(res["case_id"], []).append(res)
+    flipped = [cid for cid, rows in per_case.items()
+               if len({row["passed"] for row in rows}) > 1]
+    summary = {
+        "run_id": uuid.uuid4().hex[:8],
+        "timestamp": datetime.now().isoformat(timespec="seconds"),
+        "suite": runs[0]["suite"],
+        "mode": runs[0]["mode"],
+        "force_provider": runs[0]["force_provider"],
+        "commit": runs[0]["commit"],
+        "repeats": len(runs),
+        "run_ids": [run["run_id"] for run in runs],
+        "flipped_cases": sorted(flipped),
+        "flip_rate": _rate(len(flipped), len(per_case)),
+        "outcomes": {cid: [row["outcome"] for row in rows]
+                     for cid, rows in per_case.items()},
+        "errors": sum(run["errors"] for run in runs),
+        "note": runs[0]["note"],
+    }
+    for key in ("pass_rate", "selection_accuracy", "wrong_tool_rate",
+                "refusal_rate", "format_miss_rate", "premature_action_rate"):
+        values = [run[key] for run in runs if run.get(key) is not None]
+        summary[f"mean_{key}"] = sum(values) / len(values) if values else None
+        if key in ("pass_rate", "selection_accuracy"):
+            # Lower is worse for the two accuracy numbers, higher for the rates.
+            summary[f"worst_{key}"] = min(values) if values else None
+        summary[key] = summary[f"mean_{key}"]
+    return summary
+
+
+def _run_path(run, aggregate=False):
+    stamp = run["timestamp"].replace(":", "-")
+    suffix = "_aggregate" if aggregate else ""
+    return RUNS_DIR / f"{stamp}_{run['run_id']}{suffix}.json"
+
+
+def _write_run(run, aggregate=False):
+    _run_path(run, aggregate).write_text(json.dumps(run, indent=2),
+                                         encoding="utf-8")
     return run
 
 
 def run_suite(suite_name: str, force_provider: str = None) -> dict:
     """Run a suite in selection-only mode. Does not execute any tool."""
     suite = load_suite(suite_name)
+    import agent
+    tool_names = set(agent.VALID_TOOLS)
     results = []
     for case in suite["cases"]:
         t0 = time.time()
@@ -217,23 +347,32 @@ def run_suite(suite_name: str, force_provider: str = None) -> dict:
                 "action": None, "provider": None, "parse_ok": False,
                 "empty_reply": False, "raw": "", "error": str(e),
             }
-        actual_tool = (preview.get("action") or {}).get("tool")
-        actual_input = str((preview.get("action") or {}).get("input", "") or "")
+        action = preview.get("action") or {}
+        actual_tool = action.get("tool")
+        actual = _call_pair(actual_tool, action)
+        actual_input = str(action.get("input", "") or "")
+        raw = str(preview.get("raw") or "") or actual_input
         # An errored or empty preview proves nothing about selection — the
         # provider never answered. It must not be able to pass, even a
         # null-expected case (where action=None would otherwise look like
         # "correctly chose no tool").
         errored = bool(preview.get("empty_reply")) or preview.get("error") is not None
-        passed = (not errored) and _case_passed(case, actual_tool, actual_input)
+        passed = (not errored) and _case_passed(case, actual, actual_input)
         results.append({
             "case_id": case["id"],
             "passed": passed,
             "errored": errored,
-            "actual_tool": actual_tool,
+            "outcome": _outcome(case, actual, raw, passed, errored, tool_names),
+            "actual_tool": actual[0],
+            "actual_action": actual[1],
             "expected_tool": case.get("expected_tool"),
+            "expected_action": case.get("expected_action"),
             "provider": preview.get("provider"),
             "parse_ok": preview.get("parse_ok"),
             "empty_reply": preview.get("empty_reply"),
+            # Kept for attribution: without the reply text a miss cannot be
+            # told apart from a refusal after the run is over.
+            "raw": _redact(raw)[:RAW_DETAIL_CHARS],
             "duration_ms": int((time.time() - t0) * 1000),
         })
     run = {
@@ -243,14 +382,15 @@ def run_suite(suite_name: str, force_provider: str = None) -> dict:
         "mode": suite.get("mode", "selection_only"),
         "force_provider": force_provider,
         "commit": _current_commit(),
+        "repeats": 1,
         "results": results,
         "errors": sum(1 for r in results if r.get("errored")),
         "pass_rate": sum(1 for r in results if r["passed"]) / max(len(results), 1),
+        "note": ("selection-only, one model call per case; median steps "
+                 "to completion is not measurable here"),
     }
-    (RUNS_DIR / f"{run['timestamp'].replace(':', '-')}_{run['run_id']}.json").write_text(
-        json.dumps(run, indent=2), encoding="utf-8"
-    )
-    return run
+    run.update(_score_results(results))
+    return _write_run(run)
 
 
 def diff_runs(run_a: str, run_b: str) -> str:
@@ -281,18 +421,31 @@ def _find_run(run_id: str):
     return None
 
 
-def _case_passed(case: dict, actual_tool, actual_input: str) -> bool:
-    expected = case.get("expected_tool")
-    forbidden = case.get("forbidden_tools", []) or []
-    if actual_tool in forbidden:
-        return False
+def _case_passed(case: dict, actual, actual_input: str) -> bool:
+    """`actual` is the canonical (tool, action) pair the reply performs."""
+    expected = _expected_pair(case)
     # In this codebase parse_action ALWAYS yields a tool: a plain-text reply
     # falls back to {"tool": "chat"} (and the loop may end on "done"). For a
     # case that expects NO tool, those two count as "no tool chosen". A bare
     # None is also accepted for callers that pass one.
     if expected is None:
-        return actual_tool is None or actual_tool in ("chat", "done")
-    if actual_tool != expected:
+        return actual[0] in NO_TOOL_ACTIONS
+    if actual[0] in NO_TOOL_ACTIONS:
+        return False
+    forbidden = {_expected_pair({"expected_tool": name})
+                 for name in (case.get("forbidden_tools") or [])}
+    # A forbidden entry that resolves to an action bars only that action, so a
+    # case may allow screen(read) while forbidding its screenshot sibling; an
+    # entry with no action bars the whole tool, as before the collapse.
+    if actual in forbidden:
+        return False
+    if actual[0] in {name for name, action in forbidden if action is None}:
+        return False
+    if actual[0] != expected[0]:
+        return False
+    # A case that does not name an action does not discriminate between the
+    # actions of a cluster; v1's retired names always resolve to one.
+    if expected[1] is not None and actual[1] != expected[1]:
         return False
     sub = case.get("expected_input_contains")
     if sub and sub not in (actual_input or ""):
@@ -357,8 +510,13 @@ def _preview_first_action(user_request: str, history: list, force_provider: str 
 
 if __name__ == "__main__":
     import sys as _sys
-    _provider = _sys.argv[1] if len(_sys.argv) > 1 else None
-    _run = run_builtin_suite("selection_v2", force_provider=_provider)
-    print(json.dumps({key: _run[key] for key in (
-        "suite", "mode", "pass_rate", "selection_accuracy",
-        "wrong_tool_rate", "errors")}, indent=2))
+    _args = list(_sys.argv[1:])
+    _provider = next((a for a in _args if not a.startswith("--")), None)
+    _repeats = next((int(a.split("=", 1)[1]) for a in _args
+                     if a.startswith("--repeats=")), 1)
+    _run = run_builtin_suite("selection_v2", force_provider=_provider,
+                             repeats=max(1, _repeats))
+    print(json.dumps({key: _run.get(key) for key in (
+        "suite", "mode", "repeats", "pass_rate", "selection_accuracy",
+        "wrong_tool_rate", "refusal_rate", "format_miss_rate", "flip_rate",
+        "errors")}, indent=2))

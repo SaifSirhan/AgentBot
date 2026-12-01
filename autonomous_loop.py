@@ -22,6 +22,8 @@ from tool_registry import (
     BATCH_PARALLEL,
     MAX_BATCH_ACTIONS,
     batch_execution_mode,
+    call_action,
+    resolve_alias,
 )
 
 
@@ -197,14 +199,27 @@ class AutonomousLoop:
         )
         self.delegation_tool = delegation_tool
         self.delegation_probe_tools = probes
+        # Resolved (tool, action) pairs: a probe name retired into a cluster is
+        # still the same observation, and the loop must recognize both spellings.
+        self._probe_actions = frozenset(call_action(name) for name in probes)
         self.delegation_success_markers = markers
         self.wall_clock_timeout = float(wall_clock_timeout)
         self.tool_registry = tool_registry
         self.loop_guard = LoopGuard(
             registry=tool_registry,
-            polling_tools=probes | polling,
+            polling_tools=self._probe_actions | polling,
             exempt_tools=CONTROL_TOOLS,
         )
+
+    def _declares_tool(self, name):
+        """Whether this turn's catalog covers a call spelled `name`.
+
+        A retired name and its cluster are the same call, so either spelling in
+        the catalog satisfies a retired spelling. A cluster name is not covered
+        by one of its retired actions: that entry grants a single read, not the
+        write actions that share the cluster.
+        """
+        return name in self.tools or resolve_alias(name) in self.tools
 
     def _execute_batch_item(self, item):
         outcome = self.execute_tool(
@@ -329,7 +344,8 @@ class AutonomousLoop:
         for action in history:
             if action.ok and self.delegation_tool and action.tool == self.delegation_tool:
                 delegation_pending = True
-            elif action.ok and action.tool in self.delegation_probe_tools:
+            elif action.ok and call_action(
+                    action.tool, action.arguments) in self._probe_actions:
                 normalized = " ".join(action.observation.lower().split())
                 if any(marker in normalized for marker in self.delegation_success_markers):
                     delegation_pending = False
@@ -509,7 +525,7 @@ class AutonomousLoop:
                         "You delegated a task but have not inspected the "
                         "result. Take a screenshot of the delegated app and "
                         "inspect its terminal/output panel with "
-                        "analyze_screenshot before DONE. If it says "
+                        'screen({"action": "analyze"}) before DONE. If it says '
                         "'Server running' or 'Build successful', the goal is "
                         "achieved. If it says 'Error', read the error, fix the "
                         "prompt, and delegate again."
@@ -583,9 +599,12 @@ class AutonomousLoop:
             else:
                 actions = batch
 
+            # Availability is judged on the canonical name: a retired spelling
+            # stored in a macro or an old step log is the same call as the
+            # cluster that replaced it, so it must not look ungranted.
             unavailable = next(
                 (item["tool"] for item in actions
-                 if item["tool"] not in self.tools),
+                 if not self._declares_tool(item["tool"])),
                 None,
             )
             if unavailable is not None:
@@ -843,14 +862,15 @@ class AutonomousLoop:
                 observation_text += (
                     "\n\nNEXT REQUIRED STEP: Take a screenshot of the "
                     "delegated app and inspect its terminal/output panel with "
-                    "analyze_screenshot. If it says 'Server running' or "
-                    "'Build successful', the goal is achieved. If it says "
-                    "'Error', read the error and delegate again with a "
-                    "corrected prompt. If the terminal is still building or "
-                    "has no result yet, wait and inspect again. Do not output "
-                    "DONE until you have inspected the result."
+                    'screen({"action": "analyze"}). If it says '
+                    "'Server running' or 'Build successful', the goal is "
+                    "achieved. If it says 'Error', read the error and delegate "
+                    "again with a corrected prompt. If the terminal is still "
+                    "building or has no result yet, wait and inspect again. Do "
+                    "not output DONE until you have inspected the result."
                 )
-            elif batch is None and outcome.ok and tool in self.delegation_probe_tools:
+            elif (batch is None and outcome.ok
+                  and call_action(tool, args) in self._probe_actions):
                 normalized = " ".join(
                     outcome.observation.lower().split())
                 if any(marker in normalized

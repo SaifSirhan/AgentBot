@@ -24,8 +24,7 @@ except OSError:
 import agent
 
 OS_TOOLS = (
-    "screenshot_background",
-    "analyze_screenshot",
+    "screen",
     "click_coordinates",
     "type_text",
     "get_pixel_color",
@@ -74,11 +73,12 @@ class OSToolRegistryTests(unittest.TestCase):
     def test_group_mode_blocks_all_os_tools(self):
         with mock.patch.object(agent, "GROUP_MODE", True):
             prompt = agent._build_plan_prompt("hello", "")
-            self.assertIn("screenshot_background", prompt)
+            # The collapsed cluster is what the blocked list now names.
+            self.assertIn("screen", prompt)
             for name in OS_TOOLS:
                 out = agent.execute_tool(
                     {"tool": name,
-                     "input": "1,1" if name != "screenshot_background" else ""})
+                     "input": "1,1" if name != "screen" else ""})
                 self.assertIn("disabled in group chats", out, name)
 
     def test_prompt_requires_one_approval_for_adaptive_control(self):
@@ -101,8 +101,7 @@ class OSToolRegistryTests(unittest.TestCase):
         self.assertIn('"x,y | App title"', text)
         self.assertIn('"{enter}" to submit', text)
         self.assertIn(
-            "You have a vision model. Use analyze_screenshot to read the screen.",
-            flat)
+            "You have a vision model. Use screen to read the screen.", flat)
         self.assertIn("Never ask the user for coordinates.", flat)
 
     def test_prompt_forbids_raw_control_approval_bypass(self):
@@ -133,9 +132,14 @@ class OSToolRegistryTests(unittest.TestCase):
             flat.index(rubric), flat.index("ADAPTIVE DESKTOP CONTROL"))
 
     def test_fast_path_guard_exempts_screenshots_but_not_clicks(self):
+        # The exemption is per action: the cluster's two capture actions are
+        # exempt, its write action is not.
         self.assertIn(
-            "screenshot_background", agent.FAST_PATH_GUARD_EXEMPT_TOOLS)
-        self.assertIn("analyze_screenshot", agent.FAST_PATH_GUARD_EXEMPT_TOOLS)
+            ("screen", "screenshot"), agent.FAST_PATH_GUARD_EXEMPT_TOOLS)
+        self.assertIn(
+            ("screen", "analyze"), agent.FAST_PATH_GUARD_EXEMPT_TOOLS)
+        self.assertNotIn(
+            ("screen", "save"), agent.FAST_PATH_GUARD_EXEMPT_TOOLS)
         self.assertNotIn("click_coordinates", agent.FAST_PATH_GUARD_EXEMPT_TOOLS)
 
     def test_stream_media_is_constrained_to_urls_and_music(self):

@@ -151,33 +151,48 @@ class AutonomousTaskIntegrationTests(unittest.TestCase):
         self.python.assert_called_once_with("print(1)")
 
     def test_grant_refreshes_actual_prompt_and_survives_active_reroute(self):
+        # Facts are recorded, not asserted, inside the reply: the loop treats an
+        # exception from the transport as a step error and keeps running, so an
+        # inline assert here can never fail the test.
+        seen = []
+
         def reroute():
             loop = self.a._ROUTED.autonomous_loop
             verifier = self.a._ROUTED.goal_verifier
             self.a._set_turn_route("search_web")
-            self.assertIs(self.a._ROUTED.autonomous_loop, loop)
-            self.assertIs(self.a._ROUTED.goal_verifier, verifier)
-            self.assertTrue(self.a._grant_requested_tool(" screenshot_background ")[0])
-            self.assertIn("- screenshot_background:", self.a._ROUTED.prompt)
-            self.assertIn("- search_web:", self.a._ROUTED.prompt)
+            granted = self.a._grant_requested_tool(" screenshot_background ")
+            seen.append((self.a._ROUTED.autonomous_loop is loop,
+                         self.a._ROUTED.goal_verifier is verifier,
+                         granted, self.a._ROUTED.prompt))
             return action("screenshot_background")
         log = self.run_task("check my battery health", [
             action("request_tool", " screenshot_background "), reroute, "DONE"])
-        self.assertIn("screenshot_background", self.catalogs()[0])
+        same_loop, same_verifier, (granted, detail), prompt = seen[0]
+        self.assertTrue(same_loop)
+        self.assertTrue(same_verifier)
+        self.assertTrue(granted, detail)
+        # The prompt advertises the cluster and never the retired spelling.
+        self.assertIn("- screen:", prompt)
+        self.assertIn("- search_web:", prompt)
+        self.assertNotIn("- screenshot_background:", prompt)
+        self.assertIn("screen", self.catalogs()[0])
         self.assertIn("search_web", self.catalogs()[-1])
         self.screen.assert_called_once_with("")
         self.assertIn(SUCCESS, "\n".join(log))
         self.assertEqual(self.a._ROUTED.__dict__, {})
         self.prompts.clear()
         self.run_task("check my battery health", ["DONE"])
-        self.assertIn("screenshot_background", self.catalogs()[0])
+        self.assertIn("screen", self.catalogs()[0])
 
     def test_host_grant_updates_loop_without_request_adapter(self):
+        granted = []
+
         def grant():
-            self.assertTrue(self.a._grant_requested_tool(" screenshot_background ")[0])
+            granted.append(self.a._grant_requested_tool(" screenshot_background ")[0])
             return "DONE"
         self.run_task("check my battery health", [grant, action("screenshot_background"), "DONE"])
-        self.assertIn("screenshot_background", self.catalogs()[1])
+        self.assertEqual(granted, [True])
+        self.assertIn("screen", self.catalogs()[1])
         self.screen.assert_called_once()
 
     def test_scratchpad_controls_are_local_and_notes_are_not_work(self):
@@ -462,7 +477,7 @@ class AutonomousTaskIntegrationTests(unittest.TestCase):
         self.semantic = '{"goal_met":true,"reason":"All requested evidence is present."}'
         self.responses = iter([action("screenshot_background"), "DONE"])
         log = self.a.run_agent_turn("continue", history)
-        self.assertIn("screenshot_background", self.catalogs()[0])
+        self.assertIn("screen", self.catalogs()[0])
         self.screen.assert_called_once_with("")
         self.assertIn(SUCCESS, "\n".join(log))
 
@@ -511,7 +526,7 @@ class AutonomousTaskIntegrationTests(unittest.TestCase):
         self.assertIn(
             "request_tool must be the only action in a response",
             "\n".join(self.prompts))
-        self.assertIn("screenshot_background", self.catalogs()[1])
+        self.assertIn("screen", self.catalogs()[1])
         self.screen.assert_called_once()
 
     def test_disk_checkpoint_restores_large_goal_notes_and_full_observations(self):

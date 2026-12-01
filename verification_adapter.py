@@ -29,7 +29,7 @@ from verification_engine import (
     VerificationEngine,
     _check_cancelled,
 )
-from tool_registry import effective_effect_class
+from tool_registry import call_action, effective_effect_class
 
 RETRY_MESSAGE = (
     "ERROR: Your claim was rejected by the verification engine because you "
@@ -74,13 +74,13 @@ READ_ACTION = "read"
 # effect_class, so this list only covers the legacy dispatcher.
 LEGACY_READ_ONLY_TOOLS = frozenset({
     "rag_search", "web_fetch", "map_site", "crawl_site", "crawl_managed",
-    "describe_image", "describe_images", "analyze_screenshot", "ocr_image",
-    "extract_text", "scrutinize_text", "read_screen", "describe_screen",
+    "describe_image", "describe_images", "ocr_image",
+    "extract_text", "scrutinize_text",
     "get_pixel_color", "clipboard_read", "show_last_result", "inspect_docx",
     "list_symbols", "repo_map", "list_dir", "system_status",
     "check_battery_health", "weather", "air_quality", "news", "search_web",
     "serp_search", "read_file", "find_files", "current_time", "read_artifact",
-    "uia_dump_tree", "uia_get_text", "watch_folder_list",
+    "uia_get_text", "watch_folder_list",
 })
 
 
@@ -92,11 +92,15 @@ def tool_is_read_only(tool: str, tool_input=None) -> bool:
     """
     try:
         import agent
+        # Resolve first: a retired name is the cluster call it aliases, and the
+        # alias outranks a stray action key in the payload.
+        tool, action = call_action(tool, tool_input)
         spec = agent.TOOL_REGISTRY.get(tool)
     except Exception:
         spec = None
     if spec is not None:
-        return effective_effect_class(spec, tool_input) == "read_only"
+        return effective_effect_class(
+            spec, {"action": action} if action else tool_input) == "read_only"
     return tool in LEGACY_READ_ONLY_TOOLS
 
 
@@ -193,7 +197,6 @@ TOOL_EVIDENCE = {
     "send_maps_url": frozenset({"send"}),
     "send_maps_list": frozenset({"send"}),
     "generate_image": frozenset({"create"}),
-    "save_screenshot": frozenset({"save", "create"}),
     "save_macro": frozenset({"save"}),
     "play_macro": frozenset({"run"}),
     "run_recipe": frozenset({"run"}),
@@ -221,6 +224,17 @@ TOOL_EVIDENCE = {
     "deep_research": frozenset({"save", "create"}),
 }
 
+# Evidence for one action of a cluster tool, keyed on the resolved
+# (tool, action) pair. Without it a collapsed name's verb is lost, and a read
+# action would inherit whatever its most mutating sibling can claim.
+DOMAIN_ACTION_EVIDENCE = {
+    ("screen", "save"): frozenset({"save", "create"}),
+    # The capture path writes a PNG too and reports its path, so a screenshot
+    # claim is as provable as a save claim. `screenshot_background` never had
+    # this entry; the collapse is where the gap became visible.
+    ("screen", "screenshot"): frozenset({"save", "create"}),
+}
+
 
 def _actions_for(tool, tool_input):
     """Evidence actions for one recorded call.
@@ -230,6 +244,9 @@ def _actions_for(tool, tool_input):
     """
     entry = TOOL_EVIDENCE.get(tool)
     if entry is None:
+        entry = DOMAIN_ACTION_EVIDENCE.get(call_action(tool, tool_input))
+        if entry is not None:
+            return entry
         if tool_is_read_only(tool, tool_input):
             return frozenset({READ_ACTION})
         return frozenset()

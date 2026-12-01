@@ -305,7 +305,7 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         "write_file",
         "click_coordinates",
         "type_text",
-        "screenshot_background",
+        "screen",
         "find_files",
         "patch_file",
         "weather",
@@ -313,7 +313,6 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         "current_time",
         "remember",
         "telegram_user_send",
-        "uia_dump_tree",
         "uia_click",
         "uia_type",
         "screen_copilot",
@@ -489,9 +488,11 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
 
     def test_uia_tools_have_expected_effects_and_polling(self):
         registry = self.agent.TOOL_REGISTRY
-        dump = registry.get("uia_dump_tree")
-        self.assertEqual(dump.effect_class, "read_only")
-        self.assertTrue(dump.is_polling)
+        # `uia_dump_tree` is now the screen cluster's read-only, polling action.
+        screen = registry.get("screen")
+        self.assertEqual(
+            effective_effect_class(screen, {"action": "dump_tree"}), "read_only")
+        self.assertTrue(effective_is_polling(screen, {"action": "dump_tree"}))
         for name in ("uia_click", "uia_type"):
             with self.subTest(name=name):
                 spec = registry.get(name)
@@ -500,9 +501,11 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
 
     def test_polling_tools_are_flagged_in_the_registry(self):
         registry = self.agent.TOOL_REGISTRY
-        for name in ("read_file", "find_files", "screenshot_background"):
+        for name in ("read_file", "find_files"):
             with self.subTest(name=name):
                 self.assertTrue(registry.get(name).is_polling)
+        self.assertTrue(effective_is_polling(
+            registry.get("screen"), {"action": "screenshot"}))
         self.assertFalse(registry.get("execute_python").is_polling)
 
     def test_registry_catalog_mentions_every_core_tool(self):

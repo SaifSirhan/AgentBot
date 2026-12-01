@@ -18,19 +18,17 @@ FILE_TOOLS = frozenset({
 
 OS_TOOLS = frozenset({
     "open_app", "open_website", "list_windows", "focus_window",
-    "close_window", "save_screenshot", "screenshot_background",
-    "analyze_screenshot", "click_coordinates", "type_text",
-    "get_pixel_color", "uia_dump_tree", "uia_click", "uia_type",
+    "close_window", "screen", "click_coordinates", "type_text",
+    "get_pixel_color", "uia_click", "uia_type",
     "screen_copilot", "save_macro", "play_macro", "set_volume",
     "media_control", "system_status", "lock_pc", "sleep_pc", "shutdown_pc",
-    "restart_pc", "read_screen", "describe_screen", "clipboard_read",
-    "clipboard_write", "delegate_to_qoder",
+    "restart_pc", "clipboard_read", "clipboard_write", "watch_folder",
+    "stop_watching", "delegate_to_qoder",
 })
 
 # The five tools the Stremio skill actually needs before it can see and click.
 STREMIO_TOOLS = frozenset({
-    "play_macro", "open_app", "screenshot_background",
-    "analyze_screenshot", "click_coordinates",
+    "play_macro", "open_app", "screen", "click_coordinates",
 })
 
 WEATHER_TOOLS = frozenset({"weather"})
@@ -87,11 +85,14 @@ DESCRIPTIONS = {
     "list_windows": "List open windows.",
     "focus_window": "Focus a window by partial title.",
     "close_window": "Close a window by partial title.",
-    "screenshot_background": "Hide the GUI, focus an app, and capture it.",
-    "analyze_screenshot": "Capture the screen and answer a vision question.",
+    "screen": (
+        "Look at the desktop with one action: read or describe the screen, "
+        "capture it for a vision answer, save a PNG, hide the GUI and shoot an "
+        "app, or list a window's UI Automation elements. Input: "
+        '{"action": read|describe|analyze|screenshot|save|dump_tree, '
+        '"input": optional window title or question}.'),
     "click_coordinates": "Click x,y in a fresh screenshot.",
     "type_text": "Type into the focused window.",
-    "uia_dump_tree": "List interactive UI Automation elements in a window.",
     "uia_click": "Click a UI Automation element: 'window|element'.",
     "uia_type": "Type into a UI Automation field: 'window|element|text'.",
     "screen_copilot": (
@@ -158,12 +159,10 @@ EXTRA_KEYWORDS = {
     "open_app": ("open", "app", "launch", "application", "docker",
                  "terminal", "server", "code"),
     "open_website": ("open", "website", "site", "url", "browser"),
-    "screenshot_background": ("screenshot", "screen", "capture", "desktop"),
-    "analyze_screenshot": ("screenshot", "screen", "look", "vision", "desktop"),
+    "screen": ("screen", "screenshot", "capture", "desktop", "look", "vision",
+               "window", "ocr", "read", "elements", "automation", "tree"),
     "click_coordinates": ("click", "desktop", "screen"),
     "type_text": ("type", "write", "keyboard", "desktop", "terminal"),
-    "uia_dump_tree": ("uia", "automation", "window", "desktop", "elements",
-                      "buttons", "inputs"),
     "uia_click": ("uia", "automation", "window", "click", "button",
                   "element"),
     "uia_type": ("uia", "automation", "window", "type", "input", "text",

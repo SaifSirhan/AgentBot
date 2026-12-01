@@ -20,6 +20,7 @@ from autonomous_loop import CONTROL_TOOLS, RecordedAction, Verification, has_sub
 from verification_adapter import _actions_for, _tool_succeeded, build_engine
 from verification_engine import _check_cancelled
 from prompt_router import DOCUMENT_WRITE_VERBS
+from tool_registry import call_action
 
 
 _MAX_PROMPT = 60000
@@ -503,9 +504,16 @@ class AutonomousGoalVerifier:
                 item["captured_arguments"] = captured
                 observations.append(item)
                 if _successful(record):
-                    tool_input = captured.get("input", captured)
-                    if not isinstance(tool_input, str):
-                        tool_input = json.dumps(tool_input, ensure_ascii=False, allow_nan=False)
+                    # A domain call is addressed by its action, so the payload
+                    # must reach _actions_for unflattened; a plain tool keeps
+                    # the text protocol, whose input is always a string.
+                    if call_action(record.tool, captured)[1]:
+                        tool_input = captured
+                    else:
+                        tool_input = captured.get("input", captured)
+                        if not isinstance(tool_input, str):
+                            tool_input = json.dumps(tool_input, ensure_ascii=False,
+                                                   allow_nan=False)
                     executions.append((record.tool, tool_input, record.observation))
             expected = []
             for index, (tool, tool_input, _) in enumerate(executions):
@@ -527,8 +535,10 @@ class AutonomousGoalVerifier:
                          if record.tool == "delegate_to_qoder"]
             if delegated:
                 probes = [record for record in history[delegated[-1] + 1:]
-                          if _successful(record) and record.tool in {
-                              "screenshot_background", "analyze_screenshot"}]
+                          if _successful(record) and call_action(
+                              record.tool, record.arguments) in {
+                                  ("screen", "screenshot"),
+                                  ("screen", "analyze")}]
                 if not probes or not any(marker in " ".join(probes[-1].observation.lower().split())
                                          for marker in ("server running", "build successful")):
                     return Verification(False, "Delegation needs terminal/output evidence of Server running "

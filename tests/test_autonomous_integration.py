@@ -128,7 +128,10 @@ class AutonomousIntegrationTests(unittest.TestCase):
         for prompt in prompts[:2]:
             system = prompt.split("\n\nUSER:", 1)[0]
             catalog = json.loads(system.split("Allowed tools: ", 1)[1])
-            self.assertIn("screenshot_background", catalog)
+            # Granting a retired name refreshes the prompt with the cluster that
+            # owns it, never with the retired name itself.
+            self.assertIn("screen", catalog)
+            self.assertNotIn("screenshot_background", catalog)
         execute.assert_called_once_with({"tool": "screenshot_background", "input": ""})
         self.assertIn("Execution and goal checks passed", "\n".join(step_log))
 
@@ -153,8 +156,9 @@ class AutonomousIntegrationTests(unittest.TestCase):
             '{"tool":"delegate_to_qoder","args":'
             '{"prompt":"Build a todo app","goal":"Server running"}}',
             "DONE",
-            '{"tool":"analyze_screenshot","args":'
-            '{"input":"Qoder IDE|Does the terminal say Server running?"}}',
+            '{"tool":"screen","args":'
+            '{"action":"analyze","input":"Qoder IDE|Does the terminal say '
+            'Server running?"}}',
             "DONE",
         ])
         prompts = []
@@ -182,10 +186,13 @@ class AutonomousIntegrationTests(unittest.TestCase):
 
         self.assertEqual(
             [call["tool"] for call in calls],
-            ["delegate_to_qoder", "analyze_screenshot"])
+            ["delegate_to_qoder", "screen"])
         self.assertEqual(calls[0]["goal"], "Server running")
         self.assertIn("NEXT REQUIRED STEP", prompts[1])
-        self.assertIn("analyze_screenshot", prompts[1])
+        # The nudge must name a tool the catalog actually advertises: a retired
+        # spelling here would send the loop after a name it no longer declares.
+        self.assertIn('"action": "analyze"', prompts[1])
+        self.assertNotIn("analyze_screenshot", prompts[1])
         self.assertIn("Execution and goal checks passed", "\n".join(step_log))
 
     def test_failed_delegation_cannot_reach_verification(self):
@@ -375,7 +382,7 @@ class AutonomousIntegrationTests(unittest.TestCase):
     def test_autonomous_spec_advertises_string_input_only(self):
         """Advertising "string or object" is what made the model send a dict to
         a tool that parses "title|question"."""
-        spec = agent._autonomous_tool_spec("analyze_screenshot")
+        spec = agent._autonomous_tool_spec("focus_window")
         self.assertIn('args: {"input": string}', spec)
         self.assertNotIn("or object", spec)
 

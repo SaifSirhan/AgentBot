@@ -44,6 +44,7 @@ from tool_registry import (
     ToolRegistry,
     ToolSpec,
     batch_execution_mode,
+    call_action,
     resolve_alias,
     resolve_alias_target,
 )
@@ -1167,9 +1168,12 @@ def _copilot_available():
 
 
 def _available_tool_names():
+    # A retired name stays dispatchable through ALIASES but is not advertised:
+    # one cluster declaration is what buys the prompt its budget back.
+    advertised = VALID_TOOLS - set(ALIASES)
     if _copilot_available() and not GROUP_MODE:
-        return VALID_TOOLS
-    return VALID_TOOLS - {copilot_tool.SCREEN_COPILOT_TOOL}
+        return advertised
+    return advertised - {copilot_tool.SCREEN_COPILOT_TOOL}
 
 TOOL_PROTOCOL = (
     'Call load_skill("local:core_tools") for unknown tool input formats.\n'
@@ -1327,7 +1331,11 @@ def _tool_allowed(tool):
     if tool == copilot_tool.SCREEN_COPILOT_TOOL and not _copilot_available():
         return False
     allowed = getattr(_ROUTED, "allowed", None)
-    return allowed is None or tool in allowed
+    if allowed is None or tool in allowed:
+        return True
+    # The allowlist is built from the advertised catalog, so a retired name is
+    # reachable exactly when the cluster that replaced it was granted.
+    return resolve_alias(tool) in allowed
 
 
 def _not_allowed_error(tool):
@@ -1420,13 +1428,13 @@ def _build_plan_prompt(user_request, context, correction=None, native=False):
             "- rag_search (the user's personal indexed documents)\n"
             "- read_file, write_file, patch_file, find_files, move_files\n"
             "- run_command, list_symbols, repo_map\n"
-            "- read_screen, describe_screen, clipboard_read\n"
+            "- screen (any action), clipboard_read\n"
             "- remember, forget (personal memory writes)\n"
             "- telegram_user_send, telegram_user_delete, telegram_user_edit\n"
             "- describe_image, send_image_telegram\n"
             "- browse_web (browser control is disabled in groups)\n"
             "- execute_python, inspect_docx (local code and file access)\n"
-            "- screenshot_background, analyze_screenshot, click_coordinates, type_text, get_pixel_color, save_macro, play_macro (OS control)\n"
+            "- click_coordinates, type_text, get_pixel_color, save_macro, play_macro (OS control)\n"
             "- All system tools (volume, media, lock, shutdown)\n\n"
             "If a user asks for any blocked capability, reply briefly: you "
             "can't do that in a group, DM the bot directly. Do NOT attempt "
@@ -1484,17 +1492,25 @@ def ask_llm_direct(prompt, max_tokens=None, stop_event=None):
 # PARSING + VALIDATION
 # ---------------------------
 def _extract_json_actions(text):
-    """Extract all valid {tool, input} JSON objects from text (one per line or a list)."""
+    """Extract all valid {tool, input} JSON objects from text (one per line or a list).
+
+    An `action`-only object counts as an attempt to call a tool: the legacy
+    spelling `{"action": "weather"}` names one, and a cluster action without a
+    tool must surface as an invalid name instead of being echoed as chat.
+    """
+    def is_call(item):
+        return isinstance(item, dict) and ('tool' in item or 'action' in item)
+
     actions = []
 
     # Try the whole text as a single JSON value first
     try:
         parsed = json.loads(text)
-        if isinstance(parsed, dict) and 'tool' in parsed:
+        if is_call(parsed):
             return [parsed]
         if isinstance(parsed, list):
             for item in parsed:
-                if isinstance(item, dict) and 'tool' in item:
+                if is_call(item):
                     actions.append(item)
             if actions:
                 return actions
@@ -1508,7 +1524,7 @@ def _extract_json_actions(text):
             continue
         try:
             parsed = json.loads(line)
-            if isinstance(parsed, dict) and 'tool' in parsed:
+            if is_call(parsed):
                 actions.append(parsed)
         except json.JSONDecodeError:
             continue
@@ -1543,10 +1559,40 @@ def _extract_dsml_action(text):
 _RAW_LOAD_SKILL_RE = re.compile(
     r"""load_skill\s*\(\s*\\?['"](?P<input>.*?)\\?['"]\s*\)""", re.DOTALL)
 
+# The same leak without the DSML namespace: `<tool>system_status</tool>`, the
+# spelling the prompt forbids as "XML". It is accepted only when the tags ARE
+# the whole reply, so prose that mentions a tool cannot become a call.
+_TOOL_TAG_RE = re.compile(
+    r"\A\s*<\s*tool\s*>\s*([a-z0-9_]+)\s*<\s*/\s*tool\s*>"
+    r"(?:\s*<\s*input\s*>(.*?)<\s*/\s*input\s*>)?\s*\Z",
+    re.IGNORECASE | re.DOTALL)
+
+
+def _extract_tool_tag_action(text):
+    """Recover a {tool, input} call from a bare <tool>…</tool> reply."""
+    tagged = _TOOL_TAG_RE.match(text or "")
+    if not tagged:
+        return None
+    return {"tool": tagged.group(1).strip(),
+            "input": (tagged.group(2) or "").strip()}
+
+
 # A tool result is only ever produced by the runtime; model output that claims
 # one is a hallucination and must be retried in JSON form.
 _HALLUCINATED_RESULT_RE = re.compile(
     r"<\s*tool_result\b[^>]*\bname\s*=", re.IGNORECASE)
+
+
+def _action_names_a_tool(value):
+    """Whether an `action` field is really a mislabelled tool name.
+
+    `action` is overloaded: the legacy prompts spelled `{"action": "weather"}`,
+    while a cluster call spells `{"tool": "screen", "action": "read"}`. Without
+    this test a cluster payload with no tool name loses its action and gets
+    echoed back to the user as chat.
+    """
+    return (isinstance(value, str) and value.strip()
+            and resolve_alias(value.strip()) in VALID_TOOLS)
 
 
 def _normalize_action(raw_action):
@@ -1555,7 +1601,8 @@ def _normalize_action(raw_action):
         return None
     action = dict(raw_action)
     if 'action' in action and 'tool' not in action:
-        action['tool'] = action.pop('action')
+        if _action_names_a_tool(action['action']):
+            action['tool'] = action.pop('action')
     tool = action.get('tool')
     if not isinstance(tool, str) or not tool.strip():
         return None
@@ -1642,7 +1689,8 @@ def parse_action(plan_text):
     if actions:
         # Normalize the first action
         first = dict(actions[0])
-        if 'action' in first and 'tool' not in first:
+        if ('action' in first and 'tool' not in first
+                and _action_names_a_tool(first['action'])):
             first['tool'] = first.pop('action')
 
         tool = first.get('tool')
@@ -1663,7 +1711,8 @@ def parse_action(plan_text):
             queued = []
             for a in actions[1:]:
                 a = dict(a)
-                if 'action' in a and 'tool' not in a:
+                if ('action' in a and 'tool' not in a
+                        and _action_names_a_tool(a['action'])):
                     a['tool'] = a.pop('action')
                 if a.get('tool') in VALID_TOOLS and _tool_allowed(a.get('tool')):
                     if a.get('tool') == "delegate_to_qoder" and not a.get('input'):
@@ -1685,6 +1734,18 @@ def parse_action(plan_text):
         if not _tool_allowed(tool):
             return None, _not_allowed_error(tool)
         return dsml, None
+
+    # No DSML → the reply may still be a bare <tool>name</tool> call. Recovering
+    # it keeps an output-format slip from being scored or acted on as chat.
+    tagged = _extract_tool_tag_action(raw)
+    if tagged:
+        tool = tagged.get('tool')
+        if tool not in VALID_TOOLS:
+            return None, (f"'{tool}' is not a valid tool name. "
+                          f"Valid: {', '.join(sorted(VALID_TOOLS))}")
+        if not _tool_allowed(tool):
+            return None, _not_allowed_error(tool)
+        return tagged, None
 
     # Raw function-call syntax, e.g. load_skill("local:stremio")
     raw_call = _RAW_LOAD_SKILL_RE.search(raw)
@@ -5310,6 +5371,7 @@ VALID_TOOLS = {
     "skill_manage", "load_skill", "browse_web", "sprite_control",
     "musicapp_control",
     "kali_task", "kali_scope",
+    "screen",
 }
 
 
@@ -5317,7 +5379,7 @@ VALID_TOOLS = {
 # skills/core_tools/SKILL.md. The prompt only lists names; the model must load
 # the skill for exact input formats before calling a tool.
 _PROMPT_TOOL_NAMES = ", ".join(sorted(
-    VALID_TOOLS - {"chat", "done"} - prompt_catalog.SECURITY_TOOLS
+    VALID_TOOLS - set(ALIASES) - {"chat", "done"} - prompt_catalog.SECURITY_TOOLS
     - {copilot_tool.SCREEN_COPILOT_TOOL}))
 TOOL_DESCRIPTIONS = (
     "AVAILABLE TOOLS: " + _PROMPT_TOOL_NAMES + ".\n"
@@ -5720,6 +5782,80 @@ def analyze_screenshot(input_str=""):
     return _capture_and_describe(title, question or None)
 
 
+# The `screen` cluster (roadmap Phase 1 step 2): one declaration whose six
+# actions still run the handlers their retired names used. The tuple is
+# (handler name, passes the caller's text, minimum text length), so the schema
+# and the dispatcher cannot drift from each other.
+SCREEN_ACTIONS = {
+    "read": ("read_screen", False, 0),
+    "describe": ("describe_screen", False, 0),
+    "save": ("save_screenshot", False, 0),
+    "analyze": ("analyze_screenshot", True, 0),
+    "screenshot": ("screenshot_background", True, 0),
+    "dump_tree": ("uia_dump_tree", True, 1),
+}
+
+SCREEN_ACTION_EFFECTS = {
+    "read": "read_only",
+    "describe": "read_only",
+    "analyze": "read_only",
+    "dump_tree": "read_only",
+    "save": "write",
+    "screenshot": "system_control",
+}
+
+SCREEN_POLLING_ACTIONS = frozenset({"screenshot", "dump_tree"})
+
+
+def _screen_input_text(data):
+    inner = data.get("input")
+    if inner is None or isinstance(inner, str):
+        return inner or ""
+    return str(inner)
+
+
+def screen_tool(inp):
+    """Read, describe, capture, save, screenshot, or dump the screen.
+
+    Input: {"action": one of the screen actions, "input": optional text}. The
+    resolved action picks the handler and its own validation, which is why
+    `save` still writes a file and `dump_tree` still needs a window.
+    """
+    data = inp if isinstance(inp, dict) else {"input": inp}
+    action = str(data.get("action", "")).strip().lower()
+    if action not in SCREEN_ACTIONS:
+        return ("ERROR: unknown screen action %r. Use one of: %s."
+                % (action, ", ".join(sorted(SCREEN_ACTIONS))))
+    handler_name, takes_text, min_length = SCREEN_ACTIONS[action]
+    text = _screen_input_text(data)
+    if takes_text and len(text.strip()) < min_length:
+        return (f"ERROR: screen '{action}' needs a window in its input. "
+                f'Example: {{"action": "' + action + '", "input": "Notepad"}}')
+    handler = _live_tool_func(globals()[handler_name])
+    return handler(text) if takes_text else handler()
+
+
+def _is_screen_read_call(action):
+    """Whether one step is the screen read that forces a plain-text reply."""
+    return call_action(action.get("tool"), action) == ("screen", "read")
+
+
+def _domain_payload(raw_tool, action, inp):
+    """The object a cluster validates, from any spelling of the call.
+
+    The text protocol puts `action` beside `tool`, the native envelope nests it
+    in the object, and a retired name carries it in ALIASES. `call_action`
+    checks those with the alias first, so `read_screen` can never be talked into
+    a write by a stray sibling key.
+    """
+    payload = dict(inp) if isinstance(inp, dict) else {"input": inp}
+    resolved = call_action(raw_tool, action)
+    declared = resolved[1] or payload.get("action")
+    if declared:
+        payload["action"] = str(declared).strip()
+    return payload
+
+
 def click_coordinates(input_str):
     try:
         return _os_control_module().click_coordinates(input_str)
@@ -5813,8 +5949,10 @@ def browse_web(input_str):
 
 FAST_PATH_GUARD_EXEMPT_TOOLS = frozenset({
     "chat",
-    "screenshot_background",
-    "analyze_screenshot",
+    # The cluster's two capture actions only look at the screen; `save` writes
+    # a file and stays guarded.
+    ("screen", "screenshot"),
+    ("screen", "analyze"),
     *autonomous_engine.CONTROL_TOOLS,
 })
 
@@ -6262,25 +6400,27 @@ def _build_tool_registry():
             func=set_volume,
         ),
         ToolSpec(
-            name="screenshot_background",
+            name="screen",
             description=(
-                "Hide the GUI, focus an optional window, and describe "
-                "a screenshot."),
-            input_schema=_input_string(),
+                "See the desktop with one action: read or describe gives its "
+                "text, analyze answers a vision question, screenshot captures "
+                "an app with the GUI hidden, save writes a PNG, dump_tree "
+                "lists a window's UIA elements."),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": sorted(SCREEN_ACTIONS)},
+                    "input": {"type": "string"},
+                },
+                "required": ["action"],
+                "additionalProperties": False,
+            },
             effect_class="system_control",
             timeout=90,
-            func=screenshot_background,
-            is_polling=True,
-        ),
-        ToolSpec(
-            name="uia_dump_tree",
-            description=(
-                "List interactive UI Automation elements in an open window."),
-            input_schema=_input_string(min_length=1),
-            effect_class="read_only",
-            timeout=20,
-            func=uia_dump_tree,
-            is_polling=True,
+            func=screen_tool,
+            action_effects=dict(SCREEN_ACTION_EFFECTS),
+            polling_actions=SCREEN_POLLING_ACTIONS,
         ),
         ToolSpec(
             name="uia_click",
@@ -6587,12 +6727,13 @@ def _live_tool_func(func):
 # Tools whose input is a structured envelope rather than a "a|b" string.
 OBJECT_INPUT_TOOLS = frozenset({
     "edit_docx_safe", "sprite_control", "musicapp_control", "kali_task",
-    "screen_copilot",
+    "screen_copilot", "screen",
 })
 
 
 def _execute_tool_impl(action):
-    tool = _canonical_tool(action.get('tool'))
+    raw_tool = action.get('tool')
+    tool = _canonical_tool(raw_tool)
     inp = action.get('input', '')
     if tool == "delegate_to_qoder" and not inp:
         inp = action.get('prompt', '')
@@ -6607,6 +6748,8 @@ def _execute_tool_impl(action):
 
     spec = TOOL_REGISTRY.get(tool)
     if spec is not None:
+        if spec.action_effects:
+            inp = _domain_payload(raw_tool, action, inp)
         try:
             spec.validate(inp)
         except InputValidationError:
@@ -6673,8 +6816,6 @@ def _execute_tool_impl(action):
     elif tool == 'crawl_site':             return crawl_site(inp)
     elif tool == 'map_site':               return map_site(inp)
     elif tool == 'web_fetch':              return web_fetch(inp)
-    elif tool == 'screenshot_background':  return screenshot_background(inp)
-    elif tool == 'analyze_screenshot':     return analyze_screenshot(inp)
     elif tool == 'click_coordinates':      return click_coordinates(inp)
     elif tool == 'type_text':              return type_text(inp)
     elif tool == 'get_pixel_color':        return get_pixel_color(inp)
@@ -6730,7 +6871,6 @@ def _execute_tool_impl(action):
     elif tool == 'list_brains':            return list_brains()
     elif tool == 'remember':               return remember_fact(inp)
     elif tool == 'forget':                 return forget_fact(inp)
-    elif tool == 'read_screen':            return read_screen()
     elif tool == 'clipboard_read':         return clipboard_read()
     elif tool == 'clipboard_write':        return clipboard_write(inp)
     elif tool == 'set_volume':             return set_volume(inp)
@@ -6745,7 +6885,6 @@ def _execute_tool_impl(action):
     elif tool == 'sleep_pc':               return sleep_pc()
     elif tool == 'shutdown_pc':            return shutdown_pc(inp)
     elif tool == 'restart_pc':             return restart_pc(inp)
-    elif tool == 'save_screenshot':        return save_screenshot()
     elif tool == 'todo':                   return todo(inp)
     elif tool == 'list_windows':           return list_windows()
     elif tool == 'focus_window':           return focus_window(inp)
@@ -6761,7 +6900,6 @@ def _execute_tool_impl(action):
     elif tool == 'weather':                return weather(inp)
     elif tool == 'air_quality':            return air_quality(inp)
     elif tool == 'news':                   return news(inp)
-    elif tool == 'describe_screen':        return describe_screen()
     elif tool == 'set_name':               return set_name(inp)
     elif tool == 'current_time':           return current_time()
     elif tool == 'send_telegram_message':  return send_telegram_message(inp)
@@ -6867,6 +7005,13 @@ def _autonomous_tool_spec(name):
     if name == copilot_tool.SCREEN_COPILOT_TOOL:
         return (f"{_router_tool_description(name)} "
                 'args: {"target": string, "goal": string}')
+    spec = TOOL_REGISTRY.get(name)
+    if spec is not None and spec.action_effects:
+        # A cluster is unusable unless the catalog names its actions: the
+        # generic string shape produces calls the schema rejects.
+        actions = "|".join(sorted(spec.action_effects))
+        return (f"{_router_tool_description(name)} "
+                f'args: {{"action": "{actions}", "input": string}}')
     return (f"{_router_tool_description(name)} "
             'args: {"input": string}')
 
@@ -7245,6 +7390,17 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
                     except InputValidationError:
                         return False
                     return True
+                spec = TOOL_REGISTRY.get(tool)
+                if spec is not None and spec.action_effects:
+                    # A cluster is addressed by its action, so the generic
+                    # single-key rule would deny every call it advertises. The
+                    # schema is the gate: it names the actions and forbids the
+                    # rest.
+                    try:
+                        spec.validate(args)
+                    except InputValidationError:
+                        return False
+                    return tool in VALID_TOOLS and _tool_allowed(tool)
                 if set(args) != {"input"}:
                     return False
                 if tool == "request_tool":
@@ -7261,11 +7417,15 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
                     return autonomous_engine.ToolResult(
                         False, f"Tool '{tool}' is not in this turn's allowlist. "
                         "Output request_tool with its name first.")
+                spec = TOOL_REGISTRY.get(tool)
                 if tool == "delegate_to_qoder":
                     action = {"tool": tool, "input": args.get("prompt", args.get("input", ""))}
                     if args.get("goal"):
                         action["goal"] = args["goal"]
-                elif tool == copilot_tool.SCREEN_COPILOT_TOOL:
+                elif tool == copilot_tool.SCREEN_COPILOT_TOOL or (
+                        spec is not None and spec.action_effects):
+                    # The whole object travels: a cluster without its action key
+                    # is a call whose handler cannot be resolved.
                     action = {"tool": tool, "input": dict(args)}
                 else:
                     action = {"tool": tool, "input": args.get("input", "")}
@@ -7281,8 +7441,9 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
                 if tool == "delegate_to_qoder" and ok:
                     goal_text = args.get("goal") or "Server running or Build successful"
                     observation = f"{observation}\nDelegation goal: {goal_text}"
-                    for probe in ("screenshot_background", "analyze_screenshot"):
-                        _grant_requested_tool(probe)
+                    # The inspect-after-delegate step is one cluster now, so one
+                    # grant covers both capture actions the loop probes for.
+                    _grant_requested_tool("screen")
                 return autonomous_engine.ToolResult(ok, observation)
 
             loop = autonomous_engine.AutonomousLoop(
@@ -7663,7 +7824,7 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
                 _raise_if_stopped(stop_event)
                 loop_guard.record(qname, qpayload, qout)
                 if qtool != 'chat':
-                    tool_executions_this_turn.append((qtool, qinp, qout))
+                    tool_executions_this_turn.append((qtool, qpayload, qout))
                 print(f"\n{qout}")
                 step_log.append(f"Action: {qtool}({qinp}) -> Result: {qout}")
             except InterruptedError:
@@ -7782,7 +7943,8 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
             for item, output in zip(action, outputs):
                 qtool = item.get('tool')
                 qinp = item.get('input', '')
-                tool_executions_this_turn.append((qtool, qinp, output))
+                _, qpayload = _guard_identity(item)
+                tool_executions_this_turn.append((qtool, qpayload, output))
                 print(f"\n{output}")
                 step_log.append(f"Action: {qtool}({qinp}) -> Result: {output}")
             continue
@@ -7825,13 +7987,13 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
                 break
             continue
 
-        # Special-case: read_screen on step 0 forces a text reply next
-        if tool == 'read_screen' and step == 0:
+        # Special-case: a screen read on step 0 forces a text reply next
+        if _is_screen_read_call(action) and step == 0:
             _raise_if_stopped(stop_event)
             output = execute_tool(action)
             _raise_if_stopped(stop_event)
             loop_guard.record(guard_name, guard_payload, output)
-            tool_executions_this_turn.append((tool, inp, output))
+            tool_executions_this_turn.append((tool, guard_payload, output))
             print(f"\n{output}")
             step_log.append(f"Action: {tool}({inp}) -> Result: {output}")
             force_prompt = (
@@ -7884,7 +8046,7 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
         output = execute_tool(action)
         _raise_if_stopped(stop_event)
         loop_guard.record(guard_name, guard_payload, output)
-        tool_executions_this_turn.append((tool, inp, output))
+        tool_executions_this_turn.append((tool, guard_payload, output))
         print(f"\n{output}")
         step_log.append(f"Action: {tool}({inp}) -> Result: {output}")
         print(f"  [step {step+1} took {time.time()-step_start:.1f}s]")
