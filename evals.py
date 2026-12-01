@@ -200,15 +200,6 @@ def run_builtin_suite(name: str = "selection_v1",
     return run
 
 
-if __name__ == "__main__":
-    import sys as _sys
-    _provider = _sys.argv[1] if len(_sys.argv) > 1 else None
-    _run = run_builtin_suite("selection_v1", force_provider=_provider)
-    print(json.dumps({key: _run[key] for key in (
-        "suite", "mode", "pass_rate", "selection_accuracy",
-        "wrong_tool_rate", "errors")}, indent=2))
-
-
 def run_suite(suite_name: str, force_provider: str = None) -> dict:
     """Run a suite in selection-only mode. Does not execute any tool."""
     suite = load_suite(suite_name)
@@ -362,3 +353,12 @@ def _preview_first_action(user_request: str, history: list, force_provider: str 
         "empty_reply": empty,
         "raw": raw or "",
     }
+
+
+if __name__ == "__main__":
+    import sys as _sys
+    _provider = _sys.argv[1] if len(_sys.argv) > 1 else None
+    _run = run_builtin_suite("selection_v1", force_provider=_provider)
+    print(json.dumps({key: _run[key] for key in (
+        "suite", "mode", "pass_rate", "selection_accuracy",
+        "wrong_tool_rate", "errors")}, indent=2))

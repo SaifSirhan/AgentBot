@@ -1,5 +1,8 @@
 """The fixed selection suite is valid and installable (roadmap Phase 0 B)."""
+import contextlib
+import io
 import json
+import runpy
 import sys
 import tempfile
 import unittest
@@ -9,6 +12,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import agent
+import config
 import evals
 
 SUITE_PATH = (Path(__file__).resolve().parent.parent
@@ -69,6 +73,27 @@ class BuiltinSuiteInstallTests(unittest.TestCase):
                 self.assertIn("selection_v1", message)
                 loaded = evals.load_suite("selection_v1")
         self.assertEqual(len(loaded["cases"]), 60)
+
+
+class ModuleEntryTests(unittest.TestCase):
+    """`python -m evals` must work, not just importing the module."""
+
+    def test_main_entry_point_reports_the_baseline_metrics(self):
+        reply = json.dumps({"tool": "weather", "input": "KL"})
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(config, "memory_path",
+                                   return_value=str(Path(tmp) / "evals")), \
+                    mock.patch.object(agent, "_build_plan_prompt",
+                                      return_value="prompt"), \
+                    mock.patch.object(agent, "_call_llm", return_value=reply), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                runpy.run_path(evals.__file__, run_name="__main__")
+            runs = list((Path(tmp) / "evals" / "runs").glob("*.json"))
+            self.assertEqual(len(runs), 1)
+            recorded = json.loads(runs[0].read_text(encoding="utf-8"))
+        self.assertTrue(out.getvalue().strip(), "entry point printed nothing")
+        for key in ("selection_accuracy", "wrong_tool_rate", "errors"):
+            self.assertIn(key, recorded)
 
 
 if __name__ == "__main__":
