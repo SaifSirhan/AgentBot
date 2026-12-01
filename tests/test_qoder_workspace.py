@@ -152,6 +152,50 @@ class QoderWorkspaceTests(unittest.TestCase):
         self.assertFalse(self.workspace.exists())
         self.assertEqual(self.worktree_count(), 1)
 
+    def test_stop_event_aborts_an_existing_workspace_preflight(self):
+        import threading
+        qd.preflight_workspace(self.repo, create=True)
+        self.assertTrue(self.workspace.is_dir())
+        stop_event = threading.Event()
+        stop_event.set()
+        with mock.patch.object(qd.subprocess, "run") as run:
+            with self.assertRaises(qd._Cancelled):
+                qd.preflight_workspace(
+                    self.repo, self.workspace, stop_event=stop_event)
+        run.assert_not_called()
+
+    def test_latched_kill_switch_aborts_an_existing_workspace_preflight(self):
+        qd.preflight_workspace(self.repo, create=True)
+        self.assertTrue(self.workspace.is_dir())
+        with mock.patch.object(qd.subprocess, "run") as run:
+            with self.assertRaises(qd._Aborted):
+                qd.preflight_workspace(
+                    self.repo, self.workspace,
+                    os_module=FakeOS(self.window.hwnd, kill=True))
+        run.assert_not_called()
+
+    def test_kill_switch_latched_midway_stops_the_remaining_checks(self):
+        # The steady-state path verifies the worktree with six git calls. A
+        # latch that lands partway through must abort before the next call
+        # rather than finish the whole verification block.
+        qd.preflight_workspace(self.repo, create=True)
+        calls = []
+        real = qd._git_result
+
+        def counting(repo_root, *args):
+            calls.append(args[0] if args else "")
+            return real(repo_root, *args)
+
+        class LateLatch:
+            def kill_switch_active(self):
+                return len(calls) >= 2
+
+        with mock.patch.object(qd, "_git_result", counting):
+            with self.assertRaises(qd._Aborted):
+                qd.preflight_workspace(
+                    self.repo, self.workspace, os_module=LateLatch())
+        self.assertEqual(len(calls), 2)
+
     def test_stop_event_prevents_the_ide_launch(self):
         import threading
         launched = []
@@ -359,7 +403,7 @@ class TaskDelegationGuardTests(unittest.TestCase):
 
 
 class CaptureGuardTests(unittest.TestCase):
-    """F3 — the workspace crop must be content-bound before it can be shipped."""
+    """F3 — the crop is bounded to the verified window rect, with Kestrel hidden."""
 
     WINDOW = qd.QoderWindow(
         hwnd=42, title="AgentBot-qoder-workspace - Qoder IDE",
@@ -424,30 +468,40 @@ class CaptureGuardTests(unittest.TestCase):
             "AgentBot-qoder-workspace",
             find_windows=lambda: [self.WINDOW], os_module=os_module)
 
-    def test_foreign_foreground_window_is_not_captured(self):
-        hidden = []
+    def test_foreign_foreground_window_does_not_block_the_crop(self):
+        # Monitoring runs while the user chats in Kestrel, so a foreign
+        # foreground window is the normal case: the crop is bounded by the
+        # verified window rect and by hiding Kestrel, not by focus. The focus
+        # gate belongs to keystroke injection (``_check``), not to a grab.
+        events = []
         os_module = self.ProbeOS(
-            999, handlers=(lambda: hidden.append("hide"), lambda: None))
-        with self.assertRaisesRegex(qd.DelegateError, "foreground"):
-            self.capture(os_module)
-        self.assertEqual(self.grabs, [])
-        self.assertEqual(hidden, [])
-        self.assertEqual(
-            sorted(self.temp_dir.glob("kestrel-qoder-*.png")), self.before)
+            999, handlers=(lambda: events.append("hide"),
+                           lambda: events.append("show")))
+        path = self.capture(os_module)
+        try:
+            self.assertEqual(events, ["hide", "show"])
+            self.assertEqual(len(self.grabs), 1)
+            self.assertEqual(self.grabs[0][1], {
+                "left": 0, "top": 0, "width": 100, "height": 50})
+            self.assertEqual(Path(path).read_bytes(), b"png")
+        finally:
+            Path(path).unlink(missing_ok=True)
 
-    def test_unreadable_foreground_probe_is_not_captured(self):
+    def test_unreadable_foreground_probe_does_not_block_the_crop(self):
         class Unreadable:
             def foreground_window(self):
                 raise RuntimeError("query failed")
 
             def _visibility_handlers(self):
-                return (None, None)
+                return (lambda: None, lambda: None)
 
-        with self.assertRaisesRegex(qd.DelegateError, "foreground"):
-            self.capture(Unreadable())
-        self.assertEqual(self.grabs, [])
+        path = self.capture(Unreadable())
+        try:
+            self.assertEqual(len(self.grabs), 1)
+        finally:
+            Path(path).unlink(missing_ok=True)
 
-    def test_matching_foreground_hides_once_and_restores_once(self):
+    def test_hide_and_restore_run_once_each(self):
         events = []
         os_module = self.ProbeOS(
             self.WINDOW.hwnd,
@@ -461,7 +515,11 @@ class CaptureGuardTests(unittest.TestCase):
         finally:
             Path(path).unlink(missing_ok=True)
 
-    def test_hide_failure_still_restores_and_captures(self):
+    def test_hide_failure_skips_the_observation(self):
+        # A hide that raises means Qt never took Kestrel off screen, so the
+        # crop could still contain the user's own chat. Skipping the
+        # observation (instead of capturing anyway) costs one monitor miss and
+        # prevents the paid ``analyze`` call from receiving that PNG.
         events = []
 
         def hide():
@@ -470,12 +528,12 @@ class CaptureGuardTests(unittest.TestCase):
 
         os_module = self.ProbeOS(
             self.WINDOW.hwnd, handlers=(hide, lambda: events.append("show")))
-        path = self.capture(os_module)
-        try:
-            self.assertEqual(events, ["hide", "show"])
-            self.assertEqual(len(self.grabs), 1)
-        finally:
-            Path(path).unlink(missing_ok=True)
+        with self.assertRaisesRegex(qd.DelegateError, "hid"):
+            self.capture(os_module)
+        self.assertEqual(events, ["hide", "show"])
+        self.assertEqual(self.grabs, [])
+        self.assertEqual(
+            sorted(self.temp_dir.glob("kestrel-qoder-*.png")), self.before)
 
     def test_missing_visibility_handlers_are_a_no_op(self):
         path = self.capture(self.ProbeOS(self.WINDOW.hwnd))

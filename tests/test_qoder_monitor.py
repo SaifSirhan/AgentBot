@@ -371,7 +371,8 @@ class QoderMonitorTests(unittest.TestCase):
 
         def capture():
             raise qd.DelegateError(
-                "Qoder IDE is not the foreground window; not capturing it")
+                "Kestrel could not be hidden for the Qoder capture; "
+                "skipping this observation")
 
         def analyze(path, question):
             analyzed.append(path)
@@ -382,7 +383,7 @@ class QoderMonitorTests(unittest.TestCase):
         record = self.ledger.get_delegation(self.task_id)
         self.assertEqual(record["status"], "unobserved")
         self.assertEqual(record["error"], "MONITOR_UNAVAILABLE")
-        self.assertNotIn("foreground", record["last_observation"])
+        self.assertNotIn("hidden", record["last_observation"])
         self.assertEqual(
             [line for line in self.progress if "Observation unavailable" in line],
             ["Qoder: Observation unavailable (1/3).",

@@ -356,16 +356,16 @@ def preflight_workspace(repo_root, workspace=None, create=False, *,
                         os_module=None, stop_event=None) -> Path:
     """Verify the one fixed Qoder worktree, optionally creating it once.
 
-    ``os_module`` and ``stop_event`` are optional; when supplied, the creation
-    step is cancellable so a Stop press or a latched kill switch after approval
-    can prevent ``git worktree add`` from running.
+    ``os_module`` and ``stop_event`` are optional; when supplied, every step is
+    cancellable, so a Stop press or a latched kill switch after approval can
+    prevent both ``git worktree add`` and the steady-state verification calls.
     """
     repo_root = Path(repo_root).resolve()
     workspace = Path(workspace or default_workspace(repo_root)).resolve()
+    _check_abort(os_module, stop_event)
     if not workspace.exists():
         if not create:
             raise DelegateError(f"Qoder workspace does not exist: {workspace}")
-        _check_abort(os_module, stop_event)
         branch = _git_result(
             repo_root, "show-ref", "--verify", "--quiet",
             f"refs/heads/{WORKSPACE_BRANCH}")
@@ -380,25 +380,31 @@ def preflight_workspace(repo_root, workspace=None, create=False, *,
             raise DelegateError((branch.stderr or "Could not inspect branch").strip())
     if not workspace.is_dir():
         raise DelegateError(f"Qoder workspace is not a directory: {workspace}")
+    _check_abort(os_module, stop_event)
     root = _git(workspace, "rev-parse", "--show-toplevel")
     if not _same_path(root, workspace):
         raise DelegateError("Qoder workspace path is not the Git worktree root")
+    _check_abort(os_module, stop_event)
     repo_common = _git_path(
         repo_root, _git(repo_root, "rev-parse", "--git-common-dir"))
+    _check_abort(os_module, stop_event)
     workspace_common = _git_path(
         workspace, _git(workspace, "rev-parse", "--git-common-dir"))
     if not _same_path(repo_common, workspace_common):
         raise DelegateError("Qoder workspace belongs to another Git repository")
+    _check_abort(os_module, stop_event)
     branch = _git(workspace, "branch", "--show-current")
     if branch != WORKSPACE_BRANCH:
         raise DelegateError(
             f"Qoder workspace branch must be {WORKSPACE_BRANCH}; "
             f"found {branch or 'detached HEAD'}")
+    _check_abort(os_module, stop_event)
     status = _git(workspace, "status", "--porcelain")
     if status:
         raise DelegateError(
             "Qoder workspace is dirty; clean or preserve its changes manually "
             "before delegating")
+    _check_abort(os_module, stop_event)
     behind = _git_result(workspace, "rev-list", "--count", "HEAD..main")
     if behind.returncode != 0:
         raise DelegateError((behind.stderr or "Could not compare main").strip())
@@ -601,24 +607,20 @@ def capture_workspace_window(workspace, *, find_windows=None,
                              os_module=None) -> str:
     """Capture only the verified Qoder window and return a temporary PNG.
 
-    ``os_module`` bounds the crop by content, using the primitives ``os_control``
-    already provides: the grab is refused unless the verified window is the
-    foreground one (so an overlapping window or Kestrel's own chat cannot be
-    shipped to a paid vision endpoint), and Kestrel is hidden for the duration of
-    the grab the same way ``os_control.screenshot_background`` hides it. The
-    checks are skipped only when no module is supplied, which is what every
-    pre-existing caller does.
+    ``os_module`` bounds what the crop can contain, using the primitives
+    ``os_control`` already provides: Kestrel is hidden for the duration of the
+    grab the same way ``os_control.screenshot_background`` hides it, and a hide
+    that *fails* skips the observation instead of shipping a crop that may still
+    show Kestrel's own chat to a paid vision endpoint.
+
+    Focus is deliberately not required. The normal operating case is Qoder
+    working in the background while the user talks to Kestrel, so a foreground
+    gate here would refuse every poll; the foreground check that protects
+    keystroke injection lives in :func:`_check`, not on a screen crop. The
+    hide/restore step is skipped only when the module supplies no visibility
+    handlers, which is what ``os_module=None`` and every pre-existing caller do.
     """
     window = find_workspace_window(workspace, find_windows)
-    foreground = getattr(os_module, "foreground_window", None)
-    if callable(foreground):
-        try:
-            active = foreground()
-        except Exception:
-            active = None
-        if active is None or int(active) != int(window.hwnd):
-            raise DelegateError(
-                "Qoder IDE is not the foreground window; not capturing it")
     try:
         import mss
         import mss.tools  # noqa: F401  (the submodule is not always preloaded)
@@ -639,8 +641,10 @@ def capture_workspace_window(workspace, *, find_windows=None,
             hide_attempted = True
             try:
                 hide()
-            except Exception:
-                pass
+            except Exception as exc:
+                raise DelegateError(
+                    "Kestrel could not be hidden for the Qoder capture; "
+                    "skipping this observation") from exc
         with mss.mss() as capture:
             shot = capture.grab({
                 "left": int(window.left), "top": int(window.top),
