@@ -8,7 +8,7 @@ from collections import deque
 from enum import Enum
 from typing import Any, Collection
 
-from tool_registry import ToolRegistry
+from tool_registry import ToolRegistry, action_of, effective_is_polling
 
 
 class GuardVerdict(str, Enum):
@@ -33,6 +33,10 @@ class LoopGuard:
 
     Polling tools are safe to call repeatedly while waiting for a state
     change, so short runs pass. Control tools are exempt entirely.
+
+    A domain tool that bundles several actions is judged per action: its
+    polling allowance and its click rule apply only to the action that
+    declares them, so `files(read)` repeating cannot shelter `files(write)`.
     """
 
     MAX_CONSECUTIVE_POLLS = 5
@@ -46,6 +50,7 @@ class LoopGuard:
         registry: ToolRegistry | None = None,
         polling_tools: Collection[str] = (),
         exempt_tools: Collection[str] = (),
+        click_targets: Collection[tuple] = (),
         window_size: int = 10,
         threshold: int = 3,
     ):
@@ -64,9 +69,12 @@ class LoopGuard:
         self._registry = registry
         self._polling_tools = frozenset(polling_tools)
         self._exempt_tools = frozenset(exempt_tools)
+        self._click_targets = ({(self.CLICK_TOOL, None)}
+                               | {self._normalize_click_target(target)
+                                  for target in click_targets})
         self._threshold = threshold
         self._window: deque[tuple[str, str, str]] = deque(maxlen=window_size)
-        self._poll_streak_tool = None
+        self._poll_streak_key = None
         self._poll_streak = 0
         self._click_anchor: tuple[int, int] | None = None
         self._click_streak = 0
@@ -81,7 +89,7 @@ class LoopGuard:
         self._reset_click_streak()
 
     def _clear_poll_streak(self) -> None:
-        self._poll_streak_tool = None
+        self._poll_streak_key = None
         self._poll_streak = 0
 
     def _reset_click_streak(self) -> None:
@@ -89,10 +97,28 @@ class LoopGuard:
         self._click_streak = 0
 
     @staticmethod
+    def _action_key(tool_name: str, input_data: Any) -> tuple:
+        """(tool, resolved action): one domain tool is many distinct calls."""
+        return (tool_name, action_of(input_data))
+
+    def _is_click(self, tool_name: str, input_data: Any) -> bool:
+        return self._action_key(tool_name, input_data) in self._click_targets
+
+    @staticmethod
+    def _point_text(payload: Any) -> Any:
+        if isinstance(payload, str):
+            return payload
+        if isinstance(payload, dict):
+            inner = payload.get("input")
+            if isinstance(inner, str):
+                return inner
+        return None
+
+    @staticmethod
     def _click_point(input_data: Any) -> tuple[int, int] | None:
-        if not isinstance(input_data, str):
-            return None
-        match = re.match(r"^\s*(-?\d+)\s*(?:,|\s)\s*(-?\d+)", input_data)
+        match = re.match(
+            r"^\s*(-?\d+)\s*(?:,|\s)\s*(-?\d+)",
+            str(LoopGuard._point_text(input_data) or ""))
         if match is None:
             return None
         return int(match.group(1)), int(match.group(2))
@@ -105,7 +131,7 @@ class LoopGuard:
         return dx * dx + dy * dy <= self.CLICK_RADIUS_PX ** 2
 
     def _record_click(self, tool_name: str, input_data: Any) -> None:
-        if tool_name != self.CLICK_TOOL:
+        if not self._is_click(tool_name, input_data):
             self._reset_click_streak()
             return
         point = self._click_point(input_data)
@@ -118,13 +144,22 @@ class LoopGuard:
             self._click_anchor = point
             self._click_streak = 1
 
-    def _is_polling(self, tool_name: str) -> bool:
+    @staticmethod
+    def _normalize_click_target(target: Any) -> tuple:
+        parts = tuple(target)
+        if (not parts or len(parts) > 2
+                or any(not isinstance(part, str) or not part.strip()
+                       for part in parts)):
+            raise ValueError("click_targets must be (tool, action) tuples")
+        return (parts[0], parts[1] if len(parts) == 2 else None)
+
+    def _is_polling(self, tool_name: str, input_data: Any = None) -> bool:
         if tool_name in self._polling_tools:
             return True
         if self._registry is None:
             return False
         spec = self._registry.get(tool_name)
-        return bool(spec is not None and spec.is_polling)
+        return bool(spec is not None and effective_is_polling(spec, input_data))
 
     @staticmethod
     def _hash(value: Any) -> str:
@@ -162,13 +197,14 @@ class LoopGuard:
         """
         if tool_name in self._exempt_tools:
             return GuardVerdict.PASS
-        if self._is_polling(tool_name):
-            if (tool_name == self._poll_streak_tool
+        key = self._action_key(tool_name, input_data)
+        if self._is_polling(tool_name, input_data):
+            if (key == self._poll_streak_key
                     and self._poll_streak >= self.MAX_CONSECUTIVE_POLLS):
                 return GuardVerdict.BLOCK
             return GuardVerdict.PASS
 
-        if tool_name == self.CLICK_TOOL:
+        if self._is_click(tool_name, input_data):
             point = self._click_point(input_data)
             if (point is not None
                     and self._click_is_stationary(point)
@@ -191,11 +227,12 @@ class LoopGuard:
         if tool_name in self._exempt_tools:
             self._clear_poll_streak()
             return
-        if self._is_polling(tool_name):
-            if tool_name == self._poll_streak_tool:
+        key = self._action_key(tool_name, input_data)
+        if self._is_polling(tool_name, input_data):
+            if key == self._poll_streak_key:
                 self._poll_streak += 1
             else:
-                self._poll_streak_tool = tool_name
+                self._poll_streak_key = key
                 self._poll_streak = 1
             return
         self._record_click(tool_name, input_data)
@@ -209,7 +246,9 @@ class LoopGuard:
     @staticmethod
     def _batch_payload(actions) -> list[dict[str, Any]]:
         return [
-            {"tool": action["tool"], "args": action.get("args", {})}
+            {"tool": action["tool"],
+             "action": action_of(action),
+             "args": action.get("args", {})}
             for action in actions
         ]
 

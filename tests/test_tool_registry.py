@@ -11,9 +11,19 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from tool_registry import (
+    ALIASES,
+    BATCH_PARALLEL,
+    BATCH_SEQUENTIAL,
+    BATCH_SIZE_ERROR,
+    BATCH_UNKNOWN_ERROR,
     InputValidationError,
     ToolRegistry,
     ToolSpec,
+    batch_execution_mode,
+    effective_effect_class,
+    effective_is_polling,
+    resolve_alias,
+    resolve_alias_target,
     validate_input,
 )
 
@@ -117,6 +127,173 @@ class ToolRegistryTests(unittest.TestCase):
         self.assertIsNone(registry.get("missing"))
         self.assertNotIn("missing", registry)
         self.assertEqual(registry.names, ())
+
+
+DOMAIN_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "action": {"type": "string", "enum": ["read", "find", "write"]},
+        "input": {"type": "string"},
+    },
+    "required": ["action", "input"],
+    "additionalProperties": False,
+}
+
+
+def domain_spec(name="files", **overrides):
+    kwargs = dict(
+        name=name,
+        description=f"The {name} domain tool.",
+        input_schema=DOMAIN_SCHEMA,
+        effect_class="write",
+        timeout=5,
+        func=lambda value: "ok",
+        action_effects={"read": "read_only", "find": "read_only",
+                        "write": "write"},
+        polling_actions=frozenset({"read", "find"}),
+    )
+    kwargs.update(overrides)
+    return ToolSpec(**kwargs)
+
+
+class ActionEffectMapTests(unittest.TestCase):
+    def test_an_action_map_key_must_be_a_declared_action(self):
+        with self.assertRaises(ValueError):
+            domain_spec(action_effects={"read": "read_only",
+                                        "teleport": "read_only"})
+
+    def test_an_action_map_value_must_be_a_known_effect_class(self):
+        with self.assertRaises(ValueError):
+            domain_spec(action_effects={"read": "destructive"})
+
+    def test_declared_effect_class_must_be_the_worst_action_effect(self):
+        with self.assertRaises(ValueError):
+            domain_spec(effect_class="read_only")
+        with self.assertRaises(ValueError):
+            domain_spec(effect_class="system_control")
+
+    def test_a_polling_action_must_be_a_declared_action(self):
+        with self.assertRaises(ValueError):
+            domain_spec(polling_actions=frozenset({"teleport"}))
+
+    def test_polling_actions_require_an_effect_map(self):
+        with self.assertRaises(ValueError):
+            domain_spec(action_effects={})
+        domain_spec(action_effects={}, polling_actions=frozenset())
+
+    def test_effective_effect_class_resolves_the_action(self):
+        spec = domain_spec()
+        self.assertEqual(
+            effective_effect_class(spec, {"action": "read", "input": "a"}),
+            "read_only")
+        self.assertEqual(
+            effective_effect_class(spec, {"action": "write", "input": "a"}),
+            "write")
+
+    def test_effective_effect_class_falls_back_to_the_worst(self):
+        spec = domain_spec()
+        for payload in ({"action": "teleport"}, {"input": "a"}, "a", None):
+            with self.subTest(payload=payload):
+                self.assertEqual(
+                    effective_effect_class(spec, payload), "write")
+
+    def test_effective_effect_class_ignores_the_action_without_a_map(self):
+        spec = make_spec(effect="read_only")
+        self.assertEqual(
+            effective_effect_class(spec, {"action": "whatever"}), "read_only")
+
+    def test_polling_is_resolved_per_action(self):
+        spec = domain_spec()
+        self.assertTrue(effective_is_polling(spec, {"action": "read"}))
+        self.assertFalse(effective_is_polling(spec, {"action": "write"}))
+        self.assertFalse(effective_is_polling(spec, {}))
+
+    def test_a_tool_level_polling_flag_survives_without_an_action_map(self):
+        watcher = ToolSpec(
+            name="watcher", description="Watch.",
+            input_schema={"type": "string"}, effect_class="read_only",
+            timeout=5, func=lambda value: "ok", is_polling=True)
+        self.assertTrue(effective_is_polling(watcher, "tick"))
+        self.assertTrue(effective_is_polling(watcher, {"input": "tick"}))
+        self.assertFalse(
+            effective_is_polling(make_spec(effect="read_only"), "tick"))
+
+    def test_catalog_description_is_byte_identical_without_an_action_map(self):
+        spec = make_spec(name="plain", effect="write", timeout=9)
+        self.assertTrue(
+            spec.catalog_description().startswith("[write, 9s] "))
+
+    def test_catalog_description_shows_the_worst_class_and_action_count(self):
+        text = domain_spec().catalog_description()
+        self.assertTrue(text.startswith("[write, 3 actions, 5s] "))
+        self.assertNotIn("read_only", text.split(" input: ")[0])
+
+
+class BatchModeActionAwareTests(unittest.TestCase):
+    def setUp(self):
+        self.registry = ToolRegistry()
+        self.registry.register(domain_spec())
+        self.registry.register(make_spec(name="weather"))
+
+    def test_bare_names_keep_working(self):
+        mode, rejection = batch_execution_mode(
+            ["weather", "files"], self.registry)
+        self.assertIsNone(rejection)
+        self.assertEqual(mode, BATCH_SEQUENTIAL)
+
+    def test_a_read_action_in_a_mixed_cluster_batches_in_parallel(self):
+        mode, rejection = batch_execution_mode(
+            [{"tool": "files", "action": "read", "input": "a.txt"},
+             {"tool": "weather", "input": "Tokyo"}], self.registry)
+        self.assertIsNone(rejection)
+        self.assertEqual(mode, BATCH_PARALLEL)
+
+    def test_a_write_action_in_the_same_cluster_forces_sequential(self):
+        mode, rejection = batch_execution_mode(
+            [{"tool": "files", "action": "write", "input": "a.txt"},
+             {"tool": "weather", "input": "Tokyo"}], self.registry)
+        self.assertIsNone(rejection)
+        self.assertEqual(mode, BATCH_SEQUENTIAL)
+
+    def test_an_autonomous_loop_args_dict_is_understood(self):
+        mode, rejection = batch_execution_mode(
+            [{"tool": "files", "args": {"action": "read", "input": "a"}}],
+            self.registry)
+        self.assertIsNone(rejection)
+        self.assertEqual(mode, BATCH_PARALLEL)
+
+    def test_a_dict_without_a_tool_key_fails_closed(self):
+        mode, rejection = batch_execution_mode(
+            [{"action": "read"}], self.registry)
+        self.assertIsNone(mode)
+        self.assertEqual(rejection, BATCH_UNKNOWN_ERROR)
+
+    def test_more_than_three_action_dicts_is_rejected(self):
+        item = {"tool": "weather", "input": "x"}
+        mode, rejection = batch_execution_mode([item] * 4, self.registry)
+        self.assertIsNone(mode)
+        self.assertEqual(rejection, BATCH_SIZE_ERROR)
+
+
+class ResolveAliasTargetTests(unittest.TestCase):
+    def test_a_plain_name_alias_returns_the_input_untouched(self):
+        self.assertEqual(
+            resolve_alias_target("list_files", "docs|*.py"),
+            ("find_files", "docs|*.py"))
+
+    def test_an_unknown_name_passes_through(self):
+        self.assertEqual(
+            resolve_alias_target("weather", "Tokyo"), ("weather", "Tokyo"))
+
+    def test_a_collapsed_alias_injects_the_action(self):
+        with mock.patch.dict(ALIASES, {"read_file": ("files", "read")}):
+            self.assertEqual(
+                resolve_alias_target("read_file", "a.txt"),
+                ("files", {"action": "read", "input": "a.txt"}))
+
+    def test_resolve_alias_still_returns_a_name_for_a_collapsed_alias(self):
+        with mock.patch.dict(ALIASES, {"read_file": ("files", "read")}):
+            self.assertEqual(resolve_alias("read_file"), "files")
 
 
 class AgentRegistryIntegrationTests(unittest.TestCase):

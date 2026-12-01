@@ -601,7 +601,7 @@ class AutonomousLoop:
             batch_mode = None
             if batch is not None:
                 batch_mode, rejection = batch_execution_mode(
-                    [item["tool"] for item in batch], self.tool_registry)
+                    batch, self.tool_registry)
                 if rejection:
                     observe(rejection)
                     continue

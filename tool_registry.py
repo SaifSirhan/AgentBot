@@ -9,10 +9,13 @@ from __future__ import annotations
 import json
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 EFFECT_CLASSES = frozenset({"read_only", "write", "system_control"})
+
+# Ordering used to derive a domain tool's declared worst effect class.
+SEVERITY = {"read_only": 0, "write": 1, "system_control": 2}
 
 MAX_BATCH_ACTIONS = 3
 BATCH_PARALLEL = "parallel"
@@ -27,6 +30,61 @@ BATCH_GRANT_ERROR = (
     "use the granted tool next turn.")
 
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+
+# Names that were renamed after prompts, skills docs, and macros had already
+# been written against them. Resolved at the dispatch boundary and when a tool
+# is granted, so an old name reaches the canonical handler and its validation.
+# A Phase 1 collapse adds (domain, action) targets: the old name keeps working
+# while only the domain tool is declared.
+ALIASES = {
+    "list_files": "find_files",
+    "get_status": "system_status",
+    "remember_fact": "remember",
+}
+
+
+def _alias_target(name: str):
+    return ALIASES.get(name, name)
+
+
+def resolve_alias(name: str) -> str:
+    """Canonical tool name for `name`; unknown names pass through."""
+    target = _alias_target(name)
+    return target[0] if isinstance(target, tuple) else target
+
+
+def resolve_alias_target(name: str, inp: Any = "") -> tuple[str, Any]:
+    """(canonical name, payload) with a collapsed alias's action injected."""
+    target = _alias_target(name)
+    if isinstance(target, tuple):
+        return target[0], {"action": target[1], "input": inp}
+    return target, inp
+
+
+def _clean_action(value: Any) -> str | None:
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def action_of(payload: Any) -> str | None:
+    """The action one call performs, from any payload shape the loops emit.
+
+    The main agent loop keeps `action` beside `tool`; the native object
+    envelope and the autonomous loop carry it inside `input` / `args`.
+    """
+    if not isinstance(payload, dict):
+        return None
+    action = _clean_action(payload.get("action"))
+    if action is not None:
+        return action
+    for key in ("input", "args"):
+        inner = payload.get(key)
+        if isinstance(inner, dict):
+            action = _clean_action(inner.get("action"))
+            if action is not None:
+                return action
+    return None
 
 
 class InputValidationError(ValueError):
@@ -170,6 +228,14 @@ class ToolSpec:
     timeout: int
     func: Callable[..., Any]
     is_polling: bool = False
+    action_effects: dict[str, str] = field(default_factory=dict)
+    polling_actions: frozenset[str] = frozenset()
+
+    def _declared_actions(self) -> tuple:
+        action_schema = (self.input_schema.get("properties") or {}).get(
+            "action") or {}
+        enum = action_schema.get("enum")
+        return tuple(enum) if isinstance(enum, (list, tuple)) else ()
 
     def __post_init__(self):
         if not _NAME_RE.fullmatch(self.name or ""):
@@ -191,6 +257,33 @@ class ToolSpec:
         if not isinstance(self.is_polling, bool):
             raise TypeError(
                 f"tool '{self.name}' is_polling must be a boolean")
+        declared = set(self._declared_actions())
+        for action, effect in self.action_effects.items():
+            if action not in declared:
+                raise ValueError(
+                    f"tool '{self.name}' maps action '{action}' to an effect "
+                    "but its schema does not declare that action")
+            if effect not in EFFECT_CLASSES:
+                raise ValueError(
+                    f"tool '{self.name}' action_effects['{action}'] must be "
+                    f"one of {sorted(EFFECT_CLASSES)}")
+        if self.action_effects:
+            worst = max(self.action_effects.values(),
+                        key=lambda effect: SEVERITY[effect])
+            if self.effect_class != worst:
+                raise ValueError(
+                    f"tool '{self.name}' effect_class must be '{worst}', the "
+                    "worst class its actions can perform")
+        if self.polling_actions:
+            if not self.action_effects:
+                raise ValueError(
+                    f"tool '{self.name}' declares polling_actions with no "
+                    "action_effects map")
+            unknown = sorted(set(self.polling_actions) - declared)
+            if unknown:
+                raise ValueError(
+                    f"tool '{self.name}' polls undeclared actions: "
+                    + ", ".join(repr(action) for action in unknown))
         if not callable(self.func):
             raise TypeError(f"tool '{self.name}' func must be callable")
 
@@ -201,8 +294,25 @@ class ToolSpec:
         """Schema-bearing description shared by the prompt and catalog."""
         schema = json.dumps(
             self.input_schema, sort_keys=True, separators=(",", ":"))
-        return (f"[{self.effect_class}, {self.timeout}s] "
+        effect = self.effect_class
+        if self.action_effects:
+            effect = f"{effect}, {len(self.action_effects)} actions"
+        return (f"[{effect}, {self.timeout}s] "
                 f"{self.description} input: {schema}")
+
+
+def effective_effect_class(spec: ToolSpec, payload: Any) -> str:
+    """Effect class for one call; an unknown action keeps the declared worst."""
+    if not spec.action_effects:
+        return spec.effect_class
+    return spec.action_effects.get(action_of(payload), spec.effect_class)
+
+
+def effective_is_polling(spec: ToolSpec, payload: Any) -> bool:
+    """Polling belongs to an action, never to a whole domain tool."""
+    if not spec.polling_actions:
+        return spec.is_polling
+    return action_of(payload) in spec.polling_actions
 
 
 class ToolRegistry:
@@ -248,20 +358,32 @@ class ToolRegistry:
         return "\n".join(lines)
 
 
+def _batch_call(item: Any) -> tuple[Any, Any]:
+    """(name, payload) for a batch item given as a name or an action dict."""
+    if isinstance(item, dict):
+        return item.get("tool"), item
+    return item, None
+
+
 def batch_execution_mode(
-        names, registry: ToolRegistry) -> tuple[str | None, str | None]:
+        actions, registry: ToolRegistry) -> tuple[str | None, str | None]:
     """Return (mode, rejection); mixed batches run sequentially.
+
+    Items are tool names or whole action dicts. A dict lets a domain tool's
+    action pick its own effect class instead of the tool's declared worst, so
+    a read action inside a write-class cluster still batches in parallel.
 
     Unregistered tools fail closed: without a spec the effect class cannot be
     verified, so they may not ride along with any other action.
     """
-    names = list(names)
-    if len(names) > MAX_BATCH_ACTIONS:
+    items = list(actions)
+    if len(items) > MAX_BATCH_ACTIONS:
         return None, BATCH_SIZE_ERROR
-    if "request_tool" in names:
+    calls = [_batch_call(item) for item in items]
+    if any(name == "request_tool" for name, _payload in calls):
         return None, BATCH_GRANT_ERROR
     specs = []
-    for name in names:
+    for name, payload in calls:
         spec = (
             registry.get(name)
             if registry is not None and isinstance(name, str)
@@ -269,7 +391,8 @@ def batch_execution_mode(
         )
         if spec is None:
             return None, BATCH_UNKNOWN_ERROR
-        specs.append(spec)
-    if all(spec.effect_class == "read_only" for spec in specs):
+        specs.append((spec, payload))
+    if all(effective_effect_class(spec, payload) == "read_only"
+           for spec, payload in specs):
         return BATCH_PARALLEL, None
     return BATCH_SEQUENTIAL, None

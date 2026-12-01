@@ -15,6 +15,7 @@ claims.
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -70,6 +71,60 @@ class ReadOnlyEvidenceTests(unittest.TestCase):
     def test_unregistered_unknown_tool_still_supplies_no_evidence(self):
         engine = va.build_engine([("some_legacy_tool", "q", "output")])
         self.assertEqual(list(engine.executions), [])
+
+
+class ActionAwareReadOnlyTests(unittest.TestCase):
+    """A collapsed domain tool is only as dangerous as the action it ran."""
+
+    def setUp(self):
+        import agent
+        from tool_registry import ToolRegistry, ToolSpec
+        registry = ToolRegistry()
+        registry.register(ToolSpec(
+            name="files",
+            description="File domain.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["read", "write"]},
+                    "input": {"type": "string"},
+                },
+                "required": ["action", "input"],
+                "additionalProperties": False,
+            },
+            effect_class="write",
+            timeout=5,
+            func=lambda value: "ok",
+            action_effects={"read": "read_only", "write": "write"},
+        ))
+        patcher = mock.patch.object(agent, "TOOL_REGISTRY", registry)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_read_action_of_a_write_cluster_is_read_only(self):
+        self.assertTrue(va.tool_is_read_only(
+            "files", {"action": "read", "input": "a.txt"}))
+
+    def test_a_write_action_of_the_same_cluster_is_not_read_only(self):
+        self.assertFalse(va.tool_is_read_only(
+            "files", {"action": "write", "input": "a.txt"}))
+
+    def test_an_undeclared_action_keeps_the_declared_worst_class(self):
+        self.assertFalse(va.tool_is_read_only(
+            "files", {"action": "delete", "input": "a.txt"}))
+
+    def test_a_call_without_an_input_still_answers_by_tool_class(self):
+        self.assertFalse(va.tool_is_read_only("files"))
+
+    def test_a_read_action_evidences_a_read_claim(self):
+        self.assertTrue(_supported(
+            [("files", {"action": "read", "input": "a.txt"}, "the contents")],
+            "Done — I read the file."))
+
+    def test_a_write_action_evidences_no_read_claim(self):
+        self.assertFalse(_supported(
+            [("files", {"action": "write", "input": "a.txt"}, "saved")],
+            "Done — I read the file."))
 
 
 class ReportedSpeechTests(unittest.TestCase):

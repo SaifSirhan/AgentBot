@@ -11,8 +11,9 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import agent
+import tool_registry
 from autonomous_loop import AutonomousLoop, ToolResult, Verification
-from loop_guard import LoopGuard
+from loop_guard import GuardVerdict, LoopGuard
 from tool_registry import ToolRegistry, ToolSpec
 
 
@@ -143,6 +144,220 @@ class LoopGuardTests(unittest.TestCase):
         guard.record("click_coordinates", "top", "clicked")
         self.assertEqual(
             guard.check("click_coordinates", "anywhere"), "PASS")
+
+
+def domain_schema(actions):
+    return {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": list(actions)},
+            "input": {"type": "string"},
+        },
+        "required": ["action", "input"],
+        "additionalProperties": False,
+    }
+
+
+def domain_registry():
+    """A collapsed read/write cluster plus a click/type cluster."""
+    registry = ToolRegistry()
+    registry.register(ToolSpec(
+        name="files",
+        description="File domain.",
+        input_schema=domain_schema(["read", "find", "write"]),
+        effect_class="write",
+        timeout=5,
+        func=lambda value: "ok",
+        action_effects={"read": "read_only", "find": "read_only",
+                        "write": "write"},
+        polling_actions=frozenset({"read", "find"}),
+    ))
+    registry.register(ToolSpec(
+        name="input_control",
+        description="Input domain.",
+        input_schema=domain_schema(["click", "type"]),
+        effect_class="system_control",
+        timeout=5,
+        func=lambda value: "ok",
+        action_effects={"click": "system_control", "type": "system_control"},
+    ))
+    return registry
+
+
+def domain_guard(**kwargs):
+    return LoopGuard(registry=domain_registry(),
+                     click_targets=(("input_control", "click"),), **kwargs)
+
+
+def call(tool, action, value):
+    return {"action": action, "input": value}
+
+
+class ResolvedActionGuardTests(unittest.TestCase):
+    """Phase 1 plumbing: the guard must see the action, not just the domain."""
+
+    def test_three_identical_writes_block_the_next_attempt(self):
+        guard = domain_guard()
+        for _ in range(3):
+            self.assertEqual(
+                guard.check("files", call("files", "write", "a.txt")), "PASS")
+            guard.record("files", call("files", "write", "a.txt"), "ok")
+        self.assertEqual(
+            guard.check("files", call("files", "write", "a.txt")), "BLOCK")
+
+    def test_a_polling_action_keeps_its_five_call_allowance(self):
+        guard = domain_guard()
+        for _ in range(5):
+            self.assertEqual(
+                guard.check("files", call("files", "read", "a.txt")), "PASS")
+            guard.record("files", call("files", "read", "a.txt"), "same")
+        self.assertEqual(
+            guard.check("files", call("files", "read", "a.txt")), "BLOCK")
+
+    def test_the_same_input_under_different_actions_is_not_a_repeat(self):
+        guard = domain_guard()
+        for action in ("read", "write"):
+            self.assertEqual(
+                guard.check("files", call("files", action, "a.txt")), "PASS")
+            guard.record("files", call("files", action, "a.txt"), "ok")
+        for _ in range(2):
+            self.assertEqual(
+                guard.check("files", call("files", "write", "a.txt")), "PASS")
+            guard.record("files", call("files", "write", "a.txt"), "ok")
+        self.assertEqual(
+            guard.check("files", call("files", "write", "a.txt")), "BLOCK")
+
+    def test_two_polling_actions_do_not_share_one_streak(self):
+        guard = domain_guard()
+        for _ in range(5):
+            for action in ("read", "find"):
+                payload = call("files", action, "a.txt")
+                self.assertEqual(guard.check("files", payload), "PASS")
+                guard.record("files", payload, "same")
+
+    def test_a_polling_action_does_not_exempt_its_siblings(self):
+        guard = domain_guard()
+        for _ in range(4):
+            guard.record("files", call("files", "read", "a.txt"), "same")
+        for _ in range(3):
+            self.assertEqual(
+                guard.check("files", call("files", "write", "a.txt")), "PASS")
+            guard.record("files", call("files", "write", "a.txt"), "ok")
+        self.assertEqual(
+            guard.check("files", call("files", "write", "a.txt")), "BLOCK")
+
+    def test_stationary_clicks_block_through_a_domain_tool(self):
+        guard = domain_guard()
+        for x, y in ((920, 75), (920, 71), (914, 72)):
+            self.assertEqual(
+                guard.check("input_control",
+                            call("input_control", "click", f"{x},{y}")),
+                "PASS")
+            guard.record("input_control",
+                         call("input_control", "click", f"{x},{y}"), "ok")
+        self.assertEqual(
+            guard.check("input_control",
+                        call("input_control", "click", "915,70")), "BLOCK")
+
+    def test_a_domain_tool_without_the_click_action_is_not_positional(self):
+        guard = domain_guard()
+        for index in range(4):
+            payload = call("input_control", "type", f"{920 + index},75")
+            self.assertEqual(
+                guard.check("input_control", payload), "PASS")
+            guard.record("input_control", payload, "ok")
+
+    def test_the_legacy_click_tool_name_still_works_without_configuration(self):
+        guard = domain_guard()
+        for x, y in ((920, 75), (920, 71), (914, 72)):
+            guard.record("click_coordinates", f"{x},{y}", "clicked")
+        self.assertEqual(
+            guard.check("click_coordinates", "915,70"), "BLOCK")
+
+    def test_an_alias_and_a_direct_call_still_count_as_the_same_repeat(self):
+        with mock.patch.dict(tool_registry.ALIASES,
+                             {"write_note": ("files", "write")}):
+            guard = domain_guard()
+            legacy = {"tool": "write_note", "input": "a.txt"}
+            direct = {"tool": "files", "action": "write", "input": "a.txt"}
+            for call_action in (legacy, direct, legacy):
+                name, payload = agent._guard_identity(call_action)
+                self.assertEqual(guard.check(name, payload), "PASS")
+                guard.record(name, payload, "ok")
+            name, payload = agent._guard_identity(direct)
+            self.assertEqual(guard.check(name, payload), "BLOCK")
+
+    def test_batch_identity_includes_each_item_action(self):
+        guard = domain_guard()
+        reads = [{"tool": "files", "args": {"action": "read", "input": "a"}}]
+        for _ in range(3):
+            guard.record_batch(reads, [ToolResult(True, "ok")])
+        writes = [{"tool": "files", "args": {"action": "write", "input": "a"}}]
+        self.assertEqual(guard.check_batch(writes), GuardVerdict.PASS)
+
+    def test_an_identical_batch_still_blocks(self):
+        guard = domain_guard()
+        writes = [{"tool": "files", "args": {"action": "write", "input": "a"}}]
+        for _ in range(3):
+            self.assertEqual(guard.check_batch(writes), GuardVerdict.PASS)
+            guard.record_batch(writes, [ToolResult(True, "ok")])
+        self.assertEqual(guard.check_batch(writes), GuardVerdict.BLOCK)
+
+
+class GuardIdentityTests(unittest.TestCase):
+    """The key the loop guard stores must be the call it will execute."""
+
+    def test_a_collapsed_alias_and_a_direct_domain_call_agree(self):
+        with mock.patch.dict(tool_registry.ALIASES,
+                             {"read_file": ("files", "read")}):
+            legacy = agent._guard_identity(
+                {"tool": "read_file", "input": "a.txt"})
+            direct = agent._guard_identity(
+                {"tool": "files", "action": "read", "input": "a.txt"})
+        self.assertEqual(legacy, direct)
+        self.assertEqual(legacy[0], "files")
+
+    def test_a_name_alias_canonicalizes_the_key(self):
+        self.assertEqual(
+            agent._guard_identity({"tool": "list_files", "input": "docs|*.py"}),
+            ("find_files", "docs|*.py"))
+
+    def test_an_object_envelope_payload_carries_its_own_action(self):
+        self.assertEqual(
+            agent._guard_identity({
+                "tool": "files",
+                "input": {"action": "read", "input": "a.txt"}}),
+            ("files", {"action": "read", "input": "a.txt"}))
+
+    def test_a_plain_tool_call_keeps_its_string_input(self):
+        self.assertEqual(
+            agent._guard_identity({"tool": "weather", "input": "Tokyo"}),
+            ("weather", "Tokyo"))
+
+    def test_two_actions_of_one_tool_with_one_input_stay_distinct(self):
+        read = agent._guard_identity(
+            {"tool": "files", "action": "read", "input": "a.txt"})
+        write = agent._guard_identity(
+            {"tool": "files", "action": "write", "input": "a.txt"})
+        self.assertNotEqual(read, write)
+        self.assertEqual(read[0], write[0])
+
+    def test_batch_key_distinguishes_actions_with_identical_input(self):
+        reads = agent._batch_guard_key(
+            [{"tool": "files", "action": "read", "input": "a"}])
+        writes = agent._batch_guard_key(
+            [{"tool": "files", "action": "write", "input": "a"}])
+        self.assertNotEqual(reads, writes)
+
+    def test_batch_key_is_stable_for_the_same_call(self):
+        action = [{"tool": "weather", "input": "a"},
+                  {"tool": "news", "input": ""}]
+        self.assertEqual(agent._batch_guard_key(action),
+                         agent._batch_guard_key(list(action)))
+
+    def test_batch_key_is_json_so_the_step_log_stays_readable(self):
+        key = agent._batch_guard_key([{"tool": "weather", "input": "a"}])
+        self.assertEqual(json.loads(key)[0][0], "weather")
 
 
 class LoopGuardLoopTests(unittest.TestCase):

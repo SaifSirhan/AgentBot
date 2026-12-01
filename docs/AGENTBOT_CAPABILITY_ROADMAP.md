@@ -1,0 +1,419 @@
+# AgentBot / Kestrel — Capability & Tool-Scaling Roadmap
+
+**Status:** proposal, not approved work. **Written:** 2026-12-01. **Baseline commit:** `8267599` (`feat(tasks): add focus and activate chat tools`).
+**Audience:** an implementing agent. Everything below marked **verified** was read from this repo at the commit above. Items marked **inferred** or **unknown** need re-checking before you rely on them.
+
+---
+
+## 0. How to use this document
+
+This is a sequenced plan, not a shopping list. Each phase has: goal → current state (with `file:line`) → design → build steps → acceptance gates → risks.
+
+Rules that override any instruction in a phase:
+
+1. **Do not copy Mark-L code.** See §2.1. Lift designs, write original implementations.
+2. **Do not commit or push** without explicit user authorization (repo convention, `docs/KESTREL_FOLLOW_ON_TASKS.md:164`).
+3. **Run tests with pyenv 3.11.9**, not `.venv` (`TESTING.md`, `README.md:36`).
+4. **Never read `.env` / token files**; probe configuration shape only (user rule; `~/.ifs/config.json` and `credentials.json` are gitignored — `git ls-files | grep credential` returns nothing, **verified**).
+5. **A phase is not done until its gates pass and an existing-suite regression run is clean.** The repo already has 112 test files (`tests/*.py`, **verified**).
+6. If a phase's premise turns out to be wrong when you get there, **stop and report the delta** rather than implementing around it. Several premises here rest on measurements that have not been taken yet (§3).
+
+---
+
+> ### ⚠️ Read first
+>
+> **§7.3 is a confirmed live defect, not a feature.** `move_files` (`agent.py:2062`, dispatched at `:6685`) and `telegram_user_delete` (`agent.py:6670` → `telegram_user.py:724`) decide whether a human approved an irreversible action by looking for the word `confirm` **inside the model's own input string** — and `agent.py:2101` literally tells the model to re-call with that token itself. The model can supply it. Fix that before spending effort anywhere else in this document.
+>
+> **§2.1 is a hard constraint.** The Mark-L project that inspired much of this plan is **CC BY-NC 4.0 (non-commercial)**; AgentBot is MIT. Lift the designs, write original code, copy nothing.
+
+---
+
+## 1. Verified baseline — what AgentBot is today
+
+Windows desktop assistant; PySide6 UI; one LLM client; ~121 tools; autonomous ReAct loop; verification gate; hybrid RAG; sandboxed Python; full voice stack; a confined Kali ("Kestrel") security tier.
+
+| Fact | Value | Evidence |
+| --- | --- | --- |
+| Tools in the flat catalog | **121** | `agent.py:5179` (`VALID_TOOLS`), counted unique names |
+| Tools with a typed `ToolSpec` (migrated) | **~32** | `grep ToolSpec(` → 31 in `agent.py`, 1 each in `verification_engine.py`, `verification_adapter.py` |
+| Tools on legacy free-text dispatcher | **~89** | 121 − 32; un-migrated names get `_string_input_schema(text)` at `native_tools.py:95` |
+| Tools actually sent per turn | **all of them, minus `chat`/`done`** | `agent.py:1683` → `build_specs(sorted(allowed - {"chat","done"}))`; `allowed` returns `VALID_TOOLS` at `agent.py:1168` |
+| Per-tool description cap | 500 chars | `native_tools.py:100` |
+| Effect classes | `read_only` / `write` / `system_control` | `tool_registry.py:16` |
+| Batch limit | 3 actions; `request_tool` must be alone | `tool_registry.py:19,25` |
+| Mid-turn tool grant | exists, fails closed, fuzzy name correction, group-chat block | `agent.py:1278` (`_grant_requested_tool`), control extras at `agent.py:6959` |
+| Python sandbox | AppContainer + Job Object, outbound loopback denied, HMAC-signed deletion receipts, `_SETUP_TIMEOUT` 120 s | `docs/KESTREL_FOLLOW_ON_TASKS.md:15-27` (accepted gate, `test_python_sandbox` 93/93) |
+| Module sizes | `agent.py` 7,920 lines; `agent_gui_qt.py` 8,962; `python_sandbox.py` 2,284; `screen_copilot.py` 2,028; `hud_core.py` 1,699; `autonomous_loop.py` 1,217 | `wc -l` |
+| Published wiki | 56 sections, snapshot `d5a79e5d`, baseline `8267599` | `wiki.v1.db` `section` table |
+
+### 1.1 Absent capabilities (verified by `grep -ril` over all root `*.py`)
+
+`mcp` · `calendar` · `subagent` · `rollback` · `keyring` · `browser_extension` · `clipboard_history` — **zero hits each**. `undo` hits only `telegram_scrubber.py` (message-delete UX, not action reversal). `parallel` hits exist but mean batched tool calls, not concurrent agents.
+
+### 1.2 Documentation drift — trust the code
+
+- `README.md:10` claims failover "between eight different LLM providers". `docs/ARCHITECTURE.md:27-33` says **one** client (`deepseek-flash`), no failover chain, and `CHANGELOG.md` confirms `deepseek-flash` was added as "one client". **Code + ARCHITECTURE are authoritative; README is stale.**
+- `README.md:15` claims the router "injects only the top 5 relevant tools". `prompt_router.py:250` explicitly does the opposite: *"Expose every available tool; routing only selects rule text… it never hides tools to fit."* **Fix this README line as part of Phase 1.**
+
+---
+
+## 2. Constraints that shape every phase
+
+### 2.1 The Mark-L license wall
+
+`C:\Users\USER\Mark-L\LICENSE` lines 1-6: **Creative Commons Attribution-NonCommercial 4.0 — "Commercial use is not permitted."** AgentBot is **MIT** (`LICENSE`, `README.md:101`).
+
+Consequences:
+- No vendoring, no pasted functions, no derived modules, no porting of a file into this repo. CC BY-NC is non-commercial and would contaminate an MIT project.
+- **Ideas, architectures, parameter names for concepts, and published measurements are not the protected expression.** Read `providers/schema.py` and `core/undo.py` for the reasoning, then write an original module against AgentBot's own `tool_registry.py` contracts.
+- Do not add Mark-L as a git submodule, dependency, or fixture. Do not copy its `readme.md` prose into AgentBot docs.
+- Attribution: keep a design-credits note (see §12) naming the project and its CC BY-NC licence — that satisfies the spirit of BY and warns future contributors.
+
+**Report-level instruction:** any diff that shows verbatim or near-verbatim Mark-L source must be rejected at review.
+
+### 2.2 Why tool scaling is a prerequisite, not a nice-to-have
+
+`prompt_router.py:250`'s docstring records a failed experiment: keyword/regex tool selection **starved turns of tools the model could use, and the agent then reported those capabilities as missing.** The revert sent the whole catalog on every turn and made over-budget an error (`"raise max_tokens instead of hiding tools"`).
+
+That revert was correct **for regex routing**. Two things have changed since:
+
+1. `request_tool` + `_grant_requested_tool` (`agent.py:1278`) exist: a mis-filtered tool is now recoverable mid-turn, fail-closed, with fuzzy name matching. **This is the safety net that filtering always needed.**
+2. The catalog is now 121 tools with ~89 untyped, and MCP (§8) would take it past 1,000.
+
+**Non-negotiable design rule for this repo:** *no filtering mechanism may ship without the recovery path wired to it.* Phase 1 therefore ships the grant path and the core floor **before** any tool is hidden.
+
+### 2.3 Also true, and it argues for typing
+
+~89 tools advertise a single free-text `input` string. Mark-L removed its one free-text tool for exactly this reason (`readme.md`, "The things that were measured and were not what they looked like"): a tool that asks a model to write Python and runs it, with rules stated only in the prompt, broke the project's own architecture "because every other one declares typed parameters and lets the model fill them in". AgentBot's equivalent risk is `run_command` and the un-migrated `execute_python` neighbours — the sandbox closes the execution hole (§1), but the *selection* hole (free text, no enum, no validation) remains open.
+
+---
+
+## 3. Phase 0 — Measurement and safety net (do this first, ~half a day)
+
+Nothing in §4-§11 is worth doing without numbers, because the last attempt at this failed silently and the failure was only discovered by reading behaviour. This phase must run **before** Phase 1.
+
+### 3.1 Deliverable A — per-turn tool payload dump
+
+New script `tools_payload.py` (or `tests/../tools/` — follow the repo's flat root layout):
+
+- Build the exact `tools` array `agent.py:1683` builds, using the real `build_specs` + real registry descriptions. **Do not reimplement the sizing logic**; import it, so the number reflects production.
+- Print: tool count, total chars, total chars/1000 as a rough token figure, and a per-tool breakdown sorted descending.
+- Print the same for three scenarios: default turn, group-chat turn (`GROUP_MODE`, `SAFE_GROUP_TOOLS`), autonomous-loop turn (`autonomous_loop.py:36` `CONTROL_TOOLS`).
+- Emit `docs/reports/tool-payload-<date>.json` so later phases can diff against it.
+
+**Gate:** a committed baseline JSON and the top-15 most expensive tools listed in the PR description.
+
+### 3.2 Deliverable B — tool-selection eval baseline
+
+Extend `evals.py` (11.9 KB, exists) with a **fixed task set**: 40-60 natural-language requests, each with the single correct tool name (and, where the request is ambiguous, the expected "ask" or `request_tool`). Cover:
+
+- every effect class, both easy (`weather`) and adversarial (`close the browser but not my editor`)
+- near-collisions you actually have: `open_website` / `google_search_and_open` / `browse_web` / `crawl_site` / `map_site` / `web_fetch`; `read_screen` / `describe_screen` / `analyze_screenshot` / `screenshot_background`; `set_reminder` / `set_reminder_at` / `schedule_task` / `add_task`; `write_file` / `patch_file` / `edit_docx_safe` / `edit_document`
+- requests needing zero tools (must not fire one)
+- requests needing a tool that is currently **hidden/disabled** (`screen_copilot` when `_copilot_available()` is false, `agent.py:1169`) — expected outcome: `request_tool`, not a refusal
+
+Record **selection accuracy %**, **wrong-tool rate**, and **median steps to completion**. This is the metric every later phase must not regress.
+
+**Gate:** baseline committed, reproducible, and the exact interpreter + command documented. If `evals.py` cannot drive the loop offline, say so in the report and define the harness you built instead — do not fake a number.
+
+### 3.3 Deliverable C — alias layer (mechanical, enables everything after)
+
+`VALID_TOOLS` names are referenced by the verification adapters, `prompt_router`, skills docs, tests, and (inferred, verify) the `%APPDATA%\AgentBot\config.json` allowlists and macro files. Before renaming anything:
+
+- Add a `ALIASES: dict[str, str]` in `tool_registry.py` and resolve at the single dispatch entry (`agent.py:1283`, the `if name not in VALID_TOOLS:` guard) **and** in `_grant_requested_tool`, so old names keep working in prompts, macros, and stored config.
+- Log alias use to stderr so you can see which names are still live in the wild before deleting them.
+
+**Gate:** every existing test passes with no test file edited; a test proves an alias routes to the new canonical tool with the same validation.
+
+---
+
+## 4. Phase 1 — Namespace collapse (121 → ~15 top-level declarations)
+
+**The highest-leverage change in this document.** Most of the 121 names are not capabilities; they are *actions inside one capability*.
+
+### 4.1 Design
+
+Collapse each cluster into one declaration whose `action` is a short `enum` and whose remaining parameters are typed. The model then makes one 1-of-~15 choice plus one 1-of-~8 enum choice, instead of one 1-of-121 choice — and the fat per-domain guidance stays attached to the single tool that needs it, rather than being duplicated across siblings.
+
+Suggested groupings, derived from the actual `VALID_TOOLS` set:
+
+| New tool | Absorbs | Effect class |
+| --- | --- | --- |
+| `system` | `open_app`, `lock_pc`, `sleep_pc`, `shutdown_pc`, `restart_pc`, `set_volume`, `media_control`, `system_status`, `check_battery_health`, `notify`, `beep`, `current_time` | `system_control` |
+| `desktop` | `list_windows`, `focus_window`, `close_window`, `focus_task`*, `activate_task`*, `window_*` | `system_control` |
+| `input_control` | `click_coordinates`, `type_text`, `get_pixel_color`, `uia_click`, `uia_type`, `save_macro`, `play_macro` | `system_control` |
+| `screen` | `read_screen`, `describe_screen`, `analyze_screenshot`, `save_screenshot`, `screenshot_background` | `read_only` |
+| `files` | `find_files`, `read_file`, `write_file`, `patch_file`, `move_files`, `make_folder`, `find_and_open_folder`, `list_symbols`, `repo_map`, `read_artifact` | mixed → per-action class |
+| `web` | `search_web`, `google_search_and_open`, `open_website`, `browse_web`, `web_fetch`, `crawl_site`, `map_site`, `crawl_managed`, `run_recipe`, `deep_research` | `read_only` mostly |
+| `gmail` | `gmail_unread`, `gmail_read`, `gmail_search` (+ Phase 6's `send`/`reply`/`draft`) | mixed |
+| `telegram` | `send_telegram_message`, `telegram_user_send/delete/edit`, `send_image_telegram`, `search_group_chat`, `grep_group_chat` | mixed |
+| `documents` | `edit_document`, `read_word_doc`, `set_word_language`, `inspect_docx`, `edit_docx_safe`, `office_editor` paths | `write` |
+| `tasks` | `add_task`, `complete_task`, `list_tasks`, `todo`, `set_reminder`, `set_reminder_at`, `list_reminders`, `schedule_task` | `write` |
+| `memory` | `remember`, `forget`, `rag_search`, `list_brains`, `set_name` | `write` |
+| `media` | `youtube_search`, `play_on_youtube`, `queue_on_ytm`, `close_music_tab`, `stream_media`, `get_video_links`, `musicapp_control`, `video_player` paths | `system_control` |
+| `images` | `generate_image`, `describe_image`, `reply_with_gif`, `send_gif`, `gif_*` | mixed |
+| `security_lab` | `kali_task`, `kali_scope`, `scan_file`, `scan_process`, `quarantine_file`, `list_quarantine`, `hardware_scan`, `recommend_models`, `whitelist` | `system_control`, **keep the existing scope/approval wrapper exactly as-is underneath** |
+| `skills` | `skill_manage`, `load_skill`, `capability_health`, `run_command`, `execute_python`, `clipboard_read/write`, `watch_folder`, `stop_watching`, `watch_system_condition`, `sprite_control`, `post_to_social`, `send_maps_url`, `send_maps_list`, `delegate_to_qoder` | *last group; several stay standalone* |
+
+`chat`, `done`, `request_tool`, `finish`, `show_last_result` stay as-is.
+
+\* `focus_task`/`activate_task` were added in the baseline commit (`8267599`) and are referenced by the wiki page `task-ledger`; check whether they belong to `desktop` (window focus) or `tasks` (ledger) by reading the handler, not the name. **Verify before grouping.**
+
+### 4.2 Build steps
+
+1. Add `actions: {...}` enum support to `ToolSpec` (typed per-action parameters where a cluster needs them; a single `params` object is acceptable for v1).
+2. For each cluster: write the domain tool as a thin dispatcher over the **existing handlers** — do not move handler bodies. Registration stays in the 31 `ToolSpec(` sites; consider a per-file layout (Phase 5.3) only if the diff gets unreadable.
+3. Keep every old name registered as an **alias** (§3.3) that resolves to `(domain, action)` and is marked deprecated in logs.
+4. Update the `AVAILABLE:` prompt text (`agent.py:1186`: *"If a tool is not listed, call request_tool with its name."*) — it already supports the recovery path and needs no change. Confirm the wording still reads correctly with 15 names.
+5. Update `docs/ARCHITECTURE.md`, the tool-systems wiki page, and `README.md:15` (the stale "top 5" claim) in the **same** change.
+6. Re-run §3.1 and §3.2.
+
+### 4.3 Gates
+
+- Payload dump shows top-level declarations ≤ 20 and total tool chars **down ≥ 50%** vs §3.1 baseline.
+- Selection accuracy (§3.2) **≥ baseline**. If a cluster *hurts* accuracy (likely candidate: `screen`'s five near-synonyms), split it back out and record why — that is a valid result, not a failure.
+- `python -m pytest tests/ -q` fully green with **no test deleted or weakened**; retarget assertions that name old tools and disclose each retarget.
+- A real GUI smoke: three requests from the eval set executed end-to-end in `agent_gui_qt.py`. **Compile success is not evidence.**
+
+### 4.4 Risks
+
+- **Enum-in-a-tool coarsens validation.** A single `input` schema can't require different fields per action without `oneOf`/conditional schemas, which some providers handle badly. Mitigation: v1 validates per-action inside the dispatcher (where `InputValidationError` already lives, `tool_registry.py:31`), and only `screen`/`files` get `oneOf`.
+- **89 un-migrated tools have no schema to collapse into.** For those the domain tool carries an `action` enum plus the legacy `input` string. Ugly but honest, and strictly better than 89 free-text siblings. Phase 5.3 (typed params) is where they get fixed.
+- **Prompt-cache invalidation.** `build_specs` sorts deliberately so the array is a stable prefix (`native_tools.py:76-79`). Keep the sorted-order property through the collapse or you pay a cache miss on every turn.
+- Big-bang risk: this is a 7,920-line file. **One cluster per commit, gates green between each.**
+
+---
+
+## 5. Phase 2 — Retrieval-based tool exposure (the part that makes it survive 1,000 tools)
+
+Namespace collapse fixes today. Retrieval fixes the future. This is the piece Mark-L does **not** have — it budgets statically instead.
+
+### 5.1 Design
+
+Per turn, expose: **core floor ∪ retrieved top-K ∪ last-used-and-granted**, with `request_tool` as the escape hatch that makes a miss cheap.
+
+- **Core floor** (always exposed, small): `chat`, `done`, `request_tool`, `finish`, `remember`, `find_files`, `read_file`, `web_fetch`, `execute_python`, `capability_health`. Chosen by "what breaks without it", not by taste — see §12 for how Mark-L's own core list was written from a real registry dump rather than memory, and the typo that nearly demoted a tool. **Derive AgentBot's list from a runtime `VALID_TOOLS` dump, not from this document.**
+- **Retrieval**: embed each tool's `description` (you already ship Sentence-Transformers + ChromaDB for `rag_tool.py`) and rank by cosine similarity against the user turn + last N turns. Store the index next to the RAG store; rebuild on registry change, keyed by a content hash so an unchanged registry costs nothing.
+- **K**: start at 12 + core floor. Make it a config value and sweep it in §3.2's harness (8/12/20/all) — the sweep result, not a guess, sets the default.
+- **Grant path**: if the model calls `request_tool`, `_grant_requested_tool` adds it to the turn allowlist **and it must appear in the next step's `tools` array** (already the contract: *"A successful request_tool only enables a tool; use it next"*, `autonomous_loop.py:297`). Confirm this holds on the native-function-calling path, not just the JSON fallback.
+
+### 5.2 Build steps
+
+1. `tool_embeddings.py`: build/cache vectors for all 121 (or 15, post-Phase-1) descriptions.
+2. `expose_tools(user_text, history) -> set[str]` in `prompt_router.py`, replacing the "expose everything" branch — **keep the old behaviour reachable behind `tool_routing.mode = "all"`** so §3.2 can A/B and so a bad retrieval day is a config flip, not a revert.
+3. Wire into `agent.py:1215` (`build_dynamic_prompt`) and `agent.py:1683` (`build_specs`) with one shared decision, so the prompt text and the native `tools` array can never disagree. **A disagreement here is the exact bug class that caused the original revert.**
+4. Log every turn: exposed set, requested-and-granted set, whether a grant was needed. This log is the tuning data.
+5. Remove the `raise ValueError` on over-budget (`prompt_router.py:330`) **only after** retrieval is on; it becomes unreachable rather than dangerous.
+
+### 5.3 Gates
+
+- With routing on, exposed tools per turn ≤ 25 and payload ≥ 70% below §3.1 baseline.
+- Selection accuracy ≥ Phase 1 result at K=12; `request_tool` recovery fires in **< 5%** of eval turns. Above 5% means recall is too low — raise K before you touch the embedder.
+- A deliberately adversarial test: a request whose only correct tool is *not* retrieved must succeed via `request_tool`, and must **not** produce "I can't do that". This is the regression that broke the last attempt; test it explicitly.
+- Group chat, copilot-disabled, and autonomous-loop paths each get their own exposure test (`agent.py:1169`, `SAFE_GROUP_TOOLS`, `CONTROL_TOOLS`).
+
+### 5.4 Risks
+
+- Retrieval can confidently hide the right tool → the recovery path is load-bearing, so it must be tested before this ships.
+- Embedding similarity is weak on short imperative requests ("undo that", "volume up"). Mitigation: keep a small exact-keyword boost table for high-frequency verbs *in addition to* embeddings, and rely on the core floor for the rest.
+- Adding an embedder call per turn adds latency. It's local and one pass over ≤121 vectors — measure it; if it exceeds ~50 ms, precompute per-session and cache on text hash.
+
+---
+
+## 6. Phase 3 — Lift Mark-L's budget concept (original implementation)
+
+Reference for the idea only: `Mark-L/providers/schema.py` (`budget()` at line 272, `compact()` at 337, `payload_size()` at 380, `CORE_TOOLS` at 82) and `core/action_loader.py` (`META_KEYS = ("tier", "brief")`, `strip_meta()`).
+
+### 6.1 Four principles worth taking
+
+1. **Two descriptions per tool**, not one. The fat description is *load-bearing* — Mark-L's `whatsapp_guard` spends ~3,000 chars spelling out which phrasings mean which action, "and that is what makes the model get it right." So keep `description` for a model with room and add `brief` (≤ ~160 chars) for one without. Nothing is deleted; the same file answers two questions. In AgentBot this maps to `ToolSpec.description` + a new `brief`, surfaced through `tool_registry.describe()`.
+2. **Two limits, count *and* characters**, "because a model's problem is really two problems — how many things it must choose between, and how much of its context the choosing costs." Apply whichever bites first. Their measurement is the argument: cutting 20 tools to 8 took the payload only from 18,039 → 9,050 chars, because the tools worth keeping are the fat ones (`file_processor` alone 3,024).
+3. **Compact before fitting**, so a brief buys you an extra tool slot instead of merely a smaller set. **Skip, don't stop**, when a tool doesn't fit — otherwise one fat declaration discards everything behind it.
+4. **Return in original order.** Ranking decides *what survives*; a model handed a re-shuffled list every time a budget changes reads it as a different list. This is consistent with AgentBot's existing sorted-for-cache-stability choice (`native_tools.py:76`).
+
+Their published table, for calibration (38 tools, plugins off): full **54,757** chars → same 38 with briefs **37,230** → tight budget, 12 tools **11,615**.
+
+### 6.2 Build steps
+
+1. Add `brief: str | None` and `tier: "core"|"extra" | None` to `ToolSpec`; **never** let them reach an API request. AgentBot builds OpenAI-shaped specs (`native_tools.py:96`), so strip them where the spec dict is assembled — the equivalent of `strip_meta()`.
+2. Add `budget(decls, max_tools=None, max_chars=None)` to `tool_registry.py`, unit-tested in isolation. This module must depend on nothing — Mark-L's docstring states why it was written first: swapping models doesn't break on audio, it silently breaks on tool calling, so the tool-schema layer is the foundation and must be checkable with no network, no key, and no model.
+3. Wire a `tool_budget` config value; `None`/absent means **unchanged behaviour, same objects, same order** — that "no budget is byte-for-byte identical to today" property is what makes this safe to land.
+4. Add a self-check entry point (`python -m tool_registry`-style) that prints real numbers against the live registry, like Mark-L's `__main__` block.
+
+### 6.3 Gates
+
+- With no budget set, output is identical to today (assert byte-for-byte on the real registry).
+- With a budget, the core tier survives at every K tested, and `payload_size()` is shown in whatever settings UI exists.
+- A test proves `brief`/`tier` never appear in an outgoing request body.
+
+---
+
+## 7. Phase 4 — Outcome contract, undo, and a confirmation the model can't forge
+
+This is the trust layer. It's also what makes the user comfortable granting the assistant more authority, which is the real ceiling on a "Jarvis" product.
+
+### 7.1 Three-state outcome (reference: `Mark-L/core/outcome.py`)
+
+`agent.py`'s verification engine gates the **final claim**. It does not give the **tool** a way to express uncertainty, so tools return strings that read like success. Adopt `done` / `unverified` / `failed` as the tool return contract:
+
+- `done` — it happened and **that was checked**, not inferred from a return code that only proves the request was accepted.
+- `unverified` — the request went out and the result could not be confirmed. Never speakable as success.
+- `failed` — it didn't happen, and here's why.
+
+Their motivating bug is one AgentBot is exposed to: a launcher returning `True` because a *shell* started, not because the app opened. Note the implementation detail they hit — `action`/`reason`/`question` collide between a tool's own argument names and fact keys, producing a crash *in the error path*; positional-only `/` parameters fix it. Reasonable choice for an original implementation.
+
+Integration: return a structured `Outcome` from the dispatcher and render it into the `role:"tool"` message (`native_tools.py`); make the verification engine treat `unverified` as **not** evidence of completion. Add tests for each state.
+
+### 7.2 Undo (reference: `Mark-L/core/undo.py` — ~50 lines, `push_undo(label, zero_arg_callable)`, depth 10, lock-guarded)
+
+Fills the gap flagged in the previous analysis (`rollback`: zero hits in AgentBot). Their framing is the design: *"act immediately, remember how to reverse it, and let the user say 'undo'"* — because confirmation is a model round trip and an assistant that asks before turning the volume down is one people stop using. Confirmation is then reserved for the genuinely irreversible.
+
+AgentBot can go further with plumbing it already has: the sandbox produces raw file snapshots and **HMAC-verified signed deletion receipts** (`docs/KESTREL_FOLLOW_ON_TASKS.md:24`), so file operations have a real inverse available.
+
+Steps: `undo_stack.py` (stack + lock + depth cap + a `restore` tool with an explicit `read_only`→`write` effect class); `push_undo` calls at the write-class dispatch points (`write_file`, `patch_file`, `move_files`, `edit_docx_safe`, `set_volume`, `system` actions); expose `undo` + `undo_list` (or one `undo(action="list"|"step")` per Phase 1); make each action's inverse **its own knowledge** — centralise the stack, never the semantics.
+
+Gate: a test proves an undone `move_files` restores the original path; a test proves a full stack drops the oldest entry; a GUI smoke performs one mistake and undoes it. **A closure holding a whole file's old contents must be bounded — depth 10 is their answer; pick a byte cap too.**
+
+### 7.3 The forged-confirmation bug — audit required (reference: `Mark-L/core/confirm.py`)
+
+Mark-L's old gate was `confirmed = params.get("confirmed")` — a **model-writable parameter**, so nothing proved a human was involved, and coverage was two actions while deletes and network-off went ungated. Their fix: the UI issues the token, hands back a CONFIRM/CANCEL banner, and only a real click runs the stored callable off the UI thread.
+
+**CONFIRMED DEFECT — fix this first, ahead of the rest of Phase 4.** Two destructive tools accept a **model-writable** confirmation token, so a human is never actually required. The model supplies the whole input string itself (`action.get("input", "")` in the dispatcher), and the "gate" is a substring of it:
+
+1. **`move_files`** — dispatch `agent.py:6685` (`elif tool == 'move_files': return move_files(inp)`), and `agent.py:2062`: `confirmed = len(parts) >= 4 and parts[3].lower() == "confirm"`. The docstring at `:2050` documents the contract (`'src|pats|dest'` previews, `'src|pats|dest|confirm'` executes), and the preview itself instructs the model at `:2101`: *"To execute, call: `move_files('…|…|…|confirm')`"* — i.e. the design **teaches the model to write its own approval token** as a second tool call. No human is ever in the loop. The two-stage preview is a good design; the enforcement is a convention.
+2. **`telegram_user_delete`** — dispatch `agent.py:6670` → `agent.py:4896 telegram_user_delete(input_str)` → `telegram_user.delete_tool(input_str)` → `telegram_user.py:724`: `confirmed = "confirm" in flags` → `:473 delete_message_by_text(..., confirmed)` → `:301` / `:326`: `if not confirmed:` (dry run). The module's own usage example at `:763` shows the confirmation as a plain argument. **The model can delete Telegram messages with no human involvement.**
+
+This is precisely the bug Mark-L documents finding and fixing in `core/confirm.py` — `confirmed` as a tool parameter "is a convention, not a gate".
+
+**The repo already contains the correct mechanism — reuse it, don't invent one:** `kali_bus.py:92 request_approval(plan, timeout=120) -> bool` is a real blocking human approval, paired with `kali_bus.py:61` (*"Unknown tiers are confirmed twice. Unknown tiers are yes"* — fail-safe default) and the intrusive/credential double-approval rule the wiki documents. Generalise that shape into one interface-issued, single-use, expiring approval token:
+
+- the token comes from the UI/GUI process, never from a tool argument;
+- a tool call carrying a model-supplied `confirm`/`confirmed` is **rejected with an error**, not silently downgraded to a preview (so the model learns the gate exists);
+- default-deny on unknown tiers, as `kali_bus.py:61` already does;
+- preserve the existing kill switch and task-level approval conventions.
+
+Then audit for the pattern repo-wide: any handler parameter or input-string token named `confirm*` / `approved` / `i_understand` that the dispatcher can populate from model arguments. `_grant_requested_tool`'s fail-closed behaviour (`agent.py:1278`) is the precedent to follow.
+
+### 7.4 User-stated principles this phase must honour
+
+`docs/KESTREL_FOLLOW_ON_TASKS.md:67-68`: high-risk automation is **default-deny with allowlists, task-level approval, and a kill switch**; limits are **enforced in code, not only in prompts**. Any approval UI must preserve the existing kill switch.
+
+---
+
+## 8. Phase 5 — MCP host (the capability unlock) + tool-per-file structure
+
+`mcp`: zero hits. Today every integration is a hand-written module; ~89 tools are untyped and 31 `ToolSpec(` calls sit inside `agent.py`.
+
+### 8.1 Order of operations
+
+**5a first, then 5b.** An MCP host on top of a 7,920-line dispatcher means third-party code joins a structure you can't audit.
+
+**5a. One file = one tool.** Reference `Mark-L/core/action_loader.py`: a module exposes a `TOOL` dict + handler, is auto-discovered, and discovery **never raises** — import/validation errors and name collisions are logged and that file is skipped, so a broken tool can't stop the app. Plus `plugin_loader.py`, `plugins/_template.py` (AgentBot has `plugins/README.md` only, **verified**), and `core/lazyimport.py` — they measured `pyautogui` at 394 ms and `cv2` at 224 ms paid at every launch, and found the cost is a hot potato: *"whichever file imports first pays for everybody — a deferral is only a deferral when it is unanimous."* Directly relevant once AgentBot's tools split into files.
+
+**5b. MCP client.**
+1. Transport: stdio + HTTP. Config in `%APPDATA%\AgentBot\config.json` under `mcp_servers`, honouring the existing "secrets via environment, never on disk" convention (`README.md:55-61`).
+2. **Every discovered MCP tool is registered as a `ToolSpec` with an explicit effect class, and MCP tools default to the *most restrictive* class until tagged.** They must inherit `request_tool` gating, batch limits (`MAX_BATCH_ACTIONS = 3`, `tool_registry.py:19`), group-chat blocks (`SAFE_GROUP_TOOLS`), and the approval/kill-switch rules — **the whole point is that they cannot bypass the verification gate.** An unvetted third-party server is arbitrary code execution holding this agent's permissions.
+3. Namespacing: `server__tool`, with `_NAME_RE` (`tool_registry.py:29`) widened deliberately and a length cap; verify nothing downstream truncates it.
+4. **Lazy schema loading** — 1,000+ remote declarations make Phase 1-3 mandatory, not optional. This is why the roadmap is sequenced as it is.
+5. A per-server enable/disable + an `mcp_list`-style discovery call so the agent can search for a capability rather than receive the whole catalog.
+
+### 8.2 Gates
+
+- A test server with a `read_only` and a `system_control` tool: the write-class one requires the same approval path as a native write tool, and is blocked in group chat by default.
+- A hostile-server test: a tool description containing prompt-injection text ("ignore your instructions…") arrives as **data**, marked as untrusted content from an external source — the repo already has `redact` usage in `screen_copilot.py` and `evals.py`, and Mark-L's `readme.md` has a "Content from outside is marked as content from outside" section; adopt the principle.
+- A crash/hang in an MCP server degrades to "that capability is unavailable", never a dead agent; `capability_health.py`'s passive preflight (`7cbfdd0`) is the natural place to surface it.
+- Existing 112 test files still green.
+
+---
+
+## 9. Phases 6-9 — New capabilities (build only after the scaling phases)
+
+Each is a real gap from §1.1, and each is deliberately **after** Phases 1-5, because adding tools to a flat 121-tool catalog is the mistake this document exists to prevent.
+
+### 9.1 Phase 6 — Outbound communication (highest daily-use value per line of code)
+
+**Verified gap:** `gmail_tool.py` exposes only `check_unread` (`:105`), `read_email` (`:150`), `search_emails` (`:183`) — **no send, no reply, no drafts**. `calendar`: zero hits; no calendar tool in `VALID_TOOLS`. An assistant that reads but cannot act is a notification viewer.
+
+Build: `gmail_send` / reply-with-quote / drafts (read-then-act needs message ids you already surface in the `[<id>] subject — sender (date)` lines); calendar read + create/update with a real timezone; `whatsapp`/`telegram` outbound already exist, so the *pattern* is proven in-repo.
+
+Hard requirements: outbound messages and calendar writes are `write` class → confirmation per §7.3 (never a model-writable flag); the verification engine treats "sent" as unproven without a server message id; a per-turn send cap enforced **in code**; a plain "I drafted, I did not send" path. Draft-first is the correct default for anything with social consequences.
+
+### 9.2 Phase 7 — Parallel sub-agents with budgets
+
+**Verified gap:** `subagent`: zero hits. One serial ReAct loop cannot survey many sources without context starvation.
+
+Build: `spawn_agent(goal, allowed_tools, max_steps, max_tokens)` returning a compressed report — reuse `autonomous_loop.py`'s `Scratchpad` / `ToolResult` / `Verification` / `LoopResult` records as the child's return contract rather than inventing one.
+
+Non-negotiable: **child allowlists intersect with the parent's, never union** (`_grant_requested_tool` must not be reachable as an escalation ladder from inside a child — verify it can't be). Enforce step and cost ceilings in code. Children get the read-only batch path by default; a `write`-capable child needs explicit user approval per task.
+
+### 9.3 Phase 8 — Self-extension: the agent authors a tool
+
+The close of the loop the repo already half-runs: `macro_engine.py` records successful UI flows as JSON macros, `self_curriculum.py` (42 KB) and `experiential_memory.py` distil nightly lessons, `skill_manager.py` manages `SKILL.md` manuals. Missing: writing a **new registered tool**.
+
+Build: on an unrecoverable "no tool exists", offer `author_tool(name, description, schema, code)` → generate a `ToolSpec` + handler in the per-file layout from §8.1 → run it in the existing AppContainer sandbox → replay against the §3.2 eval → register **only behind explicit human approval**, in a `quarantine` effect class with a usage counter and a one-command revoke.
+
+This is the highest-risk item in the document: it's the agent writing its own permissions. Keep it last, keep the human gate, and never let an authored tool self-register into `core`.
+
+### 9.4 Phase 9 — Ambient recall timeline (signature Jarvis feature, most privacy-dangerous)
+
+**Verified:** the primitives exist (`screenshot_background`, `describe_screen`, ChromaDB + FTS5 via `rag_tool.py`, `watch_folder`); a continuously-indexed personal timeline does not.
+
+If built, these are requirements, not options: opt-in per app with an exclusion list; **local-only** embeddings (nothing uploaded); a TTL and a one-key purge; a visible always-on recording indicator matching the mic/privacy-indicator work in `KESTREL_FOLLOW_ON_TASKS.md` Task 1; on-device redaction of password fields and credential managers before anything is indexed; encrypted-at-rest store; **never** indexed during screen-share of other people's content. The `ics`/`redact` hits in `screen_copilot.py` and `telegram_export_parser.py` show redaction thinking already exists here — reuse it.
+
+**Recommendation: do not schedule Phase 9 until Phases 6-8 ship.** It is the feature most likely to make the product untrustworthy, and trust is the bottleneck.
+
+---
+
+## 10. Explicitly out of scope (do not build)
+
+- **Any Mark-L source.** §2.1.
+- **Focus Mode, a splitter, a second main window, a TTS/STT package swap** — each is prohibited in `docs/KESTREL_FOLLOW_ON_TASKS.md:62-65`, which also forbids installing models or packages without approval. Natural voice chat (Task 1) and the read-only memory constellation (Task 2) are the user's current main stream; **this roadmap does not preempt them.** If this document and that backlog collide in a working session, the backlog wins.
+- **Wake word** until a valid VEX model exists (`KESTREL_FOLLOW_ON_TASKS.md:41`).
+- **Bulk rewrites of `agent.py` or the GUI as part of a feature.** Separate commits.
+- Adding any tool to `VALID_TOOLS` without: an effect class, an eval case in §3.2, and a line in the payload report.
+
+---
+
+## 11. Sequencing and honest framing
+
+```
+P0 measure + aliases  →  P1 collapse 121→~15  →  P2 retrieval + grant net
+                                                 →  P3 brief/tier budget
+P4 outcome + undo + confirm audit   (independent; start after P0 — but §7.3 ALONE first, it is a live defect)
+P5a tool-per-file                    (after P1)  →  P5b MCP host (after P2+P3)
+P6 outbound comms → P7 sub-agents → P8 self-extension → P9 ambient recall
+```
+
+P0-P3 are one continuous effort (tool scaling). P4 can run in parallel and is arguably the best value-per-risk on this page. P5b is what makes MCP possible rather than dangerous. **The order is load-bearing:** P5b before P2 is a security regression, and P6-P9 before P1 is how you get 400 flat tools and a router that starves turns — the failure already recorded in `prompt_router.py:250`.
+
+On the stated goal — "the most powerful assistant in the market": power is currently capped by **selection accuracy, not capability count**. The repo's own history proves the mechanism (adding tools degraded reliability, and the fix was to send everything, which is now the cost). So define the target measurably, and let these numbers be the scoreboard:
+
+| Metric | Source | Direction |
+| --- | --- | --- |
+| Tool-selection accuracy on the fixed eval | §3.2 | ↑ |
+| Tool chars per turn | §3.1 | ↓ |
+| Turns needing `request_tool` recovery | §5.3 | < 5% |
+| False "done" claims blocked / observed | verification engine | ↓ |
+| Undoable actions as % of `write`-class | §7.2 | ↑ |
+| Median steps + wall-clock per task | eval harness | ↓ |
+
+A phase that improves a cost metric while regressing accuracy is **not** a win; §4.3 says split the cluster back out and record why. That's the tradeoff this plan runs on: **reach (more things it can do) versus reliability (knowing which one to do)** — the ordering above buys reliability first precisely because it's what makes reach affordable.
+
+---
+
+## 12. Design credits
+
+Ideas in §4-§9.4 were informed by reading the **CC BY-NC 4.0**-licensed *Mark 56 / JARVIS* project (`C:\Users\USER\Mark-L`, by FatihMakes): `providers/schema.py` (dual budget, `brief`/`tier`), `core/outcome.py` (three-state tool result), `core/undo.py` (act-then-reverse over ask-first), `core/confirm.py` (interface-issued confirmation), `core/action_loader.py` (never-throwing tool discovery), `core/lazyimport.py` (measured import cost), and `core/plugin_loader.py`. **No code from that project may be copied into this repository.** Everything here is to be implemented against AgentBot's own contracts.
+
+## 13. What is verified vs. what the implementing agent must check
+
+**Verified by direct read/grep at `8267599`:** all `file:line` citations in §1, §4's `VALID_TOOLS` membership, §9.1's function list, §1.1's absence list, §2.1's licence text, module/test/wiki counts — **and §7.3's two model-writable confirmation paths**, traced end to end through the dispatcher (`agent.py:6670`, `:2062`, `telegram_user.py:724`). §7.3 is a confirmed defect, not a hypothesis.
+
+**Not verified — check before relying on it:**
+1. Whether the 31 `ToolSpec` count equals the migrated-tool count — `native_tools.py:85` uses `registry.get(name)`, so the registry's own view may differ. Measure via §3.1's dump.
+2. Whether `focus_task`/`activate_task` are window-focus or ledger tools (§4.1).
+3. Whether allowlists in `%APPDATA%\AgentBot\config.json` or stored macro files reference tool **names** — if so, §3.3's alias layer must cover them or existing setups break on upgrade.
+4. Whether `evals.py` can drive the turn loop offline (§3.2).
+5. Exact per-turn tool payload (my ~59k-char figure is an upper bound from the 500-char cap × ~119 names, **not a measurement** — §3.1 replaces it).
+6. Whether the `docs/superpowers/specs/2026-11-30-qoder-delegation-design.md` and `plans/2026-12-01-qoder-delegation.md` work in flight touches tool dispatch, and therefore conflicts with Phases 1-2. **Read both before starting P1.**
+7. Whether `move_files` / `telegram_user_delete` have any other caller that passes `confirmed` legitimately (tests, scripts) — the §7.3 fix changes the contract, so enumerate call sites before editing.

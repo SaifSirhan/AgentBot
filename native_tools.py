@@ -106,7 +106,8 @@ def build_specs(names: Iterable[str], registry: Any = None,
 
 def actions_from_tool_calls(message: dict, *, valid_names: Iterable[str],
                             allowed: Iterable[str],
-                            object_input_tools: Iterable[str] = ()) -> tuple:
+                            object_input_tools: Iterable[str] = (),
+                            aliases: dict | None = None) -> tuple:
     """Native `tool_calls` -> the action dicts the dispatcher already accepts.
 
     Returns (actions, errors). A tool name is checked against both the global
@@ -127,6 +128,8 @@ def actions_from_tool_calls(message: dict, *, valid_names: Iterable[str],
     for call in calls:
         function = (call or {}).get("function") or {}
         name = str(function.get("name") or "").strip()
+        if name and aliases:
+            name = aliases.get(name, name)
         raw = function.get("arguments")
         if not name:
             errors.append("ERROR: a tool call arrived with no name.")

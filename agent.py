@@ -38,12 +38,15 @@ import kali_bridge
 import kali_bus
 import sprite_bus
 from tool_registry import (
+    ALIASES,
     InputValidationError,
     MAX_BATCH_ACTIONS,
     BATCH_PARALLEL,
     ToolRegistry,
     ToolSpec,
     batch_execution_mode,
+    resolve_alias,
+    resolve_alias_target,
 )
 from uia_control import uia_click, uia_dump_tree, uia_type
 import screen
@@ -1307,9 +1310,17 @@ def _closest_tool_name(name):
     return matches[0] if matches else None
 
 
+def _canonical_tool(name):
+    """Resolve a historical alias and note it, so old names stay visible."""
+    canonical = resolve_alias(name)
+    if canonical != name:
+        print(f"[alias] {name} -> {canonical}", file=sys.stderr)
+    return canonical
+
+
 def _grant_requested_tool(name):
     """Add one valid tool to the current turn allowlist. Fail closed."""
-    name = str(name).strip()
+    name = _canonical_tool(str(name).strip())
     if name in ("chat", "done"):
         return False, f"Cannot add unknown tool '{name}'."
     if name not in VALID_TOOLS:
@@ -1586,6 +1597,30 @@ def _normalize_action(raw_action):
     return action
 
 
+def _guard_identity(action):
+    """Return (canonical tool, action-bearing payload) for one guard key.
+
+    A domain tool bundles several actions, and the payloads of two of them can
+    be the same string. Keying the guard on the tool name and raw input alone
+    would let `files(read)` and `files(write)` count as each other's repeat,
+    so the resolved action has to travel inside the payload.
+    """
+    name, payload = resolve_alias_target(action.get("tool"),
+                                         action.get("input", ""))
+    if not isinstance(payload, dict):
+        declared = action.get("action")
+        if isinstance(declared, str) and declared.strip():
+            payload = {"action": declared.strip(), "input": payload}
+    return name, payload
+
+
+def _batch_guard_key(actions):
+    """Guard key for a whole batch; JSON so the step log stays readable."""
+    return json.dumps(
+        [[name, payload] for name, payload in map(_guard_identity, actions)],
+        sort_keys=True, ensure_ascii=False)
+
+
 def _validate_parsed_batch(items):
     """Validate every action in a top-level JSON array, all or nothing."""
     batch = []
@@ -1726,7 +1761,7 @@ def _native_action(user_request, native_context, transcript, max_retries=2):
 
         actions, rejects = native_tools.actions_from_tool_calls(
             message, valid_names=VALID_TOOLS, allowed=allowed,
-            object_input_tools=OBJECT_INPUT_TOOLS)
+            object_input_tools=OBJECT_INPUT_TOOLS, aliases=ALIASES)
         if rejects:
             print(f"\n[Native call rejected] {rejects[0]}")
             messages.append({"role": "assistant",
@@ -2154,6 +2189,40 @@ def move_files(input_str):
     if failed:
         result += f"\nFailed: {len(failed)}\n" + "\n".join(failed[:5])
     return result
+
+
+def _agent_facing_preview(text):
+    """Point the model at 'execute' (which asks the user), not 'confirm'."""
+    if "|confirm" not in text:
+        return text
+    return (text.replace("|confirm", "|execute")
+            + "\n(The user will be asked to approve before this happens.)")
+
+
+def move_files_tool(input_str):
+    """Model-facing move_files. A tool call cannot approve itself (roadmap 7.3).
+
+    'confirm' is the raw executor's trust token and is rejected here so no
+    model-written string can authorise a move; 'execute' asks the desktop and
+    moves only on an explicit human yes.
+    """
+    parts = [p.strip() for p in (input_str or "").split("|")]
+    tokens = [p.lower() for p in parts]
+    if "confirm" in tokens:
+        return ("ERROR: 'confirm' from a tool call is not user approval; nothing "
+                "was moved. To request execution, call move_files("
+                "'source|pats|dest|execute'); the user will be asked to approve.")
+    if "execute" not in tokens:
+        return _agent_facing_preview(move_files(input_str))
+    clean = [p for p in parts if p.lower() != "execute"]
+    if len(clean) < 3:
+        return "ERROR: move_files needs 'source|pat1,pat2|dest' plus 'execute'."
+    objective = (f"Move files matching '{clean[1]}' from '{clean[0]}' "
+                 f"to '{clean[2]}'")
+    if not kali_bus.request_action_approval(
+            objective, [["move", clean[0], clean[1], clean[2]]], kind="files"):
+        return "Move was not approved; nothing moved."
+    return move_files("|".join(clean) + "|confirm")
 
 def write_file(filename, content, folder=None):
     try:
@@ -2877,8 +2946,13 @@ def sleep_pc():
 
 
 def shutdown_pc(input_str):
-    if input_str.strip().lower() != "confirm":
-        return "ERROR: shutdown_pc requires the exact input 'confirm'."
+    if "confirm" in (input_str or "").lower():
+        return ("ERROR: 'confirm' from a tool call is not user approval; the PC "
+                "was not shut down. Call shutdown_pc again and the user will be "
+                "asked to approve.")
+    if not kali_bus.request_action_approval(
+            "Shut down the PC", [["shutdown"]], kind="system"):
+        return "Shutdown was not approved; the PC is still running."
     try:
         subprocess.Popen("shutdown /s /t 10", shell=True)
         return "Shutting down in 10 seconds."
@@ -2887,8 +2961,13 @@ def shutdown_pc(input_str):
 
 
 def restart_pc(input_str):
-    if input_str.strip().lower() != "confirm":
-        return "ERROR: restart_pc requires the exact input 'confirm'."
+    if "confirm" in (input_str or "").lower():
+        return ("ERROR: 'confirm' from a tool call is not user approval; the PC "
+                "was not restarted. Call restart_pc again and the user will be "
+                "asked to approve.")
+    if not kali_bus.request_action_approval(
+            "Restart the PC", [["restart"]], kind="system"):
+        return "Restart was not approved; the PC is still running."
     try:
         subprocess.Popen("shutdown /r /t 10", shell=True)
         return "Restarting in 10 seconds."
@@ -4926,13 +5005,33 @@ def telegram_user_send(input_str):
 
 
 def telegram_user_delete(input_str):
-    """Delete a Telegram message by matching its text. Format: 'Contact|text' or 'Contact|text|all'."""
+    """Delete a Telegram message by matching its text. Format: 'Contact|text' or 'Contact|text|all'.
+
+    Model-facing (roadmap 7.3): 'confirm' from a tool call is rejected, and the
+    delete runs only after the desktop shows the user an approval dialog.
+    """
     refusal = _owner_only_refusal()
     if refusal:
         return refusal
+    parts = [p.strip() for p in (input_str or "").split("|")]
+    tokens = [p.lower() for p in parts]
+    if "confirm" in tokens:
+        return ("ERROR: 'confirm' from a tool call is not user approval; nothing "
+                "was deleted. To request deletion, call telegram_user_delete("
+                "'Contact|text|execute'); the user will be asked to approve.")
     try:
         import telegram_user
-        return telegram_user.delete_tool(input_str)
+        if "execute" not in tokens:
+            return _agent_facing_preview(telegram_user.delete_tool(input_str))
+        clean = [p for p in parts if p.lower() != "execute"]
+        if len(clean) < 2:
+            return "ERROR: telegram_user_delete needs 'Contact|text' plus 'execute'."
+        objective = (f"Delete Telegram message(s) matching '{clean[1]}' "
+                     f"in '{clean[0]}'")
+        if not kali_bus.request_action_approval(
+                objective, [["delete", clean[0], clean[1]]], kind="telegram"):
+            return "Deletion was not approved; nothing was deleted."
+        return telegram_user.delete_tool("|".join(clean) + "|confirm")
     except Exception as e:
         return f"ERROR: telegram_user_delete failed: {e}"
 
@@ -6745,7 +6844,7 @@ OBJECT_INPUT_TOOLS = frozenset({
 
 
 def _execute_tool_impl(action):
-    tool = action.get('tool')
+    tool = _canonical_tool(action.get('tool'))
     inp = action.get('input', '')
     if tool == "delegate_to_qoder" and not inp:
         inp = action.get('prompt', '')
@@ -6934,7 +7033,7 @@ def _execute_tool_impl(action):
     elif tool == 'hardware_scan':          return hardware_scan()
     elif tool == 'recommend_models':       return recommend_models()
     elif tool == 'find_files':             return find_files(inp)
-    elif tool == 'move_files':             return move_files(inp)
+    elif tool == 'move_files':             return move_files_tool(inp)
     elif tool == 'scan_file':              return security_tools.scan_file(inp)
     elif tool == 'scan_process':           return security_tools.scan_process(inp)
     elif tool == 'quarantine_file':        return security_tools.quarantine_file(inp)
@@ -6962,8 +7061,7 @@ def run_read_only_batch(actions):
     Returns (ordered_results, rejection). Unregistered tools and oversized
     batches are rejected before anything runs.
     """
-    mode, rejection = batch_execution_mode(
-        [action.get('tool') for action in actions], TOOL_REGISTRY)
+    mode, rejection = batch_execution_mode(actions, TOOL_REGISTRY)
     if rejection:
         return [], rejection
     results = []
@@ -7235,7 +7333,7 @@ def _autonomous_native_reply(messages):
     actions, rejects = native_tools.actions_from_tool_calls(
         message, valid_names=VALID_TOOLS | extras,
         allowed=allowed | extras,
-        object_input_tools=OBJECT_INPUT_TOOLS)
+        object_input_tools=OBJECT_INPUT_TOOLS, aliases=ALIASES)
     if rejects:
         print(f"\n[Autonomous native call rejected] {rejects[0]}")
         return None
@@ -7810,14 +7908,15 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
             _raise_if_stopped(stop_event)
             qtool = qa.get('tool')
             qinp = qa.get('input', '')
-            if loop_guard.check(qtool, qinp) == GuardVerdict.BLOCK:
+            qname, qpayload = _guard_identity(qa)
+            if loop_guard.check(qname, qpayload) == GuardVerdict.BLOCK:
                 if _guard_block(qtool):
                     return False
                 continue
             try:
                 qout = execute_tool(qa)
                 _raise_if_stopped(stop_event)
-                loop_guard.record(qtool, qinp, qout)
+                loop_guard.record(qname, qpayload, qout)
                 if qtool != 'chat':
                     tool_executions_this_turn.append((qtool, qinp, qout))
                 print(f"\n{qout}")
@@ -7826,7 +7925,7 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
                 raise
             except Exception as e:
                 _raise_if_stopped(stop_event)
-                loop_guard.record(qtool, qinp, f"ERROR: {e}")
+                loop_guard.record(qname, qpayload, f"ERROR: {e}")
                 step_log.append(f"Action: {qtool}({qinp}) -> ERROR: {e}")
         _raise_if_stopped(stop_event)
         return True
@@ -7922,9 +8021,7 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
             break
 
         if isinstance(action, list):
-            batch_key = json.dumps(
-                [[item.get('tool'), item.get('input', '')] for item in action],
-                sort_keys=True, ensure_ascii=False)
+            batch_key = _batch_guard_key(action)
             if loop_guard.check('batch', batch_key) == GuardVerdict.BLOCK:
                 if _guard_block("the same tool batch"):
                     break
@@ -7965,18 +8062,20 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
             step_log.append(f"Done: {inp}")
             break
 
+        guard_name, guard_payload = _guard_identity(action)
+
         if tool == 'request_tool':
             _raise_if_stopped(stop_event)
             granted_last, message = _grant_requested_tool(inp)
             _raise_if_stopped(stop_event)
-            loop_guard.record(tool, inp, message)
+            loop_guard.record(guard_name, guard_payload, message)
             if granted_last:
                 work_steps -= 1
             print(f"\n[Tool request] {message}")
             step_log.append("System: " + message)
             continue
 
-        if loop_guard.check(tool, inp) == GuardVerdict.BLOCK:
+        if loop_guard.check(guard_name, guard_payload) == GuardVerdict.BLOCK:
             if _guard_block(tool):
                 break
             continue
@@ -7986,7 +8085,7 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
             _raise_if_stopped(stop_event)
             output = execute_tool(action)
             _raise_if_stopped(stop_event)
-            loop_guard.record(tool, inp, output)
+            loop_guard.record(guard_name, guard_payload, output)
             tool_executions_this_turn.append((tool, inp, output))
             print(f"\n{output}")
             step_log.append(f"Action: {tool}({inp}) -> Result: {output}")
@@ -8024,7 +8123,7 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
             _raise_if_stopped(stop_event)
             output = execute_tool(action)
             _raise_if_stopped(stop_event)
-            loop_guard.record(tool, inp, output)
+            loop_guard.record(guard_name, guard_payload, output)
             if not _run_queued(action):
                 break
             _raise_if_stopped(stop_event)
@@ -8039,7 +8138,7 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
         _raise_if_stopped(stop_event)
         output = execute_tool(action)
         _raise_if_stopped(stop_event)
-        loop_guard.record(tool, inp, output)
+        loop_guard.record(guard_name, guard_payload, output)
         tool_executions_this_turn.append((tool, inp, output))
         print(f"\n{output}")
         step_log.append(f"Action: {tool}({inp}) -> Result: {output}")
