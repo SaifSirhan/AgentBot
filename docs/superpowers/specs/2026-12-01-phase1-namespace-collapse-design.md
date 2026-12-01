@@ -660,8 +660,10 @@ commit or push without a new explicit ask.
 ## 14. Still open
 
 1. Whether to keep the `AgentBot_head` baseline worktree until Phase 1 gates need a clean comparison.
-2. `_normalize_action` narrowing, moved here from step 1 (§6): do it in the commit that registers the
-   first cluster, with the `chat`-echo regression test.
+2. ~~`_normalize_action` narrowing, moved here from step 1 (§6)~~ — **landed in step 2.** A tool-name-less
+   domain payload is now refused with "not a valid tool name" instead of echoing as `chat`, pinned by
+   `test_a_domain_payload_without_a_tool_name_is_not_echoed_as_chat` together with the positive control that
+   the legacy `{"action": "weather"}` spelling still parses.
 3. `batch_execution_mode` looks up the **raw** name, so an aliased tool inside a batch is rejected as
    unregistered and must run alone. Fail-closed and safe, costs only parallelism; revisit when a
    cluster makes alias-in-batch common.
