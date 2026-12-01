@@ -98,20 +98,24 @@ python -m unittest discover -s tests -t tests -p "test_prompt_router.py"
 
 ## Selection eval baseline (roadmap Phase 0)
 
-The fixed tool-selection suite is versioned at
-`evals_suites/selection_v1.json` (60 cases) and is validated by
-`tests/test_eval_suite.py`.
+`evals_suites/selection_v2.json` (60 cases) is the scoreboard; `python -m evals`
+runs it. `evals_suites/selection_v1.json` is frozen as the record of the first
+measurement and scores 0.65, which is a floor rather than a selection rate:
+several v1 cases point at an attachment, an artifact or prior history that a
+selection-only preview does not have, so the model can only ask for them. v2
+keeps v1's tool coverage and rewrites those cases to name their own target.
+`tests/test_eval_suite.py` validates both files and lints v2 for that rule.
 
-Running it needs a configured provider: each case makes one live model call
-and **executes nothing**. Selection-only mode cannot measure steps to
-completion, so that metric is not produced.
+Running either suite needs a configured provider: each case makes one live
+model call and **executes nothing**. Selection-only mode cannot measure steps
+to completion, so that metric is not produced.
 
 ```bash
-python -m evals            # provider from config
+python -m evals            # selection_v2, provider from config
 python -m evals groq       # force a provider by name
 ```
 
-`run_builtin_suite()` installs the suite into the per-user eval store, runs it,
-and records `selection_accuracy`, `wrong_tool_rate`, and `errors` in the run
-JSON. The suite is the fixed scoreboard every later phase must not regress;
-do not edit its cases to make a run pass — add a new versioned suite instead.
+`run_builtin_suite(name=...)` installs the suite into the per-user eval store,
+runs it, and records `selection_accuracy`, `wrong_tool_rate`, and `errors` in
+the run JSON. Do not edit a suite's cases to make a run pass — add a new
+versioned suite instead, and re-run the same version on both sides of a change.
