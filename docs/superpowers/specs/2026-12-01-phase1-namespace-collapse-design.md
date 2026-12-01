@@ -365,16 +365,28 @@ prompts, skill docs, and stored macros rather than live config.
 2. **`screen`** (6 actions, mixed: `read_only` plus one `system_control` and one `write`). Chosen second
    because §4.4 names it the likeliest accuracy regression, it is the clearest demonstration that
    per-action classes preserve read-only batching, and it carries two of the four polling flags.
-3. **`files`** (10 actions, mixed). First real per-action effect exercise and the one that touches the
+3. **Description/schema trimming pass** — inserted 2026-12-01 by §13 decision 11, **and it blocks step 4**.
+   The ≤17,857-char gate is unreachable by renaming: 35,048 chars are in the payload today (`4a7fa32`), so
+   **17,191 must still come off**, and the `screen` collapse — six names into one declaration, the largest
+   per-name saving available — measured **1,156**. The remaining cut is therefore description and schema
+   text, not declarations: shorten `description` strings and drop redundant property boilerplate,
+   re-measured per tool group with the §3.1 dump rather than estimated. It runs now rather than at the end
+   for the same reason it runs at all: the 4,100 static-prompt guard is already red in the project tree
+   (§9.1), so **no further cluster ships until ≥394 chars are bought back**. Constraints on the pass:
+   `native_tools.py`'s 500-char description cap stays; every action in `action_effects` must remain in the
+   schema `action` enum (`ToolSpec.__post_init__` rejects a mapped-but-undeclared action, so trimming the
+   enum is not an available lever); and because a description is a selection signal, the §3.2 eval suite is
+   re-run after the pass — paid provider calls, so that needs its own approval.
+4. **`files`** (10 actions, mixed). First real per-action effect exercise and the one that touches the
    §7.3 approval gate.
-4. **`system`** (12 actions).
-5. `web` (+`read_and_summarize`), `tasks`, `memory`, `telegram`, `gmail`, `media`, `documents`,
+5. **`system`** (12 actions).
+6. `web` (+`read_and_summarize`), `tasks`, `memory`, `telegram`, `gmail`, `media`, `documents`,
    `desktop`, `input_control`, `images`.
-6. **`security_lab`** — collapse the declaration only; the scope check and two-tier approval
+7. **`security_lab`** — collapse the declaration only; the scope check and two-tier approval
    underneath stay byte-identical.
-7. `info`, then `skills` last, with `capability_health`, `execute_python`, `run_command`,
+8. `info`, then `skills` last, with `capability_health`, `execute_python`, `run_command`,
    `sprite_control`, `screen_copilot`, `delegate_to_qoder` kept standalone where §5/§F require it.
-8. Re-run §3.1 payload dump and §3.2 eval suite; update docs in the same change as step 7.
+9. Re-run §3.1 payload dump and §3.2 eval suite; update docs in the same change as step 8.
 
 If a cluster measurably *hurts* selection accuracy, split it back out and record the number — that is
 a valid result per §4.3, not a failure.
@@ -383,6 +395,8 @@ a valid result per §4.3, not a failure.
 
 - Top-level declarations ≤ 20 in the payload dump — the ceiling the user accepted; reaching 19 by
   merging `info` into `web` is explicitly not allowed. Measured target **≤ 17,857 chars** (50% of 35,715).
+  Current **35,048 chars / 114 tools** at `4a7fa32`, so **17,191 chars remain** to cut and step 2's collapse
+  contributed 1,156 of them; the gate is met only by §8 step 3, which is why that step exists.
 - LoopGuard §5.5: every case listed there green, and every pre-existing case in
   `tests/test_loop_guard.py` green without edit — the block thresholds are the safety property this
   phase must not weaken.
@@ -395,7 +409,7 @@ a valid result per §4.3, not a failure.
   commit. A chained sweep's exit code reflects only its last module, so every module's
   `Ran N tests` / `OK` / `FAILED` line is read.
 
-### 9.1 Measured pre-existing failures (re-derived at HEAD `08f0cfc`, 2026-12-01)
+### 9.1 Measured pre-existing failures (re-derived at HEAD `08f0cfc`, 2026-12-01; re-derived again at `4a7fa32`, below)
 
 First attributed against clean **`8267599`**. §14 item 8 flagged that `main` then took three commits which
 touch the very modules these tests import — `854fd63` (alias layer), `f09c1d5` (batch/loop-guard action
@@ -431,6 +445,54 @@ All six trace to one root cause already on record: the local Python sandbox refu
 receipt evidence these tests need. None of them is a tool-registry or batch-path test, so none is
 obscured by the collapse — but each must stay listed until it is actually fixed, which is Phase 4 work
 or a machine repair, not Phase 1 scope.
+
+**Re-derived a third time before the `screen(analyze)` step (HEAD `4a7fa32`, the delegation merge).** The
+19 modules that step touches were each run twice — in the clean `AgentBot_head` worktree detached to
+`4a7fa32` (`scratch/baseline_4a7fa32.txt`, `scratch/baseline_extra6.txt`) and in the working tree
+(`scratch/analyze_step_out.txt`) — and compared **by test name**, not by exit code. Fourteen modules are
+green in both (`test_parallel_batch` 15, `test_verification_read_only` 17, `test_tool_registry` 71,
+`test_loop_guard` 44, `test_goal_verification` 54, `test_os_tools_integration` 17, `test_eval_suite` 26,
+`test_autonomous_integration` 37, `test_prompt_router` 36, `test_sticky_tools` 3, `test_dsml_parse` 3,
+`test_parse_formats` 11, `test_user_model` 29, and `test_screen_cluster` 38 → **42**, the +4 being this
+step's tests). Three of §9.1's four red rows were inside that 19 and stay red with the same names
+(`test_verification_turn` errors=2, `test_verification_adapter` failures=9 errors=1,
+`test_autonomous_task_integration` failures=1); **`test_stop_signal`, `test_execute_python` and
+`test_python_sandbox` were not re-run in this pass**, so their rows carry the `08f0cfc` measurement, not a
+`4a7fa32` one.
+**Two rows are new to the working tree:**
+
+| Module | Clean `4a7fa32` | Working tree | Note |
+| --- | --- | --- | --- |
+| `tests.test_kali_routing` | `Ran 18 tests in 0.203s OK` | `FAILED (failures=1)` — `test_static_prompt_stays_in_budget_and_hides_kali`: `4198.5 not less than 4100` | prompt budget, not routing |
+| `tests.test_skills_integration` | `Ran 27 tests in 1.950s OK` | `FAILED (failures=1)` — `test_progressive_disclosure_prompt_budget`: `4198.5 not less than 4100 : prompt is 16794 chars` | same number, same cause |
+
+Neither is this step's doing, and the attribution was made by reverting rather than by argument: the step's
+edited files were copied aside, `git checkout HEAD --` restored them (HEAD = `4a7fa32`, same tree, same
+memory store) and both tests failed with the identical `4198.5` figure — `FAILED (failures=2)` — before any
+of step 2.5's code was present. The files were restored and re-verified, and both guards were re-run solo at
+`261347e`: `Ran 18 tests ... FAILED (failures=1)` and `Ran 27 tests ... FAILED (failures=1)`, same 4,198.5.
+**So the 4,100 guard is red on `main`, at `4a7fa32` and still at `261347e`.**
+
+**Why a clean-worktree baseline cannot see that red (applies to every future §9.1 re-derivation).** The
+plan prompt injects a `[LEARNED LESSONS]` block, and lesson visibility is **project-path-scoped**:
+`experiential_memory.learned_lessons_block()` reads `memory.list_memories(cwd=…)` and
+`project_scope()` normalises the agent's working directory. The store
+(`C:\Users\USER\AppData\Local\Kestrel\AgentMemory`) holds 21 lessons all scoped to
+`C:\Users\USER\AgentBot` (newest 2026-11-24), which render as a **478-char** block there and as **nothing**
+in `C:\Users\USER\AgentBot_head`:
+
+| Tree at commit | bare prompt | lessons | est tokens | source |
+| --- | --- | --- | --- | --- |
+| worktree `08f0cfc` | 15,868 | 0 | 3,967.0 | measured, `scratch/prompt_no_blocks.py` |
+| project tree `08f0cfc` | 15,868 | 478 | **4,086.5 → green** | computed; corroborated by the step-2 sweep (18 / 27 OK) and by the §10 risk row's original "~4,086 of 4,100" |
+| worktree `4a7fa32` | 16,316 | 0 | 4,079.0 | measured |
+| project tree `4a7fa32` = `261347e` | 16,316 | 478 | **4,198.5 → red** | measured, §9.5 |
+
+Two consequences are now on record: the **delegation merge spent the ~13 tokens of headroom step 2 measured**,
+by adding +448 prompt chars (+1 tool, +489 chars in `docs/reports/tool-payload-2026-12-01.json`), and a
+worktree-derived baseline is silently ~478 chars lighter than the prompt the guards actually run against.
+**Budget guards must therefore be swept in the project tree**; matching the §9.1 table is not sufficient to
+clear them. Buying the 394 chars back is §8 step 3.
 - No test deleted or weakened; every retarget listed in the report.
 - A real GUI smoke of three eval-set requests through `agent_gui_qt.py`. Compile success is not
   evidence.
@@ -493,6 +555,14 @@ phase-end target, and this row is the evidence that name collapse alone will not
 remaining ~94 declarations have to shed ~16,702 chars, while collapsing six of them shed 1,156 — about
 7% of the required reduction. A later step needs description/schema trimming, or the 17,857 target has
 to be renegotiated. Recorded rather than quietly re-based.
+
+**Re-measured twice since, and the prediction held.** The delegation merge (`4a7fa32`) added a tool back:
+**114 declarations / 35,048 chars** (default and group chat), `autonomous_loop` **118 / 36,262** — i.e. the
+merge spent **+489** of the 1,156 the collapse earned, so the phase-end gap widened to **17,191 chars**.
+`261347e` (step 2.5, §9.5) is **character-neutral**: `screen` measures 519 chars in all three scenarios, before
+and after, exactly as §5.2's `catalog_description` reading of the declared class predicts. The same merge is
+what pushed the *static* plan prompt over its guard (§9.1), which is why the trimming step §9.3 asked for is
+now §8 step 3 with a hard 394-char floor instead of a phase-end aspiration.
 
 **Two live defects the GUI smoke caught, neither visible to unit tests.**
 
@@ -582,6 +652,48 @@ which is verified locally.
   swapping HEAD's `evals.py` in alone: `Ran 9 tests ... FAILED (failures=3, errors=6)`, then restored
   with `md5sum -c`.
 
+### 9.5 Step 2.5 — `screen(analyze)` is a capture, not a read (commit `261347e`, 2026-12-01)
+
+§14 item 9 asked for a ruling rather than a refactor; the ruling was **"tighten in its own commit"**, so
+this step is the follow-up commit after the collapse commit, not an amendment of it.
+
+**Change.** `SCREEN_ACTION_EFFECTS["analyze"]` is `system_control` (it was `read_only`) because
+`analyze` and `screenshot` share `_capture_and_describe`: both hide the Kestrel GUI, write a PNG, read it
+back through a vision model and restore the window. The declared cluster `effect_class` stays
+`system_control`, so the registration is unchanged and `catalog_description` (which reads the declared
+class, `tool_registry.py:316-324`) costs zero characters — measured twice rather than inferred: `python
+tools_payload.py` at `4a7fa32` and at `261347e` both report **114 tools / 35,048 chars** with `screen` at
+**519 chars in all three scenarios**. The committed JSON keeps only the newer dump (`commit: 261347e`); the
+older figure is this row.
+
+**The coupling that made this more than one line.** An action's effect class governs two unrelated
+consumers at once: batch mode (`batch_execution_mode` → two `analyze` calls used to run in parallel and
+flap the window) **and** verification eligibility. While `analyze` was `read_only`, its read evidence came
+free from `_actions_for`'s `tool_is_read_only` fallback; reclassifying it removed that fallback, so the
+turn loop would have rejected an honest "I looked at the screen" reply as a fabrication. The fix is an
+explicit `("screen", "analyze"): frozenset({READ_ACTION})` entry in
+`DOMAIN_ACTION_EVIDENCE` (`verification_adapter.py`) — the entry is *load-bearing*, and removing it makes
+smoke leg 4 fail with `verification rejected the claim for screen(analyze)` (negative control run, not
+hypothetical). `("screen", "analyze")` also stays in `FAST_PATH_GUARD_EXEMPT_TOOLS` (`agent.py:6212`),
+which the Stremio flow depends on, and `SCREEN_POLLING_ACTIONS` is untouched, so `analyze` repeats are
+still counted by the guard.
+
+**Tests: 38 → 42 in `tests/test_screen_cluster.py`.** `test_effect_is_resolved_per_action` now asserts
+every capture member is `system_control`; `test_two_captures_never_run_at_once`,
+`test_a_capture_never_batches_as_a_read` and `test_a_retired_capture_name_is_not_a_read_either`
+(`read_screen`, `analyze_screenshot`) pin the batch consequence, alias spellings included;
+`test_the_vision_capture_still_evidences_only_a_read` pins both halves of the coupling. Honest caveat on
+red-first discipline: three of those four were red before the change, but
+`test_two_captures_never_run_at_once` **already passed at `4a7fa32`** (a mixed `read_only` +
+`system_control` pair is sequential for an unrelated reason), so it is a regression pin rather than a
+driven test. Its alias counterpart *was* red, evidenced by `scratch/item3_probe.py` printing
+`retired analyze + read: mode=parallel`.
+
+**Gate.** Four GUI smoke legs (`tests/gui_screen_cluster_smoke.py`, leg 4 new for `analyze`) pass end to
+end against the real desktop: `GUI screen-cluster smoke passed. bridge: [('hide', True), ('show', False)]`.
+The 19-module sweep is in §9.1's third re-derivation; the only deltas were the two prompt-budget guards,
+which reproduce with this step's code reverted.
+
 ## 10. Risks and mitigations
 
 | Risk | Mitigation |
@@ -597,7 +709,7 @@ here**: `grep 4100 tests/` finds it asserted in four places (`test_kali_routing.
 `test_normal_route_stays_within_the_4100_token_budget`, `test_user_model.py:358`), so the +26 chars this
 cluster costs lands inside a real, runnable guard; `agent.MAX_PROMPT_TOKENS` (7,800) is the production wall,
 not the binding limit. All four host modules passed in the step-2 sweep (18 / 27 / 68 / 29 tests), so the
-guard absorbed the +26 chars as measured. Both numbers must be re-measured per cluster, not re-estimated, and name collapse is a **declaration-count** lever, not a character lever. |
+guard absorbed the +26 chars as measured. Both numbers must be re-measured per cluster, not re-estimated, and name collapse is a **declaration-count** lever, not a character lever. **Superseded by measurement at `4a7fa32`: the guard is now red.** `test_kali_routing::test_static_prompt_stays_in_budget_and_hides_kali` and `test_skills_integration::test_progressive_disclosure_prompt_budget` both report **4,198.5 est tokens (16,794 chars)** in the project tree — **98.5 over** — with the tree at `4a7fa32` and my step files reverted, so the overage is inherited from the delegation merge (+448 prompt chars, +1 tool / +489 payload chars), not from a cluster. The step-2 figure this row recorded (~4,086) was real and is now spent. `scratch/prompt_no_blocks.py` is the discriminator: it separates the **478-char project-scoped `[LEARNED LESSONS]` block** (present in `C:\Users\USER\AgentBot`, absent in any worktree) from the prompt the code builds, so a budget claim must say which of the two it measured. Mitigation is §8 step 3, not more renaming. |
 | **Approval bypass** | The §7.3 wrappers remain the only executors; the dispatcher routes the resolved action through them instead of calling raw handlers. A test asserts `files(action="move", input="…|confirm")` is still rejected. |
 | **Big-bang in a 7,994-line file** | One cluster per commit; each step leaves the old name working as an alias. |
 | **Delegation branch collision** | `delegate_to_qoder` and `delegate_task` stay out of the collapse; both branches touch `agent.py`/`native_tools.py`/`prompt_catalog.py`, so the dump is re-measured after the merge. |
@@ -611,7 +723,7 @@ formats for the new enum surface).
 **Scope as landed for step 2:** only the skill manual moved. `grep` for the six retired names across
 `*.md` finds them in the roadmap (the pre-collapse plan of record, left as written) and in this spec, but
 not in `README.md`, `TESTING.md` or `ARCHITECTURE.md` — the collapse strands no user-facing doc. Those
-three files stay on this list for §8 step 8, where the phase-end numbers (declaration count, router
+three files stay on this list for §8 step 9, where the phase-end numbers (declaration count, router
 behaviour) are what actually need restating.
 
 ## 12. Out of scope, restated
@@ -662,6 +774,29 @@ commit or push without a new explicit ask.
 8. **A cluster ships with a live GUI smoke, not a compile check** (step 2 ruling, confirmed by
    outcome). Two of the three defects in §9.3 were invisible to every unit test in the tree; the smoke
    is now the step gate, and its own premises were corrected twice by running it.
+9. **`screen(analyze)` is retightened in its own commit, not folded into the collapse** (ruled
+   2026-12-01, answering §14 item 9). Of the three options offered — keep the collapse commit as-is and
+   follow up, amend it, or leave the declaration alone — the ruling is a separate
+   `fix(tools): classify screen(analyze) as a capture, not a read`, so the collapse commit stays a pure
+   rename with its own measured char delta. Landed as `261347e`; what it took is recorded in §9.5,
+   including the part no option anticipated: reclassifying an action silently withdraws its verification
+   evidence unless `DOMAIN_ACTION_EVIDENCE` names the pair, because `tool_is_read_only`'s fallback was
+   doing that work invisibly.
+10. **Alias-in-batch resolution is not work to do — it is already shipped** (ruled 2026-12-01, answering
+    §14 item 3). The ruling was "resolve aliases in batch mode", ideally before `files`. Verification came
+    first and found `batch_execution_mode` already calls `call_action(name, payload)` on every item
+    (`tool_registry.py:410-420`, blame `bc38aef2` — step 2's own commit), so a retired name resolves to its
+    `(tool, action)` pair and gets that pair's effect class. Measured with `scratch/item3_probe.py` against
+    a simulated `files` cluster: `two retired screen reads: mode=parallel`,
+    `retired screen read + retired save: mode=sequential`, `future files aliases, both reads: mode=parallel`,
+    `future files alias read + write: mode=sequential`, `unregistered name: rejection='ERROR: Cannot batch an
+    unregistered tool…'` (fail-closed behaviour intact). **No code change; item 3 closes with evidence.**
+11. **The ≥50% char gate keeps its target and gains a trimming step** (ruled 2026-12-01). Rather than
+    renegotiate 17,857 chars, §8 gains step 3: shorten descriptions and schema text, measured per tool group
+    with the §3.1 dump. The arithmetic that forced this: 35,048 chars at `4a7fa32` against a 17,857 target
+    needs −17,191, and the largest rename available (six `screen` names → one declaration) measured −1,156.
+    The step also has a hard reason to run early — the 4,100 static-prompt guard is red in the project tree
+    today (§9.1), so the 394-char overage must be bought back before another cluster ships.
 
 ## 14. Still open
 
@@ -670,9 +805,12 @@ commit or push without a new explicit ask.
    domain payload is now refused with "not a valid tool name" instead of echoing as `chat`, pinned by
    `test_a_domain_payload_without_a_tool_name_is_not_echoed_as_chat` together with the positive control that
    the legacy `{"action": "weather"}` spelling still parses.
-3. `batch_execution_mode` looks up the **raw** name, so an aliased tool inside a batch is rejected as
-   unregistered and must run alone. Fail-closed and safe, costs only parallelism; revisit when a
-   cluster makes alias-in-batch common.
+3. ~~`batch_execution_mode` looks up the **raw** name, so an aliased tool inside a batch is rejected as
+   unregistered and must run alone~~ — **the premise was stale; resolved by step 2 itself and re-verified
+   under §13 decision 10.** The loop resolves each item with `call_action` before consulting the registry
+   (`tool_registry.py:410-420`, blame `bc38aef2`), so aliased names batch with the *resolved* pair's effect
+   class: retired reads batch in parallel, retired writes do not batch as reads, and an unregistered name is
+   still rejected outright. Measured table in §13 decision 10; nothing to change.
 4. ~~`goal_verification.py:506-513` stringifies `tool_input` before `_actions_for`~~ — **resolved in
    step 2, and it was the wrong suspect.** The goal path now keeps the payload when the call resolves to
    an action (`goal_verification.py:507-517`). The blind consumer was the **turn loop's** ledger, which
@@ -694,12 +832,37 @@ commit or push without a new explicit ask.
    layer (`854fd63`), the batch/loop-guard action carrying (`f09c1d5`) and the approval gate
    (`01e7705`)~~ — **resolved before the step-2 commit.** `AgentBot_head` was detached to `08f0cfc` and
    every red module plus both excluded hangs was re-run there by test name; §9.1 now carries the
-   `08f0cfc` column, and the step-2 sweep is a single durable log rather than a review-in-memory.
-9. **Should `screen(analyze)` be `system_control`?** It shares `_capture_and_describe` with
-   `screen(screenshot)` (§9.3), so it hides the GUI and writes a PNG while being declared `read_only` —
-   which lets two `analyze` calls batch in parallel and flap the window. The guard is *not* affected:
-   `analyze` is not in `SCREEN_POLLING_ACTIONS`, so its repeats are still counted. The collapse kept
-   HEAD's registration instead of quietly tightening it. Retightening means: change
-   `SCREEN_ACTION_EFFECTS["analyze"]`, retarget `test_effect_is_resolved_per_action`, keep
-   `("screen", "analyze")` in `FAST_PATH_GUARD_EXEMPT_TOOLS` only if the Stremio flow still needs it, and
-   re-measure the batch behaviour the Stremio skill depends on. Needs a ruling, not a refactor.
+   `08f0cfc` column, and the step-2 sweep is a single durable log rather than a review-in-memory. `main`
+   moved again before step 2.5 (the delegation merge, `4a7fa32`), so the same by-name procedure was repeated
+   there; that second pass is where the two budget guards in §14 item 10 surfaced.
+9. ~~**Should `screen(analyze)` be `system_control`?** … Needs a ruling, not a refactor~~ — **ruled
+   "tighten in its own commit" (§13 decision 9) and landed as `261347e` (§9.5).** The retightening listed
+   here is what shipped, plus one consequence the item did not anticipate: because
+   `tool_is_read_only`'s fallback was the only thing granting `analyze` read evidence, reclassifying it
+   required an explicit `("screen", "analyze")` entry in `DOMAIN_ACTION_EVIDENCE` or an honest
+   "I looked at the screen" reply became a rejected fabrication. `FAST_PATH_GUARD_EXEMPT_TOOLS` keeps the
+   pair (the Stremio flow needs it) and `SCREEN_POLLING_ACTIONS` is unchanged, so the batch behaviour the
+   skill depends on is sequential-by-class now rather than sequential-by-accident.
+10. **A worktree-derived baseline is blind to the project-scoped prompt blocks.** §9.1's re-derivations run
+    in `C:\Users\USER\AgentBot_head`, which sees **0** `[LEARNED LESSONS]` chars while the real tree sees
+    **478** (21 lessons scoped to `C:\Users\USER\AgentBot`), so the four 4,100-token guards can read green
+    in the baseline and red in the tree with no code delta. Settled for now: budget guards are swept in the
+    project tree and cited with which blocks were suppressed (`scratch/prompt_no_blocks.py`). Still open:
+    whether `MAX_INJECT_CHARS = 500` should shrink, whether the guards should pin the lessons-free prompt,
+    and whether the baseline worktree should carry a copy of the lessons store at all.
+11. **The trimming pass (§8 step 3) has no design yet — only a number.** 17,191 chars of the 35,048 must
+    go, 394 of them immediately to clear the red guard, and the pass touches every tool description, which
+    is exactly the surface §4.4 says drives selection. What may be cut per tool (one-line purpose vs
+    per-action enumerations in schema properties), how to keep the router's keyword behaviour intact, and
+    how much of the cut can be verified without spending eval calls all need deciding before it runs.
+
+## 15. Where this step's evidence lives
+
+Nothing needed to reproduce a number by hand: `scratch/baseline_4a7fa32.txt` +
+`scratch/baseline_extra6.txt` (clean `4a7fa32`, by name), `scratch/analyze_step_out.txt` (same 19 modules in
+the working tree), `scratch/item3_probe.py` (alias-in-batch table), `scratch/prompt_no_blocks.py`
+(bare/lessons-split prompt), `docs/reports/tool-payload-2026-12-01.json` (114 tools / 35,048 chars,
+`commit: 261347e`; the same numbers were measured at `4a7fa32`), and the two live runs — `python tests/gui_screen_cluster_smoke.py` (four legs, bridge
+`[('hide', True), ('show', False)]`) and its negative control with the `("screen", "analyze")` evidence
+entry removed (leg 4 rejected). Scratch is gitignored, so these logs die with the checkout; the durable
+record is this section plus §9.5.

@@ -1,13 +1,13 @@
 {
-  "generated_at": "2026-12-01T12:02:46+00:00",
-  "commit": "08f0cfc",
+  "generated_at": "2026-12-01T15:49:45+00:00",
+  "commit": "261347e",
   "interpreter": "3.11.9",
   "counter": "chars = len(json.dumps(spec, ensure_ascii=False)); est tokens = chars / 4",
   "scenarios": {
     "default": {
-      "tool_count": 113,
-      "total_chars": 34559,
-      "est_tokens_chars_div_4": 8640,
+      "tool_count": 114,
+      "total_chars": 35048,
+      "est_tokens_chars_div_4": 8762,
       "tools": [
         {
           "name": "kali_task",
@@ -32,6 +32,10 @@
         {
           "name": "delegate_to_qoder",
           "chars": 475
+        },
+        {
+          "name": "delegate_task",
+          "chars": 456
         },
         {
           "name": "check_battery_health",
@@ -238,6 +242,10 @@
           "chars": 293
         },
         {
+          "name": "list_tasks",
+          "chars": 292
+        },
+        {
           "name": "play_on_youtube",
           "chars": 290
         },
@@ -355,10 +363,6 @@
         },
         {
           "name": "clipboard_read",
-          "chars": 259
-        },
-        {
-          "name": "list_tasks",
           "chars": 259
         },
         {
@@ -464,9 +468,9 @@
       ]
     },
     "group_chat": {
-      "tool_count": 113,
-      "total_chars": 34559,
-      "est_tokens_chars_div_4": 8640,
+      "tool_count": 114,
+      "total_chars": 35048,
+      "est_tokens_chars_div_4": 8762,
       "tools": [
         {
           "name": "kali_task",
@@ -491,6 +495,10 @@
         {
           "name": "delegate_to_qoder",
           "chars": 475
+        },
+        {
+          "name": "delegate_task",
+          "chars": 456
         },
         {
           "name": "check_battery_health",
@@ -697,6 +705,10 @@
           "chars": 293
         },
         {
+          "name": "list_tasks",
+          "chars": 292
+        },
+        {
           "name": "play_on_youtube",
           "chars": 290
         },
@@ -817,10 +829,6 @@
           "chars": 259
         },
         {
-          "name": "list_tasks",
-          "chars": 259
-        },
-        {
           "name": "post_to_social",
           "chars": 259
         },
@@ -923,9 +931,9 @@
       ]
     },
     "autonomous_loop": {
-      "tool_count": 117,
-      "total_chars": 35773,
-      "est_tokens_chars_div_4": 8944,
+      "tool_count": 118,
+      "total_chars": 36262,
+      "est_tokens_chars_div_4": 9066,
       "tools": [
         {
           "name": "kali_task",
@@ -950,6 +958,10 @@
         {
           "name": "delegate_to_qoder",
           "chars": 475
+        },
+        {
+          "name": "delegate_task",
+          "chars": 456
         },
         {
           "name": "check_battery_health",
@@ -1160,6 +1172,10 @@
           "chars": 293
         },
         {
+          "name": "list_tasks",
+          "chars": 292
+        },
+        {
           "name": "play_on_youtube",
           "chars": 290
         },
@@ -1285,10 +1301,6 @@
         },
         {
           "name": "clipboard_read",
-          "chars": 259
-        },
-        {
-          "name": "list_tasks",
           "chars": 259
         },
         {

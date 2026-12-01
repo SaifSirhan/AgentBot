@@ -142,7 +142,7 @@ Suggested groupings, derived from the actual `VALID_TOOLS` set:
 | `system` | `open_app`, `lock_pc`, `sleep_pc`, `shutdown_pc`, `restart_pc`, `set_volume`, `media_control`, `system_status`, `check_battery_health`, `notify`, `beep`, `current_time` | `system_control` |
 | `desktop` | `list_windows`, `focus_window`, `close_window`, `focus_task`*, `activate_task`*, `window_*` | `system_control` |
 | `input_control` | `click_coordinates`, `type_text`, `get_pixel_color`, `uia_click`, `uia_type`, `save_macro`, `play_macro` | `system_control` |
-| `screen` | `read_screen`, `describe_screen`, `analyze_screenshot`, `save_screenshot`, `screenshot_background` | `read_only` |
+| `screen` | `read_screen`, `describe_screen`, `analyze_screenshot`, `save_screenshot`, `screenshot_background` | ~~`read_only`~~ **mixed → per-action class**, as landed: `read`/`describe`/`dump_tree` `read_only`, `save` `write`, `analyze`/`screenshot` `system_control` (`bc38aef`, `261347e`) |
 | `files` | `find_files`, `read_file`, `write_file`, `patch_file`, `move_files`, `make_folder`, `find_and_open_folder`, `list_symbols`, `repo_map`, `read_artifact` | mixed → per-action class |
 | `web` | `search_web`, `google_search_and_open`, `open_website`, `browse_web`, `web_fetch`, `crawl_site`, `map_site`, `crawl_managed`, `run_recipe`, `deep_research` | `read_only` mostly |
 | `gmail` | `gmail_unread`, `gmail_read`, `gmail_search` (+ Phase 6's `send`/`reply`/`draft`) | mixed |
@@ -162,15 +162,22 @@ Suggested groupings, derived from the actual `VALID_TOOLS` set:
 ### 4.2 Build steps
 
 1. Add `actions: {...}` enum support to `ToolSpec` (typed per-action parameters where a cluster needs them; a single `params` object is acceptable for v1).
-2. For each cluster: write the domain tool as a thin dispatcher over the **existing handlers** — do not move handler bodies. Registration stays in the 31 `ToolSpec(` sites; consider a per-file layout (Phase 5.3) only if the diff gets unreadable.
-3. Keep every old name registered as an **alias** (§3.3) that resolves to `(domain, action)` and is marked deprecated in logs.
-4. Update the `AVAILABLE:` prompt text (`agent.py:1186`: *"If a tool is not listed, call request_tool with its name."*) — it already supports the recovery path and needs no change. Confirm the wording still reads correctly with 15 names.
-5. Update `docs/ARCHITECTURE.md`, the tool-systems wiki page, and `README.md:15` (the stale "top 5" claim) in the **same** change.
-6. Re-run §3.1 and §3.2.
+2. **Trim descriptions and schema text per tool group** (added 2026-12-01; measured, not assumed). Name
+   collapse is a declaration-count lever: the `screen` collapse removed six names for **−1,156** chars, while
+   the ≥50% gate needs **−17,191** from the 35,048 chars measured at `4a7fa32`. So the character budget is a
+   separate pass over `description` strings and schema property boilerplate, re-dumped with §3.1 after each
+   group. It runs **before** further clusters: the 4,100-token static-prompt guard is red in the project tree
+   today by 98.5 est tokens (394 chars), so no cluster ships until that is bought back. Cutting a description
+   cuts a selection signal, so §3.2 re-runs afterwards — paid calls, approval required.
+3. For each cluster: write the domain tool as a thin dispatcher over the **existing handlers** — do not move handler bodies. Registration stays in the 31 `ToolSpec(` sites; consider a per-file layout (Phase 5.3) only if the diff gets unreadable.
+4. Keep every old name registered as an **alias** (§3.3) that resolves to `(domain, action)` and is marked deprecated in logs.
+5. Update the `AVAILABLE:` prompt text (`agent.py:1186`: *"If a tool is not listed, call request_tool with its name."*) — it already supports the recovery path and needs no change. Confirm the wording still reads correctly with 15 names.
+6. Update `docs/ARCHITECTURE.md`, the tool-systems wiki page, and `README.md:15` (the stale "top 5" claim) in the **same** change.
+7. Re-run §3.1 and §3.2.
 
 ### 4.3 Gates
 
-- Payload dump shows top-level declarations ≤ 20 and total tool chars **down ≥ 50%** vs §3.1 baseline.
+- Payload dump shows top-level declarations ≤ 20 and total tool chars **down ≥ 50%** vs §3.1 baseline. Not reachable by collapsing names alone — measured 114 declarations / 35,048 chars at `4a7fa32`, `screen`'s collapse worth 1,156 of the ~17,191 needed (see §4.2 step 2).
 - Selection accuracy (§3.2) **≥ baseline**. If a cluster *hurts* accuracy (likely candidate: `screen`'s five near-synonyms), split it back out and record why — that is a valid result, not a failure.
 - `python -m pytest tests/ -q` fully green with **no test deleted or weakened**; retarget assertions that name old tools and disclose each retarget.
 - A real GUI smoke: three requests from the eval set executed end-to-end in `agent_gui_qt.py`. **Compile success is not evidence.**
