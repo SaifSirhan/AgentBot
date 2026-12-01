@@ -105,6 +105,19 @@ def request_approval(plan, timeout=120) -> bool:
         return False
 
 
+def request_action_approval(objective, actions, kind="action", timeout=120) -> bool:
+    """Ask the desktop to approve a non-Kali action (a move, a message delete).
+
+    Same contract as `request_approval`: no listener, a raising listener, or
+    anything but an explicit truthy answer is a no. The plan carries a `kind`
+    so the dialog labels the work honestly instead of calling it a Kali task.
+    """
+    steps = [{"argv": [str(arg) for arg in action], "timeout": 0}
+             for action in actions]
+    plan = {"kind": kind, "objective": objective, "steps": steps}
+    return request_approval(plan, timeout)
+
+
 # -- text rendering ---------------------------------------------------------
 
 # What a 5 MB token is cut to before it costs anything else. MAX_TOKEN_CHARS
@@ -251,6 +264,15 @@ def format_approval(plan) -> str:
     # past the cap is ever looked at. `total` is the whole plan: the omission
     # notice at the end counts from it.
     steps = steps[:MAX_STEPS]
+    if plan.get("kind"):
+        # A non-Kali action (file move, message delete). Kept separate so the
+        # Kali rendering below stays byte-for-byte what its tests pin.
+        lines = ["Kestrel action approval",
+                 _clean(plan.get("objective", "") or ""),
+                 "",
+                 "Actions:"]
+        lines.extend(_numbered(steps, total))
+        return "\n".join(lines)
     lines = ["Kali lab task"]
     if plan.get("second_confirmation"):
         # Named as the second gate so it cannot be read as the first one: the
