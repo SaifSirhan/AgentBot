@@ -218,7 +218,7 @@ def run_suite(suite_name: str, force_provider: str = None) -> dict:
                 "empty_reply": False, "raw": "", "error": str(e),
             }
         actual_tool = (preview.get("action") or {}).get("tool")
-        actual_input = (preview.get("action") or {}).get("input", "") or ""
+        actual_input = str((preview.get("action") or {}).get("input", "") or "")
         # An errored or empty preview proves nothing about selection — the
         # provider never answered. It must not be able to pass, even a
         # null-expected case (where action=None would otherwise look like

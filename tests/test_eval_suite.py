@@ -75,6 +75,60 @@ class BuiltinSuiteInstallTests(unittest.TestCase):
         self.assertEqual(len(loaded["cases"]), 60)
 
 
+class SelectionRunTests(unittest.TestCase):
+    """A model reply is free-form JSON, so scoring must not assume its types."""
+
+    def _run_with(self, action):
+        suite = {"name": "t", "mode": "selection_only", "cases": [
+            {"id": "vol", "request": "Turn the volume down to 20 percent",
+             "expected_tool": "set_volume", "expected_input_contains": "20"}]}
+        preview = {"action": action, "provider": "fake", "parse_ok": True,
+                   "empty_reply": False, "raw": ""}
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(evals, "SUITES_DIR", Path(tmp)), \
+                    mock.patch.object(evals, "RUNS_DIR", Path(tmp)), \
+                    mock.patch.object(evals, "load_suite", return_value=suite), \
+                    mock.patch.object(evals, "_preview_first_action",
+                                      return_value=preview), \
+                    mock.patch.object(evals, "_current_commit", return_value=""):
+                return evals.run_suite("t")
+
+    def test_numeric_tool_input_still_scores(self):
+        run = self._run_with({"tool": "set_volume", "input": 20})
+        self.assertTrue(run["results"][0]["passed"])
+
+    def test_wrong_tool_with_numeric_input_still_fails(self):
+        run = self._run_with({"tool": "set_volume", "input": 80})
+        self.assertFalse(run["results"][0]["passed"])
+
+    def test_every_shipped_case_scores_offline(self):
+        """Positive control: the suite runs through the scorer with no provider.
+
+        Every shipped case costs a live call, so a data-shape problem must be
+        caught here rather than halfway through a paid run.
+        """
+        suite = json.loads(SUITE_PATH.read_text(encoding="utf-8"))
+
+        def fake(request, history, force_provider=None):
+            case = next(c for c in suite["cases"] if c["request"] == request)
+            return {"action": {"tool": case.get("expected_tool"),
+                               "input": case.get("expected_input_contains", "")},
+                    "provider": "fake", "parse_ok": True, "empty_reply": False,
+                    "raw": ""}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(evals, "SUITES_DIR", Path(tmp)), \
+                    mock.patch.object(evals, "RUNS_DIR", Path(tmp)), \
+                    mock.patch.object(evals, "load_suite", return_value=suite), \
+                    mock.patch.object(evals, "_preview_first_action",
+                                      side_effect=fake), \
+                    mock.patch.object(evals, "_current_commit", return_value=""):
+                run = evals.run_suite("selection_v1")
+        self.assertEqual(len(run["results"]), len(suite["cases"]))
+        self.assertEqual(0, run["errors"])
+        self.assertEqual(1.0, run["pass_rate"])
+
+
 class ModuleEntryTests(unittest.TestCase):
     """`python -m evals` must work, not just importing the module."""
 
