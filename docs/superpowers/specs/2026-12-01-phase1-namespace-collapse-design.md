@@ -468,16 +468,31 @@ commit or push without a new explicit ask.
    existing 5-call grace (`test_a_polling_action_keeps_its_five_call_allowance`). Tightening polling
    reads from 5 to 3 is a threshold change, not a plumbing change, and needs its own decision: it would
    break `read_screen`-style waits and two pre-existing tests.
+5. **Polling reads keep the 5-call grace (ruled 2026-12-01).** Asked to choose between the shipped
+   allowance and tightening it to 3, the ruling is to leave it: the grace is what makes
+   `read_screen`-style waits work, and decision 4 already removed the unsafe half (the grace is per
+   action, so it can no longer shelter a write sibling). `tests/test_loop_guard.py:73` and `:494`
+   stay as written. This unblocks step 2's `screen` cluster.
+6. **Eval spend approved and the baseline measured (2026-12-01).** `python -m evals` at `ad914eb`
+   scored `selection_v1` at `selection_accuracy=0.65`, `wrong_tool_rate=0.10`, `errors=0` on 60 cases
+   (provider deepseek, run `f7a18007`). Four live probes showed the number is a **floor, not the
+   selection rate**: several cases are unanswerable in selection-only mode because they reference an
+   attachment, an artifact id or prior history the preview does not have (`wr_write_file` answers
+   "I don't see the note content", `screen_analyze` answers "I don't see a screenshot"), and one case
+   returned different tools across two identical calls. The scoreboard therefore moves to a
+   self-contained `selection_v2`; `selection_v1` stays in the tree, frozen, as the record of what was
+   measured first.
 
 ## 14. Still open
 
-1. Whether to run `python -m evals` for the accuracy gate (paid provider calls) — approval required.
-2. Whether to keep the `AgentBot_head` baseline worktree until Phase 1 gates need a clean comparison.
-3. Whether polling reads keep the 5-call grace (decision 4 above) once `files` and `screen` ship.
-4. `_normalize_action` narrowing, moved here from step 1 (§6): do it in the commit that registers the
+1. Whether to keep the `AgentBot_head` baseline worktree until Phase 1 gates need a clean comparison.
+2. `_normalize_action` narrowing, moved here from step 1 (§6): do it in the commit that registers the
    first cluster, with the `chat`-echo regression test.
-5. `batch_execution_mode` looks up the **raw** name, so an aliased tool inside a batch is rejected as
+3. `batch_execution_mode` looks up the **raw** name, so an aliased tool inside a batch is rejected as
    unregistered and must run alone. Fail-closed and safe, costs only parallelism; revisit when a
    cluster makes alias-in-batch common.
-6. `goal_verification.py:506-513` stringifies `tool_input` before `_actions_for`, so the goal path
+4. `goal_verification.py:506-513` stringifies `tool_input` before `_actions_for`, so the goal path
    cannot see an action yet. Harmless while no cluster is registered; must be re-checked when one is.
+5. Run-to-run variance: one case (`web_fetch`) selected `chat` in the scored run and
+   `read_and_summarize` in a probe of the same prompt. A single 60-call run is one sample; decide
+   whether the v2 scoreboard needs repeated runs before a phase delta can be called a regression.
