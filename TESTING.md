@@ -95,3 +95,23 @@ dependencies, not test discovery.
 python -m unittest tests.test_parallel_batch -v      # as the module docstring suggests
 python -m unittest discover -s tests -t tests -p "test_prompt_router.py"
 ```
+
+## Selection eval baseline (roadmap Phase 0)
+
+The fixed tool-selection suite is versioned at
+`evals_suites/selection_v1.json` (60 cases) and is validated by
+`tests/test_eval_suite.py`.
+
+Running it needs a configured provider: each case makes one live model call
+and **executes nothing**. Selection-only mode cannot measure steps to
+completion, so that metric is not produced.
+
+```bash
+python -m evals            # provider from config
+python -m evals groq       # force a provider by name
+```
+
+`run_builtin_suite()` installs the suite into the per-user eval store, runs it,
+and records `selection_accuracy`, `wrong_tool_rate`, and `errors` in the run
+JSON. The suite is the fixed scoreboard every later phase must not regress;
+do not edit its cases to make a run pass — add a new versioned suite instead.

@@ -160,6 +160,55 @@ def save_suite(name: str, suite: dict) -> None:
     (SUITES_DIR / f"{name}.json").write_text(json.dumps(suite, indent=2), encoding="utf-8")
 
 
+BUILTIN_SUITES_DIR = Path(__file__).parent / "evals_suites"
+
+
+def install_builtin_suite(name: str) -> str:
+    """Copy a versioned built-in suite into the per-user eval store."""
+    source = BUILTIN_SUITES_DIR / f"{name}.json"
+    if not source.exists():
+        return f"ERROR: built-in suite '{name}' not found."
+    suite = json.loads(source.read_text(encoding="utf-8"))
+    save_suite(name, suite)
+    return (f"Installed '{name}' ({len(suite.get('cases', []))} cases) at "
+            f"{SUITES_DIR / (name + '.json')}")
+
+
+def run_builtin_suite(name: str = "selection_v1",
+                      force_provider: str = None) -> dict:
+    """Run a versioned selection suite and add the baseline metrics.
+
+    Makes one live model call per case and executes nothing, so it needs a
+    configured provider. Median steps to completion is not measurable in
+    selection-only mode; that limit is recorded on the run.
+    """
+    installed = install_builtin_suite(name)
+    if installed.startswith("ERROR"):
+        raise FileNotFoundError(installed)
+    run = run_suite(name, force_provider=force_provider)
+    expected = [r.get("expected_tool") for r in run["results"]]
+    actual = [r.get("actual_tool") for r in run["results"]]
+    wrong = sum(1 for want, got in zip(expected, actual)
+                if got not in (None, "chat", "done") and got != want)
+    run["selection_accuracy"] = run["pass_rate"]
+    run["wrong_tool_rate"] = wrong / max(len(actual), 1)
+    run["note"] = ("selection-only, one model call per case; median steps "
+                   "to completion is not measurable here")
+    path = RUNS_DIR / (f"{run['timestamp'].replace(':', '-')}_"
+                       f"{run['run_id']}.json")
+    path.write_text(json.dumps(run, indent=2), encoding="utf-8")
+    return run
+
+
+if __name__ == "__main__":
+    import sys as _sys
+    _provider = _sys.argv[1] if len(_sys.argv) > 1 else None
+    _run = run_builtin_suite("selection_v1", force_provider=_provider)
+    print(json.dumps({key: _run[key] for key in (
+        "suite", "mode", "pass_rate", "selection_accuracy",
+        "wrong_tool_rate", "errors")}, indent=2))
+
+
 def run_suite(suite_name: str, force_provider: str = None) -> dict:
     """Run a suite in selection-only mode. Does not execute any tool."""
     suite = load_suite(suite_name)
