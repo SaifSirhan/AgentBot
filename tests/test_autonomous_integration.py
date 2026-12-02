@@ -107,7 +107,11 @@ class AutonomousIntegrationTests(unittest.TestCase):
             step_log = agent._run_autonomous_goal("read a file")
         joined = "\n".join(step_log)
         self.assertIn("blocked in group chats", joined)
-        self.assertNotIn("read_file(autonomous)", joined)
+        # Neither spelling may execute: the name the model wrote, that name with
+        # the alias's action, and the cluster the dispatcher resolves it to.
+        for head in ("read_file(autonomous)", "read_file[read](autonomous)",
+                     "files[read](autonomous)"):
+            self.assertNotIn(head, joined)
 
     def test_grant_refreshes_prompt_and_continues(self):
         replies = iter([

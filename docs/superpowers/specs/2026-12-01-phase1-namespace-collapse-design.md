@@ -383,6 +383,9 @@ prompts, skill docs, and stored macros rather than live config.
    re-run after the pass — paid provider calls, so that needs its own approval.
 4. **`files`** (10 actions, mixed). First real per-action effect exercise and the one that touches the
    §7.3 approval gate. **Landed 2026-12-02 — see §9.7 for what it measured and §11 for the docs it moved.**
+4.5. **The step-line contract** (§14 item 14, not a cluster). Ships between steps 4 and 5 because every later
+   cluster is a consumer: a trace that says `system` for a shutdown and for an eject repeats §9.7's finding 3
+   twelve times over. **Landed 2026-12-02 — see §9.8.**
 5. **`system`** (12 actions).
 6. `web` (+`read_and_summarize`), `tasks`, `memory`, `telegram`, `gmail`, `media`, `documents`,
    `desktop`, `input_control`, `images`.
@@ -1018,6 +1021,169 @@ the shorter catalog list bought back **162 chars (40.5 est tokens)**, and the co
 ≤17,857 gate). All four 4,100-token guards were re-run per module on pyenv 3.11.9 with no assertion edited:
 `test_kali_routing` 18, `test_skills_integration` 27, `test_tool_registry` 71, `test_user_model` 29 — all OK.
 
+### 9.8 Item 14 landed: the step line names the act (2026-12-02)
+
+Landed ahead of step 5 at the user's instruction ("do step 5, with item 14's step-line fix in front of it"),
+in its own commit, because §14 item 14 called it "a contract change across three modules, so it is its own
+step, not a fold-in".
+
+**Format: `Action: files[read](C:\notes\memo.txt) -> Result: 3 lines`.** The action goes in the head, between
+the name and the input parentheses, and the bracket group is *optional* in the parser so a line written before
+this commit still parses. The bracket was chosen over §14's alternative (`files(read=path)`) for one measured
+reason: every existing reader already cuts the head at the first `(` — `agent_gui_qt.py:787` does
+`l[len("Action: "):].split("(")[0]` — so the collapsed activity chip became action-bearing with **no change to
+`activity_summary`**, pinned by four legs in `tests/test_gui_step_line.py` that pass against the untouched
+function. `files(read=path)` would have cut that head to `files(read=path` and broken it.
+
+**One owner.** `native_tools.step_head(tool, payload)` (native_tools.py:37) and
+`native_tools.parse_action_line(line)` (:54). `step_head` asks `tool_registry.call_action`, the same resolver
+`_guard_identity`, the batch planner and `_is_screen_read_call` already use, so a trace line cannot disagree
+with the loop's own notion of what ran. A retired spelling keeps the name the model wrote and gains the alias's
+action (`read_file[read]`), which is what puts ALIASES back in charge of the vocabulary; a bare `files(x)` with
+no action anywhere reports no action rather than a guessed one.
+
+**Six writers, all annotated** (agent.py): the autonomous replay at :7792, the queued result and its ERROR twin
+at :8150/:8158, the parallel-batch item at :8274, the screen-read fast path at :8325, and the main dispatch at
+:8380. Each passes the payload `_guard_identity` already built, so the annotation adds no second resolution pass.
+The denominator is all 25 `step_log.append` sites in agent.py (:7613, :7617, :7672, :7792, :7796, :7802, :7891,
+:8125, :8127, :8150, :8158, :8191, :8193, :8251, :8265, :8274, :8296, :8309, :8325, :8342, :8355, :8371, :8380,
+:8395, :8451): 6 annotated, 12 literal `Action: chat(`/`batch(` prose lines, 6 `System:` lines, 1 `Done:` line —
+so no writer of an executed call was left un-annotated.
+
+**`chat` and `batch` stay bare.** Eleven prefix consumers locate a line by its literal head (agent.py:8003,
+:8401, :8408, :8456, :8468, agent_gui_qt.py:640/:673/:787, gateway.py:78, telegram_bridge.py:320/:489), so
+`step_head` returns the bare name for those two prose tools. The branch is load-bearing,
+not decorative: `call_action("chat", {"action": "say", "input": "hi"})` returns `("chat", "say")`, so without
+the guard the reply line would have become `chat[say](hi)` and every one of those consumers would have stopped
+finding the answer. Pinned by `test_the_reply_line_is_never_annotated`.
+
+**Two readers merged into one.** The duplicated inline parses — `_evals.record_trace`'s loop (was
+agent.py:7979-7983) and the skill generator's copy (was :8473) — are now `agent._step_log_tool_calls(step_log)`
+(:431), returning `{"tool", "action", "input"}`. Three behavior deltas, each chosen rather than absorbed:
+(a) the batch-rejection line `Action: batch(...) -> Result: refused` is **no longer counted as a tool call** by
+the eval recorder or the skill generator — it names nothing that executed, and `messages_from_transcript`
+already treated it as prose; (b) `-> ERROR:` lines stay out of the tool-call list exactly as before; (c) the
+generated skill's procedure summary line now reads `- files[read]: path` instead of `- files: path`
+(agent.py:462).
+
+**Native replay carries the act.** `messages_from_transcript` rebuilds
+`{"action": "read", "input": ...}` from an annotated line (native_tools.py:266-269) so a native turn replayed from
+the transcript asks for the read rather than the whole cluster; an unannotated line rebuilds the old
+`{"input": ...}` byte for byte. Two legs pin the unchanged case, which is the one that would silently regress.
+
+**Pet pose keyed on the resolved pair, not the spelling.** `agent_gui_qt.py:5758-5759` now holds
+`_PET_READ_TOOLS = {"rag_search", "read_and_summarize"}` plus `_PET_READ_CALLS = {("files", "read")}`,
+`_STEP_TOOL_LINE` (:5763) parses the optional bracket, and `_last_step_tool` became `_last_step_call` (:5766)
+returning `tool_registry.call_action(name, {"action": ...})`. Deliberate non-changes, both measured against the
+old behavior: `screen[read]` still does not buy the book (its retired name `read_screen` was never in the set),
+and neither does `find_files`/`write_file`/`patch_file`. `tests/test_hud_core.py` — 131 tests, whose
+`PetToolPoseTests` class holds 9 legs, 8 of which feed a bare `Action: <tool>(some_input)` line (the other
+asserts the pose before any tool reports) — passes with **no assertion edited**. The bare-name legs now exercise
+alias resolution rather than string equality: `read_file` buys the book, and the eight names in
+`test_other_tools_keep_the_laptop` (`search_web`, `write_file`, `patch_file`, `open_app`, `system_status`,
+`chat`, `find_files`, `grep_group_chat`) each resolve to a non-read pair and still do not.
+
+**Evidence.** `tests/test_step_line.py` 28 tests (6 format, 5 parse, 3 replay, 6 loop-render, 3 skill-summary,
+2 autonomous, 3 trace-consumer) and `tests/test_gui_step_line.py` 8 (4 chip, 4 pose), both OK on pyenv 3.11.9.
+The first 24 were watched red before any production code existed: 14 `AttributeError: module ... has no
+attribute 'step_head' / 'parse_action_line' / '_step_log_tool_calls'` and 3 assertion failures that printed the
+old un-annotated lines. Five legs came later and are **tests-after, disclosed as such**: the three
+skill-summary legs (written once the sweep proved the other 24) and the two autonomous legs that replaced an
+earlier single leg (see the transport finding below). `scratch/probe_step_head_mutation.py` replaces
+`step_head` with the pre-item-14 lambda and re-runs the module: **12 of 28 go red** — one per render path
+(cluster, retired, nested, queued, parallel batch, screen fast path, both autonomous spellings) plus the two
+skill-summary legs that can move. The legs that stay green are the ones that *must*: `test_a_tool_that_is_not_a_cluster_stays_bare`,
+`test_a_plain_tool_is_logged_exactly_as_before` and the bare-cluster legs pin the unchanged case, which no
+mutation of the annotation can touch. `tests/gui_step_line_smoke.py` drives five
+provider-free turns through `AgentWindow._start_agent_turn` with the real dispatcher, the real verification
+adapter, the real disk and the real pet widget, and prints the surfaces a user sees: `used files[read]  ·  1 step`
+with pose `reading`, `used files[write]  ·  1 step` with pose `thinking`, `used read_file[read]  ·  1 step` with
+pose `reading` (the alias path, sentinel text really read off disk), `used system_status  ·  1 step` with pose
+`thinking` (byte-identical head for a non-cluster tool), and the scripted reply still reaching
+`w.chat.chat_log`.
+
+**Two findings this step produced.**
+
+1. **A test leg was quietly paying for provider calls.** The first autonomous leg stubbed `ask_llm_direct` and
+   `execute_tool` only, but `_autonomous_llm` (agent.py:7575) tries `_autonomous_native_reply` *first*, which
+   calls `_call_deepseek_native` (agent.py:7544) — a real transport. In the sweep, row `[90/113]` came back
+   `Ran 27 tests in 9.010s -> FAILED (failures=1)`; the same module run solo six times went red twice, green
+   four times, and the red output was
+   `[Autonomous native call rejected] ERROR: 'scratchpad_read' is not a valid tool name.` — a live model
+   proposing a tool this turn never received. So the leg's verdict depended on what a provider chose to answer,
+   and each of its runs cost a call: 8-9 s before the fix, 1.5-2.0 s after. `tests/test_autonomous_integration.py:29-31`
+   already states the rule ("These tests drive the loop through the text protocol on purpose") and patches
+   `_autonomous_native_reply`; the leak was mine for not following it. Both legs now stub
+   `_autonomous_native_reply` **and** replace `_call_deepseek_native` with a raiser, and
+   `tests/gui_step_line_smoke.py` sets the same two guards for its whole run, so the file's "nothing here costs a
+   provider call" line is enforced instead of asserted. Six consecutive solo runs after the fix: 28 tests, 6×
+   OK, same shape every time.
+2. **The head's spelling is transport-dependent, and only its action is stable.** Through the text protocol a
+   retired name is recorded as written (`read_file[read](autonomous)`); through the native path the same alias
+   arrives already canonicalized, because `actions_from_tool_calls` does
+   `name, alias_action = call_action(name)` (native_tools.py:180) before the loop sees the action, so the line
+   reads `files[read](autonomous)`. Both carry the action, which is what item 14 required; the differing name is
+   pre-existing step-4 behaviour, not something this step introduced. The consequence for every future reader is
+   the one §9.7 already established for the dispatcher: **resolve with `tool_registry.call_action`, never compare
+   the spelling.** Both spellings are now pinned by their own leg, so a change to either transport's resolution
+   shows up as a red test rather than as a silently renamed trace.
+
+**Budget cost: zero, measured against a control.** `scratch/prompt_no_blocks.py` reports **15,461 chars /
+3,865.25 est tokens bare in this tree and 15,461 in a clean `340ff99` worktree** (`../kestrel-stepline-baseline`),
+so this step adds nothing to the static prompt. §9.7's 15,348 differs from both because the two trees — and the
+earlier reading — share `C:\Users\USER\AppData\Local\Kestrel\AgentMemory`, which is outside git and has grown
+since; the gap is not attributable to this change. The four 4,100-token guards were re-run per module after every
+edit: `test_kali_routing` 18, `test_skills_integration` 27, `test_tool_registry` 71, `test_user_model` 29 — all
+OK, no assertion touched. `tools_payload.py` was re-run too: `docs/reports/tool-payload-2026-12-02.json` differs
+from the committed file **only in `generated_at` and `commit`** — 105 names / 32,268 chars / 8,067.0 est in both,
+as expected when no tool description changes. `skills/core_tools/SKILL.md`'s trace example now shows the
+annotated head (`Action: <tool>[<action>](<input>) -> Result:`); re-measured after the edit, the bare prompt is
+still 15,461, because that skill is loaded on demand and is not part of the guarded static prompt.
+
+**Full per-module sweep, on the final tree** (`scratch/sweep_stepline_final.txt`, one subprocess per module,
+pyenv 3.11.9, 600 s cap): **115 modules discovered, 113 run** (§9.1's two sandbox hangs excluded),
+**2,439 tests**, **109 green**, **4 red**, **0 `NO_RESULT`**. The four reds are §9.1's four rows and no other,
+matched **by test name** rather than by count (`scratch/stepline_rednames.txt`, captured solo after the sweep,
+one runner at a time):
+
+| Module | This sweep | Name set |
+| --- | --- | --- |
+| `tests.test_autonomous_task_integration` | `failures=1` | `test_real_python_creates_docx_and_host_inspects_its_contents` — the name §9.1 records |
+| `tests.test_stop_signal` | `failures=2` | `test_cancelled_python_does_not_count_as_a_failed_run`, `test_stop_terminates_a_running_python_process` — the two §9.1 records |
+| `tests.test_verification_turn` | `errors=2` | `test_python_docx_edit_claim_is_accepted_with_receipt`, `test_python_file_edit_claim_is_accepted_with_receipt` — identical to the `4a7fa32` capture |
+| `tests.test_verification_adapter` | `failures=9, errors=1` | all 10 names identical to the `4a7fa32` capture (`scratch/baseline_4a7fa32.txt`), root cause unchanged: `The existing Python sandbox profile has no ACL state; refusing to reuse it.` |
+
+Against §9.7's step-4 tree (113 discovered / 111 run / 2,400 tests / 107 green), the population grew by
+**+2 modules and +39 tests**, and every test of that growth is attributable: this step's two new files add 36
+(`test_step_line` 28, `test_gui_step_line` 8), and `tests.test_qoder_workspace` went 30 → 33 because
+`0ec9d67`'s IDE-launcher probe merged after §9.7's sweep was taken (that log's own header says
+`HEAD 997534e + working changes`). Nothing in the +3 comes from this change.
+
+**Why two sweeps, said plainly.** The first sweep's row `[90/113] tests.test_step_line` came back
+`Ran 27 tests in 9.010s -> FAILED (failures=1)`, which is finding 1 above: a leg was reaching a live transport.
+After that was fixed and two legs replaced one, the whole sweep was re-run rather than the one row being
+substituted, so every figure in this section is from the second pass. In it, `test_step_line` reports
+`Ran 28 tests in 1.498s -> OK` and `test_gui_step_line` `Ran 8 tests -> OK`, and the four 4,100-token guards
+still pass in-sweep.
+
+**Line-number drift this commit causes.** `agent.py` grows by **18 net lines** (+43/−25), and because the new
+`_step_log_tool_calls` sits at :431, every `agent.py` cite **below it** in already-committed prose moves by
+**+20** at the places that matter: §9.7's `FILES_ACTIONS` :5893 → **:5913**, `files_tool` :5929 → **:5949**,
+and roadmap §7.3's `move_files_tool` :2263 → **:2283**, `telegram_user_delete` :5069 → **:5089**. Two §7.3
+anchors were already stale before this step by another 2 lines (`shutdown_pc`/`restart_pc`, cited :3008/:3023,
+live at **:3030/:3045**). Rather than renumber every historical cite in §9.6/§9.7 and §7.3, the rule is stated
+once here: a pre-`340ff99` `agent.py` line number is **20 lower** than the same anchor in this tree. The roadmap
+anchors are corrected where step 5 already touches that section; the full doc surface stays §14's step-9 item.
+The +20 was measured, not assumed — it holds at `:2283`, `:5089`, `:5913`, `:5949`, `:7062` and `:7068` — and
+because the file's *net* growth is 18, an anchor below the turn-loop writers is 2 lines lower than +20 predicts.
+Resolve a stale number with `grep -n`, not with arithmetic.
+
+**Not verified.** Unchanged from §9.7: the §3.2 selection re-run still has not been executed (paid provider
+calls, needs approval), so nothing here measures whether the model *notices* the annotated head — the smokes
+stub the planner. And stored lessons or skill bodies written before this commit carry bare heads; they read back
+as `action: None` and are not migrated, which is the honest outcome of the "no action rather than a wrong one"
+rule.
+
 ## 10. Risks and mitigations
 
 | Risk | Mitigation |
@@ -1064,6 +1230,14 @@ changes eight *expected tool names* in the fixture and adds or removes no case (
 both ways). `README.md:15`'s
 stale "top 5 relevant tools" claim is **still** unfixed and still belongs to §8 step 9 — nothing in this
 collapse touched routing, so no new number for that line exists yet.
+
+**Scope as landed for step 4.5 (item 14):** one doc line. `skills/core_tools/SKILL.md`'s honesty rule told the
+model to look for `"Action: <tool> -> Result:"`, which was already an approximation (no input parentheses) and
+is now wrong for every cluster call; it shows `"Action: <tool>[<action>](<input>) -> Result:"` instead. The
+line is not in the guarded static prompt — `scratch/prompt_no_blocks.py` still reads 15,461 bare after the edit.
+No other user-facing doc names the trace format: a `grep "Action: "` over `README.md`, `TESTING.md`,
+`docs/ARCHITECTURE.md` and `docs/AGENTBOT_CAPABILITY_ROADMAP.md` returns nothing, and the eval fixture case
+count is unchanged (no `test_eval_suite` retarget needed).
 
 ## 12. Out of scope, restated
 
@@ -1221,13 +1395,13 @@ commit or push without a new explicit ask.
     (agent.py:2208) does a substring test. Documented and pinned rather than unified, because making `move`
     glob would widen what an approval-gated destructive tool can touch, which is a security decision the user
     makes, not a cleanup. → needs a ruling: unify on glob, or give `move` its own documented pattern word.
-14. **The step line cannot name a cluster's action** (opened by §9.7's findings 3 and 4, 2026-12-02).
-    `Action: {tool}({inp})` (agent.py:8304) and `Action: {record.tool}(autonomous)` (agent.py:7773) carry no
-    action token, so `_evals.record_trace` (agent.py:7979-7983), the second parser at agent.py:8473 and
-    `_PET_READ_TOOLS` (agent_gui_qt.py:5756) all see `files` where they used to see `read_file` or
-    `write_file`. The pet's reading pose is already dead for cluster reads. Fixing it means choosing a line
-    format (`Action: files[read](path)` vs `Action: files(read=path)`) that every existing parser and the GUI
-    regex accept — a contract change across three modules, so it is its own step, not a fold-in.
+14. ~~**The step line cannot name a cluster's action**~~ — **landed 2026-12-02; see §9.8 for the format, the
+    six writers and the mutation probe.** The original finding, for the record: `Action: {tool}({inp})` carried
+    no action token, so `_evals.record_trace`, the skill generator's copy and `_PET_READ_TOOLS` all saw `files`
+    where they used to see `read_file` or `write_file`, and the pet's reading pose was dead for cluster reads.
+    Chosen format: `Action: files[read](path)`, bracket before parenthesis, because every reader already cut the
+    head at the first `(`. Step 5 now inherits an annotated trace: `system[shutdown]` and friends will name
+    their act on the line the moment they collapse.
 
 ## 15. Where this step's evidence lives
 

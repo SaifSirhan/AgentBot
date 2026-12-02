@@ -428,6 +428,24 @@ def skill_manage(action: str, name: str = "", content: str = "") -> str:
     return f"ERROR: unknown action '{action}'."
 
 
+def _step_log_tool_calls(step_log) -> list:
+    """The tool calls a step_log records, as {"tool", "action", "input"}.
+
+    The eval recorder and the skill generator both replay the trace, and the
+    annotated head is the only place a cluster call says which act it performed:
+    `files[read]` and `files[write]` are different procedures. `action` stays
+    None for a line written before the head carried one rather than guessing.
+    """
+    calls = []
+    for line in step_log or ():
+        parsed = native_tools.parse_action_line(line)
+        if parsed is not None:
+            calls.append({"tool": parsed["tool"].strip(),
+                          "action": parsed["action"],
+                          "input": parsed["input"].strip()})
+    return calls
+
+
 def _generate_skill_from_turn(user_request: str, tool_calls: list) -> str:
     """Called after a turn with >=3 tool calls (or loop exhaustion). Asks the
     LLM to write a SKILL.md.
@@ -440,7 +458,9 @@ def _generate_skill_from_turn(user_request: str, tool_calls: list) -> str:
     """
     if not tool_calls:
         return ""
-    summary = "\n".join(f"- {c.get('tool')}: {str(c.get('input'))[:120]}" for c in tool_calls)
+    summary = "\n".join(
+        f"- {native_tools.step_head(c.get('tool'), {'action': c.get('action')})}: "
+        f"{str(c.get('input'))[:120]}" for c in tool_calls)
     prompt = (
         "You just completed a multi-step task. Write a reusable SKILL.md that captures "
         "the procedure so it can be repeated later.\n\n"
@@ -7770,7 +7790,8 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
         # Previously recorded actions are context, not newly executed UI activity.
         for record in result.history[len(initial_history):]:
             step_log.append(
-                f"Action: {record.tool}(autonomous) -> Result: {record.observation}")
+                f"Action: {native_tools.step_head(record.tool, record.arguments)}"
+                f"(autonomous) -> Result: {record.observation}")
         final = CANCELLED_MESSAGE if result.status == "cancelled" else result.message
         step_log.append(f"Action: chat(autonomous) -> Result: AI: {final}")
         return step_log
@@ -7971,16 +7992,10 @@ def _run_agent_turn_with_trace(user_input, conversation_history, on_step=None,
         _clear_stop_event()
     if _evals is not None:
         try:
-            tool_calls = []
-            parse_ok = True
-            for line in (step_log or []):
-                if isinstance(line, str) and line.startswith("System:") and "invalid" in line.lower():
-                    parse_ok = False
-                if isinstance(line, str) and line.startswith("Action: ") and "-> Result:" in line \
-                        and not line.startswith("Action: chat("):
-                    head = line[len("Action: "):].split(") -> Result:", 1)[0]
-                    tname, _, tinp = head.partition("(")
-                    tool_calls.append({"tool": tname.strip(), "input": tinp.strip()})
+            tool_calls = _step_log_tool_calls(step_log)
+            parse_ok = not any(
+                isinstance(line, str) and line.startswith("System:")
+                and "invalid" in line.lower() for line in (step_log or []))
             final_reply = ""
             for line in reversed(step_log or []):
                 if not isinstance(line, str):
@@ -8132,13 +8147,17 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
                 if qtool != 'chat':
                     tool_executions_this_turn.append((qtool, qpayload, qout))
                 print(f"\n{qout}")
-                step_log.append(f"Action: {qtool}({qinp}) -> Result: {qout}")
+                step_log.append(
+                    f"Action: {native_tools.step_head(qtool, qpayload)}"
+                    f"({qinp}) -> Result: {qout}")
             except InterruptedError:
                 raise
             except Exception as e:
                 _raise_if_stopped(stop_event)
                 loop_guard.record(qname, qpayload, f"ERROR: {e}")
-                step_log.append(f"Action: {qtool}({qinp}) -> ERROR: {e}")
+                step_log.append(
+                    f"Action: {native_tools.step_head(qtool, qpayload)}"
+                    f"({qinp}) -> ERROR: {e}")
         _raise_if_stopped(stop_event)
         return True
 
@@ -8252,7 +8271,9 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
                 _, qpayload = _guard_identity(item)
                 tool_executions_this_turn.append((qtool, qpayload, output))
                 print(f"\n{output}")
-                step_log.append(f"Action: {qtool}({qinp}) -> Result: {output}")
+                step_log.append(
+                    f"Action: {native_tools.step_head(qtool, qpayload)}"
+                    f"({qinp}) -> Result: {output}")
             continue
 
         tool = action.get('tool')
@@ -8301,7 +8322,9 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
             loop_guard.record(guard_name, guard_payload, output)
             tool_executions_this_turn.append((tool, guard_payload, output))
             print(f"\n{output}")
-            step_log.append(f"Action: {tool}({inp}) -> Result: {output}")
+            step_log.append(
+                f"Action: {native_tools.step_head(tool, guard_payload)}"
+                f"({inp}) -> Result: {output}")
             force_prompt = (
                 f"Original request: '{user_input}'. OCR text of the user's screen is above. "
                 f"Answer the user directly in plain conversational language based on that text."
@@ -8354,7 +8377,9 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
         loop_guard.record(guard_name, guard_payload, output)
         tool_executions_this_turn.append((tool, guard_payload, output))
         print(f"\n{output}")
-        step_log.append(f"Action: {tool}({inp}) -> Result: {output}")
+        step_log.append(
+            f"Action: {native_tools.step_head(tool, guard_payload)}"
+            f"({inp}) -> Result: {output}")
         print(f"  [step {step+1} took {time.time()-step_start:.1f}s]")
 
         # Run any extra tool calls the LLM packed into the same response
@@ -8464,14 +8489,7 @@ Reply:"""
     # exhaustion case is the strong signal — the LLM wanted to keep going,
     # which is exactly the "complex multi-step procedure" worth saving.
     try:
-        _actions = [l for l in step_log
-                    if l.startswith("Action: ") and "-> Result:" in l
-                    and not l.startswith("Action: chat(")]
-        tool_calls_this_turn = []
-        for a in _actions:
-            head = a[len("Action: "):].split(") -> Result:", 1)[0]
-            tname, _, tinp = head.partition("(")
-            tool_calls_this_turn.append({"tool": tname.strip(), "input": tinp.strip()})
+        tool_calls_this_turn = _step_log_tool_calls(step_log)
     except Exception:
         tool_calls_this_turn = []
 

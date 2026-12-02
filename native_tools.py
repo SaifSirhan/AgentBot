@@ -21,12 +21,53 @@ MAX_TOOL_MESSAGE_CHARS = 6000
 
 DELEGATE_TO_QODER = "delegate_to_qoder"
 
-_ACTION_LINE = re.compile(r"^Action: (?P<tool>[a-z][a-z0-9_]*)\((?P<input>.*)\) -> Result: (?P<result>.*)$",
-                          re.DOTALL)
+_ACTION_LINE = re.compile(
+    r"^Action: (?P<tool>[a-z][a-z0-9_]*)(?:\[(?P<action>[a-z_][a-z0-9_]*)\])?"
+    r"\((?P<input>.*)\) -> Result: (?P<result>.*)$",
+    re.DOTALL)
 _DONE_LINE = "Done: "
 _SYSTEM_LINE = "System: "
 _CHAT_TOOL = "chat"
 _BATCH_TOOL = "batch"
+# `Action: chat(...)` and `Action: batch(...)` describe the turn, they are not
+# calls the model can make, so the tool-call parser reports them as absent.
+_PROSE_TOOLS = frozenset({_CHAT_TOOL, _BATCH_TOOL})
+
+
+def step_head(tool: Any, payload: Any) -> str:
+    """The `Action:` line's head: `files` + a read payload -> `files[read]`.
+
+    A cluster is one tool name for many acts, so the name alone cannot tell a
+    reader whether the turn read or wrote. The action goes in the head, before
+    the input, because every consumer already splits the line at the first `(`.
+    A retired spelling keeps the name the model wrote and gains the action the
+    alias resolves to, so `read_file(x)` and `files[read](x)` differ only in
+    the spelling that produced them.
+    """
+    if tool in _PROSE_TOOLS:
+        # Consumers find the reply by the literal `Action: chat(` prefix.
+        return f"{tool}"
+    _, action = call_action(tool, payload)
+    return f"{tool}[{action}]" if action else f"{tool}"
+
+
+def parse_action_line(line: Any) -> dict | None:
+    """One `Action:` line -> {"tool", "action", "input", "result"}, or None.
+
+    `action` is None for a line written before the head carried one, which is
+    honest: a consumer must not invent `read` for a bare `Action: files(...)`.
+    """
+    if not isinstance(line, str):
+        return None
+    match = _ACTION_LINE.match(line)
+    if not match or match.group("tool") in _PROSE_TOOLS:
+        return None
+    return {
+        "tool": match.group("tool"),
+        "action": match.group("action"),
+        "input": match.group("input"),
+        "result": match.group("result"),
+    }
 
 
 def _string_input_schema(description: str) -> dict:
@@ -224,6 +265,8 @@ def messages_from_transcript(step_log: Sequence[str]) -> list[dict]:
         call_id = f"call_{index}"
         index += 1
         arguments = {"input": match.group("input")}
+        if match.group("action"):
+            arguments = {"action": match.group("action"), **arguments}
         messages.append({
             "role": "assistant",
             "content": "",

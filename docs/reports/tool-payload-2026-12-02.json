@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-02T00:20:18+00:00",
-  "commit": "997534e",
+  "generated_at": "2026-12-02T02:17:57+00:00",
+  "commit": "340ff99",
   "interpreter": "3.11.9",
   "counter": "chars = len(json.dumps(spec, ensure_ascii=False)); est tokens = chars / 4",
   "scenarios": {
