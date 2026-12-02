@@ -563,5 +563,86 @@ class CaptureGuardTests(unittest.TestCase):
             Path(path).unlink(missing_ok=True)
 
 
+class ExecutableResolutionTests(unittest.TestCase):
+    """resolve_qoder_executable probes install-path candidates for --new-window."""
+
+    CLI_TEXT = "Qoder CLI is not installed. Install: https://qoder.com"
+    IDE_TEXT = "-n --new-window   Force to open a new window."
+
+    class Installer:
+        """A fake LOCALAPPDATA tree plus a --help recorder for the candidates."""
+
+        def __init__(self, root, known):
+            self.bin = Path(root) / "Programs" / "Qoder IDE" / "bin"
+            self.bin.mkdir(parents=True)
+            self.known = known
+            self.probed = []
+
+        def add(self, name):
+            (self.bin / name).write_text("", encoding="utf-8")
+            return self
+
+        def path(self, name):
+            return str(self.bin / name)
+
+        def run(self, argv, **kwargs):
+            self.probed.append(argv[0])
+            returncode, text = self.known[Path(argv[0]).name]
+            return qd.subprocess.CompletedProcess(
+                argv, returncode, text, "")
+
+    def resolve(self, installer, extra_env=None):
+        env = {"LOCALAPPDATA": str(installer.bin.parents[2]),
+               "QODER_IDE_PATH": ""}
+        env.update(extra_env or {})
+        with mock.patch.object(qd.subprocess, "run", installer.run):
+            return qd.resolve_qoder_executable(env=env, which=lambda name: None)
+
+    def test_code_cmd_is_used_when_the_qoder_shim_cannot_open_windows(self):
+        # This install ships no qoder.exe and its qoder.cmd is the Qoder CLI
+        # shim (rc=127), so only bin/code.cmd advertises --new-window.
+        with tempfile.TemporaryDirectory() as root:
+            installer = ExecutableResolutionTests.Installer(root, {
+                "qoder.exe": (127, ExecutableResolutionTests.CLI_TEXT),
+                "qoder.cmd": (127, ExecutableResolutionTests.CLI_TEXT),
+                "code.cmd": (0, ExecutableResolutionTests.IDE_TEXT),
+            })
+            for name in ("qoder.exe", "qoder.cmd", "code.cmd"):
+                installer.add(name)
+            self.assertEqual(self.resolve(installer), installer.path("code.cmd"))
+            self.assertEqual(installer.probed, [
+                installer.path("qoder.exe"), installer.path("qoder.cmd"),
+                installer.path("code.cmd")])
+
+    def test_configured_path_still_wins_over_the_install_candidates(self):
+        with tempfile.TemporaryDirectory() as root:
+            installer = ExecutableResolutionTests.Installer(root, {
+                "chosen.exe": (0, ExecutableResolutionTests.IDE_TEXT),
+                "qoder.cmd": (127, ExecutableResolutionTests.CLI_TEXT),
+            })
+            installer.add("qoder.cmd")
+            chosen = Path(root) / "chosen.exe"
+            chosen.write_text("", encoding="utf-8")
+            resolved = self.resolve(
+                installer, {"QODER_IDE_PATH": str(chosen)})
+            self.assertEqual(resolved, str(chosen))
+            self.assertEqual(installer.probed, [str(chosen)])
+
+    def test_no_candidate_offering_new_window_still_raises(self):
+        # Fail-closed: a PATH shim and an Electron build that both answer
+        # --help without --new-window must not be launched as the IDE.
+        with tempfile.TemporaryDirectory() as root:
+            installer = ExecutableResolutionTests.Installer(root, {
+                "qoder.cmd": (127, ExecutableResolutionTests.CLI_TEXT),
+                "code.cmd": (0, "Electron main-process log lines"),
+            })
+            for name in ("qoder.cmd", "code.cmd"):
+                installer.add(name)
+            with self.assertRaises(qd.DelegateError):
+                self.resolve(installer)
+            self.assertEqual(installer.probed, [
+                installer.path("qoder.cmd"), installer.path("code.cmd")])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
