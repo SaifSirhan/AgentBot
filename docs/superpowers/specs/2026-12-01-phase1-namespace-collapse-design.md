@@ -1277,10 +1277,14 @@ GREEN. The raw executors still read `confirm` and that stays deliberate: `/move`
 collapse cannot quietly widen a claim. The gap is the other direction, and it is **pre-existing**: measured in a
 detached `d46e5d3` worktree, `_actions_for("set_volume", "40")`, `_actions_for("notify", …)`,
 `_actions_for("beep", …)` and `_actions_for("open_app", …)` all returned `frozenset()` *before* this cluster
-existed, so a completion claim about them was already rejected as unprovable. `system` inherits that, and the
-volume and notify legs of the GUI smoke assert **parity** (`_actions_for("set_volume", "40") ==
+existed, so a completion claim about them was already rejected as unprovable. `system` inherited that, and the
+volume and notify legs of the GUI smoke asserted **parity** (`_actions_for("set_volume", "40") ==
 _actions_for("system", {"action": "volume", "input": "40"}) == frozenset()`) rather than pretending acceptance.
 §14 item 15 records the gap as its own debt.
+
+*Closed later the same day by the ruling recorded in §14 item 15: the four actions now evidence their own
+return string, and the two smoke legs were flipped from parity to acceptance in that change. The paragraph above
+describes what step 5 shipped, kept because it is the measurement, not the policy.*
 
 **Volume widened and narrowed at once, both disclosed.** The retired `set_volume` spec declared an integer from 0
 through 100, so `mute` and `unmute` — which the handler implements at agent.py:2725-2730 — could not be sent at
@@ -1581,18 +1585,56 @@ commit or push without a new explicit ask.
     head at the first `(`. Step 5 now inherits an annotated trace: `system[shutdown]` and friends will name
     their act on the line the moment they collapse.
 
-15. **Four `system` actions can prove nothing, and never could** (opened by §9.9, 2026-12-02).
-    `volume`, `notify`, `beep` and `open_app` have no `TOOL_EVIDENCE` row and no
-    `(domain, action)` row, and none of their retired names had one either — measured at `d46e5d3`, not inferred,
-    where all four `_actions_for` calls returned `frozenset()`. Because the cluster declares `system_control`,
-    `tool_is_read_only` does not rescue them either, so a truthful "I set your volume to 40%" is answered with
-    *"Your claim was rejected by the verification engine because you did not actually run the tool"*, which calls
-    an honest agent a fabricator. Left as-is deliberately: adding evidence rows here would **widen** what the
-    model can claim, which is the opposite of what a collapse is allowed to do silently. **Ruled 2026-12-02:
-    option (b)** — the engine learns that an action which fundamentally leaves no artifact is evidenced by the
-    tool's own return string, because *"do not punish the agent for honestly reporting a successful action."*
-    A rule, not four per-verb rows. Not yet implemented; the GUI smoke legs 4 and 5 currently pin the **parity**
-    of the old behaviour and must flip to acceptance in the same change that lands this.
+15. ~~**Four `system` actions can prove nothing, and never could**~~ — **landed 2026-12-02, under the ruling
+    below.** The original finding, for the record: `volume`, `notify`, `beep` and `open_app` had no
+    `TOOL_EVIDENCE` row and no `(domain, action)` row, and none of their retired names had one either — measured
+    at `d46e5d3`, not inferred, where all four `_actions_for` calls returned `frozenset()`. Because the cluster
+    declares `system_control`, `tool_is_read_only` does not rescue them either, so a truthful "Done - I changed
+    your volume to 40%" was answered with *"Your claim was rejected by the verification engine because you did
+    not actually run the tool"*, which calls an honest agent a fabricator. Left as-is at step 5 deliberately:
+    adding evidence rows would **widen** what the model can claim, which is the opposite of what a collapse is
+    allowed to do silently. **Ruled 2026-12-02: option (b)** — the engine learns that an action which
+    fundamentally leaves no artifact is evidenced by the tool's own return string, because *"do not punish the
+    agent for honestly reporting a successful action."*
+
+    **How it landed, and where that differs from the ruling as I first wrote it.** Four rows at the end of
+    `DOMAIN_ACTION_EVIDENCE` (`verification_adapter.py:263-266`): `("system", "volume") → {edit}`,
+    `("system", "notify") → {send, publish}`, `("system", "beep") → {start}`,
+    `("system", "open_app") → {start}`. My own wording in this item said *"a rule, not four per-verb rows"*;
+    that was my gloss, not the ruling, and the blanket version is unsafe. `build_engine` drops any execution
+    whose `_actions_for` returns empty (`:631-632`), so "no row ⇒ self-evidenced" would make **every tool that
+    has never been given a row** — including ones a collapse has not reached yet — vouch for whatever the reply
+    claims. The four rows are the ruling's extension list, one opt-in per action, default-deny intact. The verbs
+    are the ones the honest sentences were measured to claim, not a guess.
+
+    **What changed for the agent (six sentences, measured in one process by deleting the rows at runtime and
+    re-adding them).** Before → after, all with a successful call and its real return string behind them:
+    `Done - I changed your volume to 40%.`, `I sent you a notification.`, `Done - the notification is sent.`,
+    `Done - I sent you a notification about the smoke.`, `Done - I made a beep sound.` and `Done - Notepad is
+    open.` all went REJECTED → SUPPORTED. Three sentences the ruling is often quoted for were already accepted
+    and are **not** this change's doing: "I set your volume to 40%" claims nothing (`set` is not in
+    `_ACTION_FORMS`), "I beeped." claims nothing, and "I opened Notepad." claims only the non-enforced `read`.
+
+    **The cost, disclosed.** Evidence is a turn's verb set, not a verb-object match, so a toast now vouches for
+    "I published the post." and a volume call for "I edited your report." — both measured REJECTED before,
+    SUPPORTED after. This is not a new kind of hole: before these four rows, 6 rows granted `edit`, 7 granted
+    `send`, 9 granted `save`, and none of them checked the object. `publish` had **zero** granting rows and
+    `start` had 3; the notification row is the engine's first way to prove a `publish` claim, kept because the
+    honest sentence "I posted a toast." was measured to claim `publish` and to stay refused without it.
+    `("system", "notify") → {send}` alone would have satisfied the smoke and broken that sentence. Pinned by
+    `test_the_grant_covers_the_verb_not_the_object` so the widening is a recorded decision, not a drift.
+
+    **What still refuses.** A reply with no call behind it ("I changed your volume to 40%" with an empty
+    execution list) and a call whose handler said no (`"ERROR: pycaw is unavailable"`) both stay REJECTED —
+    `test_a_claim_with_no_call_behind_it_is_still_refused`, `test_a_refusal_in_the_return_string_is_not_evidence`.
+    A transient call also cannot vouch for a verb outside its own vocabulary (`saved`/`deleted`/`ran`).
+
+    **Residual gap found while measuring, not fixed here.** "I configured your volume." claims the enforced
+    verb `configure`, and **no row anywhere in the engine grants `configure`** — 0 tool rows, 0 domain rows,
+    measured 2026-12-02. Any "I configured X" reply is therefore rejected no matter what actually ran, which is
+    a wider pre-existing defect than this item (it does not belong to the `system` namespace) and granting it
+    here would make a volume call the machine's only way to prove every `configure` claim in the product. Left
+    open on purpose; it needs its own ruling.
 16. **`test_screen_copilot` has live-desktop legs that fail non-deterministically** (surfaced by §9.9's final
     sweep, 2026-12-02). Three runs of one module produced three different failing sets —
     `test_capture_matches_fixture_bounds` (`TargetDrift: The approved target is not the foreground window`),
@@ -1673,3 +1715,34 @@ stubbed, `Popen` stubbed on both power legs) are in the commit itself; the smoke
 `mood.json` taken before the sweep, because the sweep runs turns that can rewrite them; the live files were
 compared after and `conversation.json` and `task_ledger.json` were unchanged. Still unreproducible from this tree:
 the §3.2 selection eval, which has not been run.
+
+**§14 item 15's change adds:** the eight new legs in `tests/test_system_cluster.py` (75 → 83, `OK in 0.830s`
+solo) and the two flipped smoke legs in `tests/gui_system_cluster_smoke.py`, run on the machine as
+`scratch/gui_system_step5_selfevidence.txt`. The before/after verdict table quoted in item 15 came from probes
+kept outside the repo (`%TEMP%\kestrel_probe\before_after2.py` for the table, `verbs.py` and `toast.py` for the
+verb sets, `count_rows2.py` for the 6/7/9/0/3 grant counts, `why.py` for the empty-claim discovery that "I set
+your volume to 40%" claims nothing) because a repo-side hook appends raw text to files this agent creates;
+`scratch/self_evidence_probe.py` is the same first probe inside the repo and reads `engine.filter_reply`, which
+is *not* the production entry point, so its verdicts are superseded by `reply_is_supported`. **One probe defect,
+recorded so the table is trusted:** the first before/after run deleted the four rows and re-added them under
+string keys (`"volume"`) instead of the tuple keys the table uses, so both halves measured the unpatched engine
+and printed identical columns. That output looked like "the change does nothing" and was wrong; `before_after2.py`
+restores the tuples and reports `restored: True`, and it is the source of every verdict in item 15. The sweep of
+the final tree is **`scratch/sweep_full_selfevidence.txt`: 114 modules run, 2,522 tests, 110 green, 4 red**, against
+the step-5 baseline's 114 / 2,514 / 109 / 5 (`scratch/sweep_full_step5_confirm.txt`). The +8 tests are exactly
+`test_system_cluster`'s 75 → 83 and nothing else, so the collapse added legs and removed none. Two bookkeeping
+facts, because the log is not one continuous run: the first sweep was killed by the harness ceiling at 105/114 and
+its `[105/114] tests.test_user_model: NO_RESULT at 600 s` line is stale — that module ran 29 tests in 0.494 s
+solo (`scratch/user_model_solo.txt`) and 29 in 0.891 s in the chained re-run, and the baseline recorded it at
+0.487 s `OK`, so it never hung; the file's figures come from lines `[1/114]`–`[104/114]` plus the re-run of
+`[105/114]`–`[114/114]`, counting 105 once. Four reds survive and every one of them is a baseline red: the four
+modules were re-run individually and their **17 failing names are `diff`-identical to the step-5 capture**
+(`scratch/selfevidence_rednames.txt` vs `scratch/step5_rednames.txt` + `scratch/fail_step5_adapter.txt`, same 17
+names, no additions, no removals) — all of them the sandboxed-Python receipt family that errors with *"The existing
+Python sandbox profile has no ACL state"* or *"access denied"*. The fifth baseline red — `test_screen_copilot`,
+which errored in `LiveAdapterTests.test_capture_matches_fixture_bounds` with
+`TargetDrift: The approved target is not the foreground window` — is `OK` here on the same 63 tests, so the only
+module-level change is one live leg passing because nothing stole focus: that leg depends on the desktop state
+while the sweep runs, which is the behaviour §14 item 16 rules on.
+`scratch/sweep_full_selfevidence_partial40.txt` is the *discarded* earlier run, stopped at 40/114 when a probe
+made the pending `publish` grant a live question, kept only so that stop is traceable.

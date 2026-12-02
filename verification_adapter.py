@@ -249,6 +249,21 @@ DOMAIN_ACTION_EVIDENCE = {
     ("system", "sleep"): frozenset({"stop"}),
     ("system", "lock"): frozenset({"stop"}),
     ("system", "media"): _media_control,
+    # The four actions whose effect the machine does not keep: a mixer level, a
+    # toast, a tone, a launched window. Nothing here can be replayed against a
+    # goal, so a successful call and its own return string are the evidence, and
+    # an agent that reports one honestly is not punished for the missing artifact.
+    # The verbs are the ones those sentences were measured to claim, and each is
+    # the action's own vocabulary: `volume` never evidences `save`, `notify` never
+    # evidences `delete`. `start` is not in ENFORCED_ACTIONS, so for the tone and
+    # the launcher it carries a "Done -" completion without being demandable. The
+    # grant is a turn's verb set, not a verb-and-object match, so a toast vouches
+    # for `send` whatever the sentence's object is; that cost is ruled on and
+    # measured in the Phase 1 design spec, §14 item 15.
+    ("system", "volume"): frozenset({"edit"}),
+    ("system", "notify"): frozenset({"send", "publish"}),
+    ("system", "beep"): frozenset({"start"}),
+    ("system", "open_app"): frozenset({"start"}),
 }
 
 

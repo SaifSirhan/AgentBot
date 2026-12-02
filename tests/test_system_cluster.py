@@ -589,6 +589,11 @@ class SystemVerificationTests(unittest.TestCase):
         return verification_adapter._actions_for(
             "system", {"action": action, "input": text})
 
+    def supported(self, action, output, reply):
+        engine = verification_adapter.build_engine(
+            [("system", {"action": action, "input": "40"}, output)])
+        return verification_adapter.reply_is_supported(engine, reply)
+
     def test_the_power_actions_keep_the_verbs_their_names_had(self):
         self.assertEqual(self.evidence("restart"), frozenset({"restart"}))
         for action in ("shutdown", "sleep", "lock"):
@@ -602,10 +607,83 @@ class SystemVerificationTests(unittest.TestCase):
         self.assertEqual(self.evidence("media", "stop"), frozenset({"stop"}))
         self.assertEqual(self.evidence("media", "play"), frozenset())
 
-    def test_an_action_without_evidence_claims_nothing(self):
-        for action in ("volume", "beep", "open_app", "notify"):
+    def test_the_transient_actions_evidence_their_own_return_string(self):
+        # §14 item 15, ruled 2026-12-02: a mixer level, a toast, a tone and a
+        # launched window leave nothing a verifier can replay, so "the tool's own
+        # return string is accepted as evidence". The verbs are the ones an honest
+        # sentence was measured to claim, not a guess: "I changed/updated the
+        # volume" is `edit`, "I sent you a notification" and "I posted a toast" are
+        # `send`/`publish`, and `start` is outside ENFORCED_ACTIONS so for the tone
+        # and the launcher it proves only that something ran.
+        self.assertEqual(self.evidence("volume"), frozenset({"edit"}))
+        self.assertEqual(self.evidence("notify"), frozenset({"send", "publish"}))
+        for action in ("beep", "open_app"):
             with self.subTest(action=action):
-                self.assertEqual(self.evidence(action), frozenset())
+                self.assertEqual(self.evidence(action), frozenset({"start"}))
+
+    def test_a_retired_name_carries_the_transient_verdict_too(self):
+        # The grant belongs to the action, so the old spelling must gain it through
+        # its alias rather than stay in the unprovable set it was measured in.
+        _for = verification_adapter._actions_for
+        for name, action in (("set_volume", "volume"), ("notify", "notify"),
+                             ("beep", "beep"), ("open_app", "open_app")):
+            with self.subTest(name=name):
+                self.assertEqual(_for(name, "40"), _for(
+                    "system", {"action": action, "input": "40"}))
+
+    def test_an_honest_volume_report_is_accepted(self):
+        self.assertTrue(self.supported("volume", "Volume set to 40%.",
+                                       "I changed your volume to 40%."))
+        self.assertTrue(self.supported("volume", "Volume set to 40%.",
+                                       "Done - volume set to 40%."))
+
+    def test_an_honest_notification_report_is_accepted(self):
+        self.assertTrue(self.supported("notify", "Notification sent: Build",
+                                       "I sent you a notification."))
+        self.assertTrue(self.supported("notify", "Notification sent: Build",
+                                       "I posted a toast."))
+
+    def test_a_completion_about_a_beep_or_a_launch_is_accepted(self):
+        self.assertTrue(self.supported("beep", "Beep.", "Done - I beeped."))
+        self.assertTrue(self.supported("open_app", "Opened notepad.",
+                                       "Done - Notepad is open."))
+
+    def test_a_transient_call_never_evidences_an_unrelated_verb(self):
+        # The grant is each action's own vocabulary. A volume call cannot vouch for
+        # a file it never touched and a beep cannot vouch for a script.
+        self.assertFalse(self.supported("volume", "Volume set to 40%.",
+                                        "I saved the file to disk."))
+        self.assertFalse(self.supported("notify", "Notification sent: Build",
+                                        "I deleted the folder."))
+        self.assertFalse(self.supported("beep", "Beep.", "I ran the script."))
+
+    def test_the_grant_covers_the_verb_not_the_object(self):
+        # The disclosed cost of item 15, pinned so a later change cannot widen it by
+        # accident: evidence is a turn's verb set, not a verb-object match, so a
+        # successful toast now vouches for any `send`/`publish` sentence in that
+        # turn. This is the semantics the engine already had — six rows granted
+        # `edit` and seven granted `send` before these four landed, none of them
+        # object-aware, and a reply-vs-output topic matcher would invent a rule no
+        # existing row carries. Measured 2026-12-02, not inferred.
+        self.assertTrue(self.supported("notify", "Notification sent: Build",
+                                       "I published the post."))
+        self.assertTrue(self.supported("volume", "Volume set to 40%.",
+                                       "I edited your report."))
+
+    def test_a_claim_with_no_call_behind_it_is_still_refused(self):
+        engine = verification_adapter.build_engine([])
+        is_supported = verification_adapter.reply_is_supported
+        self.assertFalse(is_supported(engine, "I changed your volume to 40%."))
+        self.assertFalse(is_supported(engine, "I sent you a notification."))
+        self.assertFalse(is_supported(engine, "Done - Notepad is open."))
+
+    def test_a_refusal_in_the_return_string_is_not_evidence(self):
+        # "The return string is accepted as evidence" cannot mean "any string": the
+        # handler said no, so the honest-looking claim stays unproven.
+        self.assertFalse(self.supported("volume", "ERROR: pycaw is unavailable",
+                                        "I changed your volume to 40%."))
+        self.assertFalse(self.supported("notify", "ERROR: winotify not installed.",
+                                        "I sent you a notification."))
 
     def test_each_read_action_evidences_reading_only(self):
         for action in READ_ACTIONS:

@@ -14,14 +14,14 @@ approval relay. The two power legs stub `subprocess.Popen` deliberately: the
 smoke must be able to prove the gate fired without being able to shut the PC off
 if it did not.
 
-The volume and notify legs assert evidence *parity*, not acceptance. Neither
-action had a `TOOL_EVIDENCE`/`DOMAIN_ACTION_EVIDENCE` entry before the collapse
-and neither has one after — measured at `d46e5d3`, `_actions_for("set_volume",
-"40")` and `_actions_for("notify", ...)` both returned `frozenset()`, so a
-completion claim about them was already rejected as unprovable. A toast and a
-mixer level leave no artifact the goal verifier can replay. Recording the gap is
-§14's job; pretending the collapse closed it would make this smoke pass for the
-wrong reason.
+The volume and notify legs assert evidence *acceptance*, which they did not until
+§14 item 15 was ruled on 2026-12-02: a mixer level and a toast leave no artifact the
+goal verifier can replay, so a successful call and its own return string are now the
+evidence and an honest report is not punished for the missing file. Before that
+change these two legs pinned the opposite — `_actions_for` returned `frozenset()`
+for `set_volume` and `notify` at `d46e5d3`, so a completion claim about them was
+rejected as unprovable. The fabrication guards are untouched: with no call behind the
+sentence, or with an `ERROR:` return string, the same claims are still refused.
 
 Run directly: python tests/gui_system_cluster_smoke.py
 Not named test_*.py so unittest discovery does not import it.
@@ -137,20 +137,24 @@ assert "current_time[time](" in line[0], line[0][:200]
 assert "December" in line[0].split("Result:", 1)[-1], line[0][:200]
 assert_accepted(steps, "current_time -> system(time)")
 
-# 4. system_control write, measured on the machine and restored. `volume` has
-#    no evidence verbs, so the verifier rejects a completion claim for it and
-#    always did: `set_volume` was rejected the same way before the collapse, so
-#    the leg asserts that parity instead of pretending the claim is provable.
+# 4. system_control write, measured on the machine and restored. Since the
+#    §14 item 15 ruling the verifier accepts the handler's own return string for
+#    a mixer level, so this leg asserts acceptance of the honest report.
 vol = agent._get_volume_interface()
 before_level, before_mute = vol.GetMasterVolumeLevelScalar(), vol.GetMute()
 try:
-    steps = drive("Set my volume to 40 percent", call("volume", "40"))
+    steps = drive("Set my volume to 40 percent",
+                  call("volume", "40"),
+                  finish={"tool": "done",
+                          "input": "Done - I changed your volume to 40%."})
     assert_dispatched(steps, "system[volume]", "Volume set to 40%.")
     pump(10)
     assert abs(vol.GetMasterVolumeLevelScalar() - 0.40) < 0.01, "volume did not move"
-    assert verification_adapter._actions_for(
-        "set_volume", "40") == verification_adapter._actions_for(
-        "system", {"action": "volume", "input": "40"}) == frozenset()
+    assert_accepted(steps, "system(volume)")
+    cluster = verification_adapter._actions_for(
+        "system", {"action": "volume", "input": "40"})
+    assert cluster == verification_adapter._actions_for("set_volume", "40") \
+        == {"edit"}
 finally:
     vol.SetMasterVolumeLevelScalar(before_level, None)
     vol.SetMute(int(before_mute), None)
@@ -158,17 +162,19 @@ pump(10)
 assert abs(vol.GetMasterVolumeLevelScalar() - before_level) < 0.01, "volume not restored"
 assert vol.GetMute() == before_mute, "mute state not restored"
 
-# 5. A text-taking action whose argument the handler actually parses. `notify`
-#    evidences nothing, like the standalone name before it: a toast leaves no
-#    artifact the goal verifier can replay, so the leg pins the parity rather
-#    than the acceptance.
+# 5. A text-taking action whose argument the handler actually parses. A toast
+#    leaves no artifact, so `notify` now evidences `send` from its own return
+#    string and the leg asserts acceptance rather than the old parity.
 steps = drive("Tell me the system cluster smoke ran",
-              call("notify", "Kestrel smoke|system cluster GUI smoke"))
+              call("notify", "Kestrel smoke|system cluster GUI smoke"),
+              finish={"tool": "done",
+                      "input": "Done - I sent you a notification about the smoke."})
 assert_dispatched(steps, "system[notify]", "Notification sent")
+assert_accepted(steps, "system(notify)")
 assert verification_adapter._actions_for(
-    "notify", "Kestrel smoke|system cluster GUI smoke") == \
+    "system", {"action": "notify", "input": "Kestrel smoke|x"}) == \
     verification_adapter._actions_for(
-        "system", {"action": "notify", "input": "Kestrel smoke|x"}) == frozenset()
+        "notify", "Kestrel smoke|system cluster GUI smoke") == {"send", "publish"}
 
 # 6. The §7.3 gate through the cluster: a model-written token is refused before
 #    the executor is reachable, so the PC cannot be signalled by this leg.
