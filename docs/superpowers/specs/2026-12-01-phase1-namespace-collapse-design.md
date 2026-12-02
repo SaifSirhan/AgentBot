@@ -989,7 +989,11 @@ measured against the file at `bc38aef`, `261347e`, `5018a93`, `997534e` and here
 'source|pat1,pat2|dest' (add |confirm to execute)` (`agent.py:2186`, `:2202`) and the raw handler still honors
 `|confirm` (`agent.py:2189`): the human `/move` slash command (`agent_gui_qt.py:6279`) calls that handler
 directly, and §7.3's rule is only that a *model* cannot self-approve — the wrapper enforces that, and the
-wrapper's rejection text is what a model sees. `_ROUTED.allowed.add("read_artifact")` (`agent.py:7659`) and
+wrapper's rejection text is what a model sees. **Superseded 2026-12-03 by §14 item 13:** the field word is now
+`substr1,substr2` in *every* carrier, these error strings included, and a glob character in a `move` field is
+refused outright. Unchanged is the part §7.3 governs: the raw handler still honors `|confirm`, because the human
+`/move` slash command calls it directly and only a *model* is barred from self-approving. The `agent.py` line
+numbers in this section are the step-4 tree's; current ones are in §14 item 13. `_ROUTED.allowed.add("read_artifact")` (`agent.py:7659`) and
 the pager's "Use read_artifact to view the full text." (`autonomous_loop.py:271`) stay for the same reason:
 the carve-out grants one action, and granting the cluster instead would hand an autonomous turn all ten.
 `LEGACY_READ_ONLY_TOOLS` keeps the retired names (`verification_adapter.py:82`) because a step recorded
@@ -1613,14 +1617,52 @@ commit or push without a new explicit ask.
     of delegation merge — and at 6,100 nothing will notice several thousand chars of drift. That job moves to the
     lessons cap (§14 item 10, ruled and still to be implemented) and to Phase 2 retrieval, where the user agreed the
     tight budget comes back.
-13. **`files(find)` globs and `files(move)` does not** (opened by §9.7's finding 1, 2026-12-02). One
-    `'pat1,pat2'` spelling, two matchers: `_name_matches` (agent.py:2124) treats `*?[` as a glob, `move_files`
-    (agent.py:2208) does a substring test. Documented and pinned rather than unified, because making `move`
-    glob would widen what an approval-gated destructive tool can touch, which is a security decision the user
-    makes, not a cleanup. **Ruled 2026-12-02: keep them apart and rename what the move action asks for** — the
-    model must use an explicit, unambiguous word, because *"the risk of a destructive tool silently
-    over-matching files (moving 50 files instead of 1) is unacceptable."* So the matchers stay divergent by
-    design and the ambiguous spelling is refused rather than reinterpreted. Not yet implemented.
+13. ~~**`files(find)` globs and `files(move)` does not**~~ — **landed 2026-12-03.** Opened by §9.7's finding 1,
+    and one `pat1,pat2` spelling covered two matchers: `_name_matches` (agent.py:2148) treats `*?[` as a glob,
+    `move_files` (agent.py:2201, substring test at :2244) does not. Documented and pinned rather than unified,
+    because making `move` glob would widen what an approval-gated destructive tool can touch, which is a security
+    decision the user makes, not a cleanup. **Ruled 2026-12-02: keep them apart and rename what the move action
+    asks for** — the model must use an explicit, unambiguous word, because *"the risk of a destructive tool silently
+    over-matching files (moving 50 files instead of 1) is unacceptable."*
+    **Implemented as:** the field word is now `substr1,substr2` everywhere move is advertised — `FILES_ACTIONS["move"]`,
+    the `files` `ToolSpec` description, `prompt_catalog.DESCRIPTIONS["files"]`, `move_files`'s docstring and its own
+    arity error, both `move_files_tool` error strings, `skills/core_tools/SKILL.md`, and the GUI's `/move` help and
+    format error — and a `move` field carrying a glob character is **refused** rather than answered. The guard reads
+    the raw field before
+    `_resolve_folder`, so a refusal resolves no folder, walks no tree and creates no destination, which the test
+    asserts rather than assumes. The glob alphabet is now one constant, `GLOB_CHARS = "*?["` (agent.py:2145), shared
+    by `_name_matches` and the refusal, so the two cannot drift apart.
+    **A carrier I nearly missed, and the claim about it that did not survive measurement:** searching for the old
+    spelling as `pat1` did not find `prompt_catalog.DESCRIPTIONS["files"]`, which wrote `move 'src|pats|dest'` — plural
+    `pats`, no digit. I first wrote that this entry *"overrides the registry text in the routed prompt"*, which would
+    have made it the most important carrier of the four. `scratch/probe_catalog_ab.py` refutes it: the catalog string
+    was patched back to the old spelling — with `prompt_catalog.build_tools`' `@lru_cache(maxsize=1)` (prompt_catalog.py:226)
+    cleared, because the first run of that probe reported a zero delta purely from the cache — and the plan prompt
+    stayed at 15,765/14,985 and the routed prompt at 9,348, byte-for-byte unchanged. The reason is in the router:
+    `prompt_router.py:306-310` takes `tool_registry.describe(name)` whenever a registry is passed, and `agent.py:1282`
+    always passes `TOOL_REGISTRY`. So the registry `ToolSpec` is the model-facing carrier and the catalog entry is a
+    fallback for a caller that passes no registry. It is still synced and still asserted, because a stale copy is what
+    the next caller reads — but it is corrected for hygiene, not for reach. The surviving repo-wide `pats` hits are the
+    two that should survive: `docs/AGENTBOT_CAPABILITY_ROADMAP.md:301`, an explicitly pre-fix measurement, and this
+    test's own `assertNotIn`.
+    **One premise I measured before trusting:** I first wrote that `_parse_patterns` (agent.py:2138) splits on
+    `[`, which would shred `notes[0-9].txt` into a bare `notes` and over-match directly. It does not — the class is
+    `[,\|;]+`, i.e. comma, pipe, semicolon only, and the pattern arrives intact (verified in-process). So the real
+    chain is quieter: the intact pattern matches nothing, the model sees a no-op, and *then* loosens it to `notes`.
+    Refusing the glob character breaks that chain at its first link, which is why the refusal is the fix and not a
+    narrower substring rule. **`find` is untouched** and still globs, so the divergence the ruling chose stands.
+    **Retargeted assertion, disclosed:** `FilesPatternContractTests.test_find_globs_where_move_matches_substrings`
+    pinned the silent `"No files matching"` answer for `move` with `*.txt`; it now pins the `ERROR:` refusal. No leg
+    was deleted, and three new legs cover the refusal, the advertised word in all four places the field is spelled out
+    (two of them model-facing, per the paragraph above), and the manual/GUI text that no test otherwise executes.
+    **Cost, stated plainly:** a file whose *name* genuinely contains `*`, `?` or `[` can no longer be moved by
+    substring through this tool; `find` plus a bracket-free substring is the way out. Deliberate — the tool cannot
+    tell "a glob I meant" from "a literal name I meant", and for a destructive action the safe reading is neither.
+    **Prompt cost, measured not assumed:** the plan prompt is 15,765 chars = 3,941.2 est on the full build and 14,985
+    = 3,746.2 on the static one, against the 6,500/6,100 guards raised in item 12; `python tools_payload.py` still
+    reports 94 tools / 29,505 chars for the default and group-chat turns and 98 / 30,719 for the autonomous loop. The
+    only carrier that changes a number a guard reads is the registry `ToolSpec`, and its reflow was checked to preserve
+    the concatenated string exactly, which is why the payload is unchanged from item 12's 29,505.
 14. ~~**The step line cannot name a cluster's action**~~ — **landed 2026-12-02; see §9.8 for the format, the
     six writers and the mutation probe.** The original finding, for the record: `Action: {tool}({inp})` carried
     no action token, so `_evals.record_trace`, the skill generator's copy and `_PET_READ_TOOLS` all saw `files`
@@ -1869,3 +1911,17 @@ item 15 recorded**: re-counting the captures item 15 names, `selfevidence_rednam
 names and 4 non-test `ERROR:` lines the runner prints separately, and `step5_rednames.txt` + `fail_step5_adapter.txt`
 union to the same 15, so 17 is reproducible from neither and the §15 paragraph above is corrected in place. The
 name-level verdict is unchanged either way: zero additions, zero removals.
+
+Item 13's rename is evidenced by `scratch/sweep_full_move_rename.txt`: **117 discovered, 115 run, 2,529 tests, 111
+green, 4 red, 0 `NO_RESULT`, `rc=0`**. Against item 12's sweep of the same committed tree
+(`scratch/sweep_full_budget6100.txt`, 115 / 2,526 / 111 / 4), the per-module rows were compared as (count, verdict)
+tuples and exactly one differs: `tests.test_files_cluster` went 58 → 61, which is this commit's three new legs. No
+module changed verdict, none appeared or disappeared, and the 3-test delta is fully accounted for. The 4 red modules
+are the same four and were re-run solo for their names (`scratch/rednames_move_rename.txt`); normalising the
+`FAIL:/ERROR:` prefix off the baseline capture leaves **the identical 15 names, zero added, zero removed**. One
+earlier sweep of this change was stopped at 39/115 rather than reported, because `prompt_catalog.py` was edited while
+it ran and its rows would have measured two different trees; the number above is the restarted run. No live GUI slash
+run was made this round: the `/move` path is `agent.move_files(args)` called directly from `agent_gui_qt.py:6288`, and
+what is covered is that function plus the help text read as data (`test_the_manual_and_the_slash_help_use_the_same_move_word`),
+not a click through the window. `scratch/probe_catalog_ab.py` is the A/B described in §14 item 13 — including the
+`lru_cache` mistake it caught, which is why its output is a negative result rather than a confirmation.

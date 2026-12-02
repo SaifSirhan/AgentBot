@@ -67,9 +67,9 @@ DESCRIPTIONS = {
     "rag_search": "Search the user's indexed documents by keywords.",
     "files": (
         "Work on files with one action: find or read a path, write "
-        "'name|content', patch 'path|||old|||new', move 'src|pats|dest' "
-        "(asks before moving), mkdir, open_folder, symbols, repo_map, "
-        "artifact."),
+        "'name|content', patch 'path|||old|||new', "
+        "move 'src|substr1,substr2|dest' (asks before moving), mkdir, "
+        "open_folder, symbols, repo_map, artifact."),
     "edit_document": "Edit DOCX/XLSX/PPTX/PDF by plain-language instruction.",
     "inspect_docx": "Map a DOCX's paragraphs, tables, cells before editing.",
     "edit_docx_safe": "Locked, atomic Word edit; use for every .docx change.",

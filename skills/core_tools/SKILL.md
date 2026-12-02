@@ -518,10 +518,12 @@ CODE EDITING (use these whenever the user asks to change or inspect code)
     holding * ? or [ is a glob; any other pattern matches part of the name,
     case-insensitive. Folder can be 'downloads', 'desktop', 'documents',
     'telegram desktop', or a path. NEVER guess filenames.
-  files(action="move", input='source|pat1,pat2|dest') — lists what would move and
-    changes nothing; add |execute to request the move, which the user approves in
-    the dialog. Patterns are plain substrings here, NOT globs: '*.txt' matches
-    nothing, so write 'txt'. ALWAYS preview before moving.
+  files(action="move", input='source|substr1,substr2|dest') — lists what would
+    move and changes nothing; add |execute to request the move, which the user
+    approves in the dialog. This field holds plain substrings, NOT globs, and a
+    pattern carrying * ? or [ is refused outright rather than matching nothing,
+    so write 'txt' or the exact filename. For a glob, use files(action="find")
+    and move the names it lists. ALWAYS preview before moving.
 
 PC CONTROL
   run_command(input) — run a system command.

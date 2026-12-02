@@ -829,9 +829,10 @@ HELP_TEXT = (
     "/find  Folder|pat1,pat2\n"
     "       e.g.  /find telegram desktop|SPM,CTU,LCC\n"
     "       Folder alone works too:  /find SPM,CTU\n\n"
-    "/move  Source|pat1,pat2|Dest            → preview\n"
-    "/move  Source|pat1,pat2|Dest|confirm    → execute\n"
-    "       e.g.  /move downloads|SPM,CTU|semester1\n\n"
+    "/move  Source|substr1,substr2|Dest        → preview\n"
+    "/move  Source|substr1,substr2|Dest|confirm → execute\n"
+    "       e.g.  /move downloads|SPM,CTU|semester1\n"
+    "       substrings only — * ? [ are refused, use /find for a glob\n\n"
     "/mkdir Name       → creates under Downloads (or give a full path)\n\n"
     "Code inspection — read-only, cannot modify anything:\n\n"
     "/symbols file.py  → every class/function with line numbers\n"
@@ -6283,7 +6284,7 @@ class AgentWindow(QMainWindow):
             return self._finish_slash_command(text, result)
 
         if cmd == "/move":
-            result = ("ERROR: format is /move Source|pat1,pat2|Dest (add |confirm to execute)"
+            result = ("ERROR: format is /move Source|substr1,substr2|Dest (add |confirm to execute)"
                       if args.count("|") < 2 else agent.move_files(args))
             return self._finish_slash_command(text, result)
 

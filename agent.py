@@ -2141,9 +2141,13 @@ def _parse_patterns(pattern_field):
     return [p.strip().lower() for p in parts if p.strip()]
 
 
+# The characters that make a name pattern a glob rather than a substring.
+GLOB_CHARS = "*?["
+
+
 def _name_matches(name, pattern):
     """Glob when the pattern contains wildcards, substring otherwise."""
-    if any(char in pattern for char in "*?["):
+    if any(char in pattern for char in GLOB_CHARS):
         return fnmatch.fnmatchcase(name, pattern)
     return pattern in name
 
@@ -2196,17 +2200,29 @@ def find_files(input_str):
 
 def move_files(input_str):
     """
-    Move files matching one or more patterns.
+    Move files whose names contain one or more substrings.
     Formats:
-      'source|pat1,pat2|dest'           -> preview
-      'source|pat1,pat2|dest|confirm'   -> execute
+      'source|substr1,substr2|dest'         -> preview
+      'source|substr1,substr2|dest|confirm' -> execute
     """
     parts = [p.strip() for p in input_str.split("|")]
     if len(parts) < 3:
-        return "ERROR: move_files needs 'source|pat1,pat2|dest' (add |confirm to execute)."
+        return ("ERROR: move_files needs 'source|substr1,substr2|dest' "
+                "(add |confirm to execute).")
 
     src_name, pattern_field, dest_name = parts[0], parts[1], parts[2]
     confirmed = len(parts) >= 4 and parts[3].lower() == "confirm"
+
+    # `move` matches substrings, so a glob is either a silent no-op ('*.txt'
+    # matches nothing) or, after the model loosens it to 'notes', an over-match
+    # that moves files the preview never meant to name. Refuse the wildcards
+    # instead of answering them, and point at the action that does glob.
+    globbed = sorted({ch for ch in pattern_field if ch in GLOB_CHARS})
+    if globbed:
+        return ("ERROR: move takes plain substrings, not globs; "
+                f"'{pattern_field}' holds {''.join(globbed)}. Put substrings or "
+                "exact filenames in that field, or use files(action=\"find\") "
+                "for a glob and move the names it lists.")
 
     src = _resolve_folder(src_name)
     if not src:
@@ -2292,13 +2308,14 @@ def move_files_tool(input_str):
     if "confirm" in tokens:
         return ("ERROR: 'confirm' from a tool call is not user approval; nothing "
                 "was moved. To request execution, call files("
-                'action="move", input=\'source|pats|dest|execute\'); '
+                'action="move", input=\'source|substr1,substr2|dest|execute\'); '
                 "the user will be asked to approve.")
     if "execute" not in tokens:
         return _agent_facing_preview(move_files(input_str))
     clean = [p for p in parts if p.lower() != "execute"]
     if len(clean) < 3:
-        return "ERROR: files 'move' needs 'source|pat1,pat2|dest' plus 'execute'."
+        return ("ERROR: files 'move' needs 'source|substr1,substr2|dest' plus "
+                "'execute'.")
     objective = (f"Move files matching '{clean[1]}' from '{clean[0]}' "
                  f"to '{clean[2]}'")
     if not kali_bus.request_action_approval(
@@ -5920,7 +5937,7 @@ FILES_ACTIONS = {
     "read": ("read_file", 1, "an exact file path"),
     "write": ("_write_file_tool", 1, "'filename|content'"),
     "patch": ("patch_file", 1, "'path|||old_text|||new_text'"),
-    "move": ("move_files_tool", 1, "'source|pat1,pat2|dest'"),
+    "move": ("move_files_tool", 1, "'source|substr1,substr2|dest'"),
     "mkdir": ("make_folder", 1, "a folder name"),
     "open_folder": ("find_and_open_folder", 1, "a folder name"),
     "symbols": ("list_symbols", 1, "a .py file path"),
@@ -6766,10 +6783,10 @@ def _build_tool_registry():
                 "Work on files with one action: find = list name matches, "
                 "read = a path's text, write = create/overwrite "
                 "'filename|content', patch = 'path|||old|||new', move = "
-                "'src|pats|dest' (execute asks the user first), mkdir = a new "
-                "folder, open_folder = show it in Explorer, symbols = a .py "
-                "file's symbols, repo_map = a folder's outline, artifact = "
-                "re-read stored tool output by id."),
+                "'src|substr1,substr2|dest' (execute asks the user first), "
+                "mkdir = a new folder, open_folder = show it in Explorer, "
+                "symbols = a .py file's symbols, repo_map = a folder's "
+                "outline, artifact = re-read stored tool output by id."),
             input_schema={
                 "type": "object",
                 "properties": {

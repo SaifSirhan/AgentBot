@@ -562,14 +562,16 @@ class FilesArtifactPagingTests(unittest.TestCase):
 
 
 class FilesPatternContractTests(unittest.TestCase):
-    """One `input` format, two matching rules — pinned so it stays documented."""
+    """Two advertised field words, two matchers — the naming is what keeps them
+    apart, so the legs below pin the word, the refusal and the docs together."""
 
     def test_find_globs_where_move_matches_substrings(self):
-        # `find` runs patterns through `_name_matches` (agent.py:2124), which
+        # `find` runs patterns through `_name_matches` (agent.py:2148), which
         # treats a pattern holding * ? [ as a glob. `move` uses a plain
-        # substring test, so '*.txt' finds nothing there. The collapse puts both
-        # behind the same 'pat1,pat2' spelling, so the skill manual states the
-        # difference; this test is what stops the manual from drifting.
+        # substring test. The collapse put both behind one 'pat1,pat2' spelling,
+        # so ruling 2 renamed move's field to substrings and made a glob there
+        # an outright refusal — this leg used to assert the silent "No files
+        # matching" answer, which is the behaviour that replaced it.
         with tempfile.TemporaryDirectory() as tmp:
             src = os.path.join(tmp, "src")
             os.makedirs(src)
@@ -589,8 +591,94 @@ class FilesPatternContractTests(unittest.TestCase):
                             "a preview moved the file")
             self.assertFalse(os.path.exists(os.path.join(tmp, "dst")))
         self.assertIn("note.txt", found)
-        self.assertIn("No files matching", preview)
+        self.assertTrue(preview.startswith("ERROR:"), preview)
         self.assertIn("PREVIEW", substring)
+
+    def test_move_refuses_globs_and_names_the_substring_word(self):
+        # Ruling 2: one spelling may not mean two matchers on a destructive
+        # action. `_parse_patterns` splits on comma/pipe/semicolon only (verified,
+        # not assumed), so 'notes[0-9].txt' reaches `move` intact and matches
+        # nothing — the model then loosens to 'notes' and moves every note file.
+        # The silent no-op is the trap, so `move` refuses * ? [ outright.
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "src")
+            os.makedirs(src)
+            for name in ("note.txt", "notes_old.txt"):
+                with open(os.path.join(src, name), "w") as handle:
+                    handle.write("x")
+            dst = os.path.join(tmp, "dst")
+            starred = agent._execute_tool_impl(
+                {"tool": "files", "action": "move",
+                 "input": f"{src}|*.txt|{dst}"})
+            bracketed = agent._execute_tool_impl(
+                {"tool": "files", "action": "move",
+                 "input": f"{src}|notes[0-9].txt|{dst}"})
+            questioned = agent._execute_tool_impl(
+                {"tool": "files", "action": "move",
+                 "input": f"{src}|note?.txt|{dst}"})
+            literal = agent._execute_tool_impl(
+                {"tool": "files", "action": "move",
+                 "input": f"{src}|notes_old|{dst}"})
+            # Inside the block: after it, the tree is gone and a missing folder
+            # would read as "the refusal created it".
+            self.assertFalse(os.path.exists(dst), "a refusal created the folder")
+            self.assertTrue(os.path.exists(os.path.join(src, "note.txt")))
+            self.assertIn("PREVIEW", literal)
+        for label, refusal in (("starred", starred), ("bracketed", bracketed),
+                               ("questioned", questioned)):
+            self.assertTrue(refusal.startswith("ERROR:"), f"{label}: {refusal}")
+            self.assertIn("substr", refusal, label)
+            # The glob-capable action is the way out, so say so.
+            self.assertIn("find", refusal, label)
+        # A refusal is not an empty preview, or the model retries with a
+        # narrower glob instead of a substring.
+        self.assertNotIn("No files matching", starred)
+
+    def test_move_is_advertised_as_substrings_in_every_carrier(self):
+        # The refusal only helps if the advertised spelling already says what the
+        # field takes; all three carriers reach the model, so all must say substr.
+        hint = agent.FILES_ACTIONS["move"][2]
+        self.assertIn("substr", hint)
+        self.assertNotIn("pat1", hint)
+        description = agent.TOOL_REGISTRY.get("files").description
+        self.assertIn("substr", description)
+        self.assertNotIn("src|pats|dest", description)
+        # The routed prompt prefers the registry (prompt_router.py:306-310), so on
+        # today's path this entry is a fallback for callers that pass no registry.
+        # It still must not carry the retired word: a stale copy is what the next
+        # caller reads, and a probe showed the old spelling is not model-facing.
+        import prompt_catalog
+        catalog = prompt_catalog.DESCRIPTIONS["files"]
+        self.assertIn("substr", catalog)
+        self.assertNotIn("src|pats|dest", catalog)
+        # `find` keeps a pattern-shaped word so the two actions read differently.
+        self.assertIn("pattern", agent.FILES_ACTIONS["find"][2])
+
+    def test_the_manual_and_the_slash_help_use_the_same_move_word(self):
+        # Neither the skill manual nor /move is executed by a test, so a drifted
+        # spelling is invisible until the model copies it. Read the text.
+        repo = Path(__file__).resolve().parent.parent
+        manual = (repo / "skills" / "core_tools" / "SKILL.md").read_text(
+            encoding="utf-8")
+        move_lines = [line for line in manual.splitlines()
+                      if 'action="move"' in line]
+        self.assertTrue(move_lines, "the manual no longer documents files move")
+        for line in move_lines:
+            self.assertIn("substr", line)
+            self.assertNotIn("pat1", line)
+        find_lines = [line for line in manual.splitlines()
+                      if 'action="find"' in line]
+        self.assertTrue(any("pat1,pat2" in line for line in find_lines),
+                        "find lost the glob spelling it still honours")
+        gui = (repo / "agent_gui_qt.py").read_text(encoding="utf-8", errors="replace")
+        # Only lines that show the argument shape; `"/move",` in the command list
+        # carries no field word and must not be dragged into the contract.
+        help_lines = [line for line in gui.splitlines()
+                      if "/move" in line and "Source|" in line]
+        self.assertEqual(len(help_lines), 3, help_lines)
+        for line in help_lines:
+            self.assertIn("substr", line)
+            self.assertNotIn("pat1", line)
 
 
 if __name__ == "__main__":
