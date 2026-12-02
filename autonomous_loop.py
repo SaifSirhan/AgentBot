@@ -38,6 +38,31 @@ SCRATCHPAD_TOOLS = {
 CONTROL_TOOLS = frozenset({"request_tool", "done", *SCRATCHPAD_TOOLS})
 
 
+def _polling_target(entry, registry):
+    """One polling allowance, in the form the guard compares.
+
+    A caller names what it wants to repeat: a bare tool, or one action of a
+    cluster. A bare name is resolved through `call_action` so a tool retired
+    into a cluster keeps the allowance it was granted by name — otherwise the
+    collapse silently drops it. A bare name for a cluster is refused instead,
+    because `system` would shelter `shutdown` behind a status read's leeway.
+    """
+    if isinstance(entry, str) and entry.strip():
+        target = call_action(entry)
+    elif (isinstance(entry, (tuple, list)) and 1 <= len(entry) <= 2
+            and all(isinstance(part, str) and part.strip() for part in entry)):
+        target = (entry[0], entry[1] if len(entry) == 2 else None)
+    else:
+        raise ValueError("polling_tools must contain tool names or "
+                         "(tool, action) pairs")
+    if target[1] is None and registry is not None:
+        spec = registry.get(target[0])
+        if spec is not None and getattr(spec, "action_effects", None):
+            raise ValueError(
+                f"polling_tools must name an action of '{target[0]}'")
+    return target
+
+
 def has_substantive_success(history):
     return any(item.ok is True and item.tool not in CONTROL_TOOLS for item in history)
 
@@ -182,9 +207,9 @@ class AutonomousLoop:
         probes = frozenset(delegation_probe_tools or ())
         if any(not isinstance(name, str) or not name.strip() for name in probes):
             raise ValueError("delegation_probe_tools must contain tool names")
-        polling = frozenset(polling_tools or ())
-        if any(not isinstance(name, str) or not name.strip() for name in polling):
-            raise ValueError("polling_tools must contain tool names")
+        polling = frozenset(
+            _polling_target(entry, tool_registry)
+            for entry in (polling_tools or ()))
         if (isinstance(wall_clock_timeout, bool)
                 or not isinstance(wall_clock_timeout, (int, float))
                 or not wall_clock_timeout > 0):
@@ -330,7 +355,7 @@ class AutonomousLoop:
             "play_macro must recheck permissions, current UI "
             "preconditions, and cancellation for every action. "
             "Playback commands (pause, skip, next, stop the music) use "
-            "media_control; never play_on_youtube for playback. "
+            "system[media]; never play_on_youtube for playback. "
             "Queueing a song uses queue_on_ytm. "
             "Never say a song is queued, paused, or playing without a "
             "successful tool result. "

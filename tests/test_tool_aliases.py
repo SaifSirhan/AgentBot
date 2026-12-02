@@ -28,7 +28,9 @@ class AliasTests(unittest.TestCase):
 
     def test_known_aliases_resolve(self):
         self.assertEqual(tool_registry.resolve_alias("list_files"), "files")
-        self.assertEqual(tool_registry.resolve_alias("get_status"), "system_status")
+        # `get_status` was the last name-to-name alias; aimed at a retired
+        # name it would now stop short of the cluster, so it points at it.
+        self.assertEqual(tool_registry.resolve_alias("get_status"), "system")
         self.assertEqual(tool_registry.resolve_alias("remember_fact"), "remember")
 
     def test_unknown_names_are_unchanged(self):

@@ -128,19 +128,19 @@ class SkillIntegrationTests(unittest.TestCase):
         self.assertIn("use rag_search", prompt)
         self.assertIn("cite the retrieved source", prompt)
 
-    def test_prompt_enforces_media_control_and_music_honesty(self):
+    def test_prompt_enforces_the_system_cluster_and_music_honesty(self):
         prompt = agent._build_plan_prompt("hello", "")
         self.assertIn(
             "If the user says pause, skip, next, or stop the music, you MUST "
-            "use media_control (global media keys), NOT play_on_youtube.",
+            "use system[media] (global media keys), NOT play_on_youtube.",
             prompt)
         self.assertIn(
             "NEVER say a song is queued, paused, or playing unless you have "
-            "successfully run media_control, play_on_youtube, or queue_on_ytm "
+            "successfully run system[media], play_on_youtube, or queue_on_ytm "
             "and verified the result. Do not guess.", prompt)
         self.assertIn(
             "If the user asks to queue a song, use queue_on_ytm, NOT "
-            "media_control or play_on_youtube.", prompt)
+            "system[media] or play_on_youtube.", prompt)
 
     def test_core_tools_manual_documents_music_controls_and_queue(self):
         manual = " ".join(agent.load_skill_tool("core_tools").split())
@@ -149,8 +149,9 @@ class SkillIntegrationTests(unittest.TestCase):
         self.assertIn("no queue API", manual)
         self.assertIn(
             "If the user asks to queue a song, use queue_on_ytm. If they ask "
-            "to skip or pause, use media_control. NEVER claim you queued or "
-            "paused a song unless you actually ran one of these tools.", manual)
+            "to skip or pause, use system(action=\"media\"). NEVER claim you "
+            "queued or paused a song unless you actually ran one of these "
+            "tools.", manual)
 
     def test_core_tools_manual_holds_the_full_catalog(self):
         manual = agent.load_skill_tool("core_tools")

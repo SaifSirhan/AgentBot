@@ -1,13 +1,13 @@
 {
-  "generated_at": "2026-12-02T02:17:57+00:00",
-  "commit": "340ff99",
+  "generated_at": "2026-12-02T07:25:45+00:00",
+  "commit": "d46e5d3",
   "interpreter": "3.11.9",
   "counter": "chars = len(json.dumps(spec, ensure_ascii=False)); est tokens = chars / 4",
   "scenarios": {
     "default": {
-      "tool_count": 105,
-      "total_chars": 32268,
-      "est_tokens_chars_div_4": 8067,
+      "tool_count": 94,
+      "total_chars": 29494,
+      "est_tokens_chars_div_4": 7374,
       "tools": [
         {
           "name": "kali_task",
@@ -20,6 +20,10 @@
         {
           "name": "sprite_control",
           "chars": 602
+        },
+        {
+          "name": "system",
+          "chars": 577
         },
         {
           "name": "remember",
@@ -40,10 +44,6 @@
         {
           "name": "delegate_task",
           "chars": 425
-        },
-        {
-          "name": "check_battery_health",
-          "chars": 393
         },
         {
           "name": "click_coordinates",
@@ -134,10 +134,6 @@
           "chars": 312
         },
         {
-          "name": "shutdown_pc",
-          "chars": 312
-        },
-        {
           "name": "send_gif",
           "chars": 309
         },
@@ -148,14 +144,6 @@
         {
           "name": "youtube_search",
           "chars": 309
-        },
-        {
-          "name": "media_control",
-          "chars": 308
-        },
-        {
-          "name": "restart_pc",
-          "chars": 307
         },
         {
           "name": "save_macro",
@@ -258,10 +246,6 @@
           "chars": 277
         },
         {
-          "name": "set_volume",
-          "chars": 277
-        },
-        {
           "name": "list_tasks",
           "chars": 273
         },
@@ -290,10 +274,6 @@
           "chars": 268
         },
         {
-          "name": "sleep_pc",
-          "chars": 267
-        },
-        {
           "name": "gmail_unread",
           "chars": 265
         },
@@ -308,10 +288,6 @@
         {
           "name": "show_last_result",
           "chars": 265
-        },
-        {
-          "name": "open_app",
-          "chars": 264
         },
         {
           "name": "gmail_read",
@@ -362,23 +338,11 @@
           "chars": 256
         },
         {
-          "name": "system_status",
-          "chars": 256
-        },
-        {
-          "name": "current_time",
-          "chars": 253
-        },
-        {
           "name": "watch_folder",
           "chars": 253
         },
         {
           "name": "list_brains",
-          "chars": 250
-        },
-        {
-          "name": "lock_pc",
           "chars": 250
         },
         {
@@ -416,14 +380,6 @@
         {
           "name": "set_name",
           "chars": 241
-        },
-        {
-          "name": "notify",
-          "chars": 235
-        },
-        {
-          "name": "beep",
-          "chars": 229
         },
         {
           "name": "todo",
@@ -432,9 +388,9 @@
       ]
     },
     "group_chat": {
-      "tool_count": 105,
-      "total_chars": 32268,
-      "est_tokens_chars_div_4": 8067,
+      "tool_count": 94,
+      "total_chars": 29494,
+      "est_tokens_chars_div_4": 7374,
       "tools": [
         {
           "name": "kali_task",
@@ -447,6 +403,10 @@
         {
           "name": "sprite_control",
           "chars": 602
+        },
+        {
+          "name": "system",
+          "chars": 577
         },
         {
           "name": "remember",
@@ -467,10 +427,6 @@
         {
           "name": "delegate_task",
           "chars": 425
-        },
-        {
-          "name": "check_battery_health",
-          "chars": 393
         },
         {
           "name": "click_coordinates",
@@ -561,10 +517,6 @@
           "chars": 312
         },
         {
-          "name": "shutdown_pc",
-          "chars": 312
-        },
-        {
           "name": "send_gif",
           "chars": 309
         },
@@ -575,14 +527,6 @@
         {
           "name": "youtube_search",
           "chars": 309
-        },
-        {
-          "name": "media_control",
-          "chars": 308
-        },
-        {
-          "name": "restart_pc",
-          "chars": 307
         },
         {
           "name": "save_macro",
@@ -685,10 +629,6 @@
           "chars": 277
         },
         {
-          "name": "set_volume",
-          "chars": 277
-        },
-        {
           "name": "list_tasks",
           "chars": 273
         },
@@ -717,10 +657,6 @@
           "chars": 268
         },
         {
-          "name": "sleep_pc",
-          "chars": 267
-        },
-        {
           "name": "gmail_unread",
           "chars": 265
         },
@@ -735,10 +671,6 @@
         {
           "name": "show_last_result",
           "chars": 265
-        },
-        {
-          "name": "open_app",
-          "chars": 264
         },
         {
           "name": "gmail_read",
@@ -789,23 +721,11 @@
           "chars": 256
         },
         {
-          "name": "system_status",
-          "chars": 256
-        },
-        {
-          "name": "current_time",
-          "chars": 253
-        },
-        {
           "name": "watch_folder",
           "chars": 253
         },
         {
           "name": "list_brains",
-          "chars": 250
-        },
-        {
-          "name": "lock_pc",
           "chars": 250
         },
         {
@@ -845,23 +765,15 @@
           "chars": 241
         },
         {
-          "name": "notify",
-          "chars": 235
-        },
-        {
-          "name": "beep",
-          "chars": 229
-        },
-        {
           "name": "todo",
           "chars": 229
         }
       ]
     },
     "autonomous_loop": {
-      "tool_count": 109,
-      "total_chars": 33482,
-      "est_tokens_chars_div_4": 8371,
+      "tool_count": 98,
+      "total_chars": 30708,
+      "est_tokens_chars_div_4": 7677,
       "tools": [
         {
           "name": "kali_task",
@@ -874,6 +786,10 @@
         {
           "name": "sprite_control",
           "chars": 602
+        },
+        {
+          "name": "system",
+          "chars": 577
         },
         {
           "name": "remember",
@@ -900,10 +816,6 @@
           "chars": 425
         },
         {
-          "name": "check_battery_health",
-          "chars": 393
-        },
-        {
           "name": "click_coordinates",
           "chars": 339
         },
@@ -992,10 +904,6 @@
           "chars": 312
         },
         {
-          "name": "shutdown_pc",
-          "chars": 312
-        },
-        {
           "name": "send_gif",
           "chars": 309
         },
@@ -1006,14 +914,6 @@
         {
           "name": "youtube_search",
           "chars": 309
-        },
-        {
-          "name": "media_control",
-          "chars": 308
-        },
-        {
-          "name": "restart_pc",
-          "chars": 307
         },
         {
           "name": "save_macro",
@@ -1116,10 +1016,6 @@
           "chars": 277
         },
         {
-          "name": "set_volume",
-          "chars": 277
-        },
-        {
           "name": "list_tasks",
           "chars": 273
         },
@@ -1148,10 +1044,6 @@
           "chars": 268
         },
         {
-          "name": "sleep_pc",
-          "chars": 267
-        },
-        {
           "name": "gmail_unread",
           "chars": 265
         },
@@ -1170,10 +1062,6 @@
         {
           "name": "show_last_result",
           "chars": 265
-        },
-        {
-          "name": "open_app",
-          "chars": 264
         },
         {
           "name": "gmail_read",
@@ -1228,14 +1116,6 @@
           "chars": 256
         },
         {
-          "name": "system_status",
-          "chars": 256
-        },
-        {
-          "name": "current_time",
-          "chars": 253
-        },
-        {
           "name": "request_tool",
           "chars": 253
         },
@@ -1245,10 +1125,6 @@
         },
         {
           "name": "list_brains",
-          "chars": 250
-        },
-        {
-          "name": "lock_pc",
           "chars": 250
         },
         {
@@ -1286,14 +1162,6 @@
         {
           "name": "set_name",
           "chars": 241
-        },
-        {
-          "name": "notify",
-          "chars": 235
-        },
-        {
-          "name": "beep",
-          "chars": 229
         },
         {
           "name": "todo",

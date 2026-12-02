@@ -15,18 +15,17 @@ FILE_TOOLS = frozenset({
 })
 
 OS_TOOLS = frozenset({
-    "open_app", "open_website", "list_windows", "focus_window",
+    "system", "open_website", "list_windows", "focus_window",
     "close_window", "screen", "click_coordinates", "type_text",
     "get_pixel_color", "uia_click", "uia_type",
-    "screen_copilot", "save_macro", "play_macro", "set_volume",
-    "media_control", "system_status", "lock_pc", "sleep_pc", "shutdown_pc",
-    "restart_pc", "clipboard_read", "clipboard_write", "watch_folder",
+    "screen_copilot", "save_macro", "play_macro",
+    "clipboard_read", "clipboard_write", "watch_folder",
     "stop_watching", "delegate_to_qoder", "delegate_task",
 })
 
 # The five tools the Stremio skill actually needs before it can see and click.
 STREMIO_TOOLS = frozenset({
-    "play_macro", "open_app", "screen", "click_coordinates",
+    "play_macro", "system", "screen", "click_coordinates",
 })
 
 WEATHER_TOOLS = frozenset({"weather"})
@@ -55,7 +54,6 @@ DESCRIPTIONS = {
     "weather": "Current weather for a place.",
     "air_quality": "Air quality index for a place.",
     "news": "Current headlines by topic.",
-    "current_time": "Real current date and time.",
     "add_task": "Add a persistent task by title.",
     "complete_task": "Complete a task by exact title; duplicates fail.",
     "focus_task": "Focus task by exact title; duplicates fail.",
@@ -80,7 +78,13 @@ DESCRIPTIONS = {
         "Run Python in a fresh, network-blocked sandbox; file writes are "
         "limited to approved roots."
     ),
-    "open_app": "Launch a desktop app or known web app.",
+    "system": (
+        "Drive the PC with one action: status, battery health, time, "
+        "open_app to launch a program, lock, sleep, shutdown or restart "
+        "(power asks you to confirm), plus volume '0-100', media "
+        "'play|pause|next|prev|stop', notify, beep. Input: "
+        '{"action": status|battery|time|open_app|lock|sleep|shutdown|restart|'
+        'volume|media|notify|beep, "input": the argument}.'),
     "open_website": "Open a URL, or search and open a name.",
     "list_windows": "List open windows.",
     "focus_window": "Focus a window by partial title.",
@@ -101,14 +105,7 @@ DESCRIPTIONS = {
     "delegate_to_qoder": "Send a website/app/server build to Qoder IDE via clipboard + Ctrl+L chat; then inspect the terminal. Input: prompt and goal.",
     "save_macro": "Save a reusable click/type/hotkey macro.",
     "play_macro": "Run a saved macro by name.",
-    "set_volume": "Set system volume to an integer from 0 through 100.",
-    "media_control": "Play/pause, next, previous, stop media.",
-    "check_battery_health": "Battery health percent and design/full-charge capacity via powercfg; no input.",
     "watch_system_condition": "Notify once when battery, CPU or RAM crosses a threshold. Input: condition|target_percent|message.",
-    "lock_pc": "Lock Windows.",
-    "sleep_pc": "Put Windows to sleep.",
-    "shutdown_pc": "Shut down Windows (requires confirmation).",
-    "restart_pc": "Restart Windows (requires confirmation).",
     "send_telegram_message": "Notify the user via their own Telegram bot.",
     "telegram_user_send": "Send a Telegram message as the user.",
     "telegram_user_delete": "Preview or delete the user's Telegram messages.",
@@ -153,8 +150,12 @@ EXTRA_KEYWORDS = {
     "read_word_doc": ("word", "docx", "document", "read"),
     "execute_python": ("python", "script", "run", "code", "docker",
                        "terminal", "server"),
-    "open_app": ("open", "app", "launch", "application", "docker",
-                 "terminal", "server", "code"),
+    "system": ("system", "status", "battery", "power", "time", "date", "now",
+               "volume", "mute", "media", "play", "pause", "skip", "next",
+               "previous", "prev", "stop", "music", "track", "song", "notify",
+               "beep", "toast", "open", "app", "launch", "application",
+               "docker", "terminal", "server", "code", "lock", "sleep",
+               "shutdown", "restart", "reboot"),
     "open_website": ("open", "website", "site", "url", "browser"),
     "screen": ("screen", "screenshot", "capture", "desktop", "look", "vision",
                "window", "ocr", "read", "elements", "automation", "tree"),
@@ -176,7 +177,6 @@ EXTRA_KEYWORDS = {
     "weather": ("weather", "forecast", "temperature"),
     "air_quality": ("aqi", "air", "quality", "pollution"),
     "news": ("news", "headlines", "today"),
-    "current_time": ("time", "date", "today", "now"),
     "add_task": ("task", "tasks", "add", "create", "ledger"),
     "complete_task": ("task", "tasks", "complete", "done", "finish", "ledger"),
     "focus_task": ("task", "tasks", "focus", "ledger"),
@@ -210,8 +210,6 @@ EXTRA_KEYWORDS = {
                          "queue", "volume", "seek", "shuffle", "repeat",
                          "library", "playlist", "navigate"),
     "close_music_tab": ("close", "music", "youtube", "tab", "opera"),
-    "media_control": ("play", "pause", "skip", "next", "previous", "prev",
-                      "stop", "music", "media", "track", "song"),
     "load_skill": ("skill", "manual", "instructions", "format", "tool"),
     "sprite_control": ("pet", "sprite", "bird", "kestrel", "fly", "flying",
                        "bigger", "smaller", "shrink", "resize", "pop",

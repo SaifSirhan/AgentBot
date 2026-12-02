@@ -38,7 +38,6 @@ _NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 # while only the domain tool is declared.
 ALIASES = {
     "list_files": ("files", "find"),
-    "get_status": "system_status",
     "remember_fact": "remember",
     # The `screen` cluster (roadmap Phase 1 step 2): each retired name performs
     # exactly one action, so the action travels with the alias.
@@ -61,6 +60,24 @@ ALIASES = {
     "list_symbols": ("files", "symbols"),
     "repo_map": ("files", "repo_map"),
     "read_artifact": ("files", "artifact"),
+    # The `system` cluster (roadmap Phase 1 step 5). Nine of these twelve names
+    # were never registered, so this is also where they gain a schema.
+    # `get_status` was the one name-to-name alias left in the table; aimed at a
+    # retired name it would now stop short of the cluster, so it carries an
+    # action like the rest.
+    "get_status": ("system", "status"),
+    "system_status": ("system", "status"),
+    "check_battery_health": ("system", "battery"),
+    "current_time": ("system", "time"),
+    "set_volume": ("system", "volume"),
+    "media_control": ("system", "media"),
+    "notify": ("system", "notify"),
+    "beep": ("system", "beep"),
+    "open_app": ("system", "open_app"),
+    "lock_pc": ("system", "lock"),
+    "sleep_pc": ("system", "sleep"),
+    "shutdown_pc": ("system", "shutdown"),
+    "restart_pc": ("system", "restart"),
 }
 
 

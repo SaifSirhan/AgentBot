@@ -277,10 +277,11 @@ class BatchModeActionAwareTests(unittest.TestCase):
 
 class ResolveAliasTargetTests(unittest.TestCase):
     def test_a_plain_name_alias_returns_the_input_untouched(self):
-        # `list_files` used to be this case and is now a cluster alias; a
-        # name-to-name alias still has to hand the payload back unmodified.
+        # `list_files` used to be this case and `get_status` was the last one
+        # left; both are cluster aliases now, so `remember_fact` carries the
+        # shape: a name-to-name alias hands the payload back unmodified.
         self.assertEqual(
-            resolve_alias_target("get_status", ""), ("system_status", ""))
+            resolve_alias_target("remember_fact", ""), ("remember", ""))
 
     def test_an_unknown_name_passes_through(self):
         self.assertEqual(
@@ -301,7 +302,7 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
     # and represented by the one cluster that answers them.
     CORE_TOOLS = {
         "execute_python",
-        "open_app",
+        "system",
         "search_web",
         "files",
         "click_coordinates",
@@ -309,13 +310,11 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         "screen",
         "weather",
         "news",
-        "current_time",
         "remember",
         "telegram_user_send",
         "uia_click",
         "uia_type",
         "screen_copilot",
-        "set_volume",
         "sprite_control",
         "musicapp_control",
         "kali_task",
@@ -418,36 +417,40 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         self.assertIsNone(rejection)
         self.assertEqual(mode, BATCH_PARALLEL)
 
-    def test_set_volume_requires_an_integer_from_0_to_100(self):
-        spec = self.agent.TOOL_REGISTRY.get("set_volume")
+    def test_the_volume_action_validates_the_envelope_not_a_range(self):
+        # Widening and narrowing at once, both deliberate. The retired
+        # `set_volume` spec accepted only an integer from 0 through 100, so
+        # "mute" could not be sent even though the handler implements it. The
+        # cluster declares a string argument and leaves the range check in the
+        # handler, where it has always been.
+        spec = self.agent.TOOL_REGISTRY.get("system")
         self.assertIsNotNone(spec)
         self.assertEqual(spec.effect_class, "system_control")
-        spec.validate(0)
-        spec.validate(50)
-        spec.validate(100)
-        for value in ("loud", "50", 101, -1, 50.5, True):
+        spec.validate({"action": "volume", "input": "mute"})
+        spec.validate({"action": "volume", "input": "45"})
+        for value in ({"action": "volume", "input": 42}, {"action": "loud"}, {}):
             with self.subTest(value=value):
                 with self.assertRaises(InputValidationError):
                     spec.validate(value)
 
-    def test_set_volume_rejects_a_string_before_dispatch(self):
+    def test_a_bad_volume_envelope_is_rejected_before_dispatch(self):
         with mock.patch.object(self.agent, "set_volume") as volume:
             result = self.agent.execute_tool(
-                {"tool": "set_volume", "input": "loud"})
+                {"tool": "set_volume", "input": 42})
 
         volume.assert_not_called()
         self.assertTrue(result.startswith(
-            "ERROR: Invalid input for set_volume. Expected "))
-        self.assertIn('"type": "integer"', result)
+            "ERROR: Invalid input for system. Expected "))
+        self.assertIn('"type": "string"', result)
 
-    def test_set_volume_integer_reaches_the_function(self):
+    def test_a_retired_volume_call_reaches_the_handler_as_text(self):
         with mock.patch.object(
                 self.agent, "set_volume", return_value="Volume set to 42%."
         ) as volume:
             result = self.agent.execute_tool(
-                {"tool": "set_volume", "input": 42})
+                {"tool": "set_volume", "input": "42"})
 
-        volume.assert_called_once_with(42)
+        volume.assert_called_once_with("42")
         self.assertEqual(result, "Volume set to 42%.")
 
     def test_remember_schema_accepts_source_and_rejects_unknown_values(self):

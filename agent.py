@@ -224,7 +224,7 @@ GROUP_MODE = False
 # load_skill is read-only and lets groups read the core_tools manual.
 SAFE_GROUP_TOOLS = {
     "chat", "search_web", "weather", "air_quality", "news",
-    "current_time", "show_last_result", "read_and_summarize",
+    "show_last_result", "read_and_summarize",
     "generate_image", "list_reminders", "list_brains", "load_skill",
 }
 
@@ -3030,8 +3030,8 @@ def sleep_pc():
 def shutdown_pc(input_str):
     if "confirm" in (input_str or "").lower():
         return ("ERROR: 'confirm' from a tool call is not user approval; the PC "
-                "was not shut down. Call shutdown_pc again and the user will be "
-                "asked to approve.")
+                "was not shut down. Call system(action=\"shutdown\") again and "
+                "the user will be asked to approve.")
     if not kali_bus.request_action_approval(
             "Shut down the PC", [["shutdown"]], kind="system"):
         return "Shutdown was not approved; the PC is still running."
@@ -3045,8 +3045,8 @@ def shutdown_pc(input_str):
 def restart_pc(input_str):
     if "confirm" in (input_str or "").lower():
         return ("ERROR: 'confirm' from a tool call is not user approval; the PC "
-                "was not restarted. Call restart_pc again and the user will be "
-                "asked to approve.")
+                "was not restarted. Call system(action=\"restart\") again and "
+                "the user will be asked to approve.")
     if not kali_bus.request_action_approval(
             "Restart the PC", [["restart"]], kind="system"):
         return "Restart was not approved; the PC is still running."
@@ -5376,9 +5376,9 @@ When a user provides an exact absolute file path (e.g., C:\Users\USER\Downloads\
 
 For questions about the user's own documents, notes, or past messages, use rag_search and cite the retrieved source.
 
-If the user says pause, skip, next, or stop the music, you MUST use media_control (global media keys), NOT play_on_youtube.
-If the user asks to queue a song, use queue_on_ytm, NOT media_control or play_on_youtube.
-NEVER say a song is queued, paused, or playing unless you have successfully run media_control, play_on_youtube, or queue_on_ytm and verified the result. Do not guess.
+If the user says pause, skip, next, or stop the music, you MUST use system[media] (global media keys), NOT play_on_youtube.
+If the user asks to queue a song, use queue_on_ytm, NOT system[media] or play_on_youtube.
+NEVER say a song is queued, paused, or playing unless you have successfully run system[media], play_on_youtube, or queue_on_ytm and verified the result. Do not guess.
 
 NEVER name the tools you have or lack. If you cannot see an image, say so — never describe colors or layout from its source code.
 
@@ -5396,6 +5396,7 @@ VALID_TOOLS = {
     "set_reminder", "remember", "forget", "read_screen", "read_artifact",
     "schedule_task",    "clipboard_read", "clipboard_write", "set_volume", "media_control",
     "system_status", "check_battery_health", "lock_pc", "sleep_pc", "shutdown_pc", "restart_pc",
+    "system",
     "save_screenshot", "todo", "list_windows", "focus_window", "notify",
     "screenshot_background", "analyze_screenshot", "click_coordinates",
     "type_text", "get_pixel_color", "uia_dump_tree", "uia_click",
@@ -5967,6 +5968,70 @@ def files_tool(inp):
     return handler(text)
 
 
+SYSTEM_ACTIONS = {
+    # action: (handler name, whether the handler takes the text, minimum input
+    # length, what the input must hold). A fourth field compared with `files`:
+    # six of these twelve handlers take no argument, and calling one with text
+    # would raise TypeError inside the turn. `shutdown` and `restart` take text
+    # with a zero minimum because their refusal lives in the handler and reads
+    # that argument: an optional-looking input still has to arrive.
+    "status": ("system_status", False, 0, ""),
+    "battery": ("check_battery_health", False, 0, ""),
+    "time": ("current_time", False, 0, ""),
+    "beep": ("beep", False, 0, ""),
+    "lock": ("lock_pc", False, 0, ""),
+    "sleep": ("sleep_pc", False, 0, ""),
+    "volume": ("set_volume", True, 1, "'45', 'mute' or 'unmute'"),
+    "media": ("media_control", True, 1, "'play', 'pause', 'next', 'prev', 'stop'"),
+    "notify": ("notify", True, 1, "'title|message'"),
+    "open_app": ("open_app", True, 1, "an app name"),
+    "shutdown": ("shutdown_pc", True, 0, "nothing; 'confirm' is still refused"),
+    "restart": ("restart_pc", True, 0, "nothing; 'confirm' is still refused"),
+}
+
+SYSTEM_ACTION_EFFECTS = {
+    # The same three the verifier already treated as pure observations. Every
+    # other member touches the machine or the user's senses: a toast appears, a
+    # media key is pressed, the session locks, the PC powers off.
+    "status": "read_only",
+    "battery": "read_only",
+    "time": "read_only",
+    "volume": "system_control",
+    "media": "system_control",
+    "notify": "system_control",
+    "beep": "system_control",
+    "open_app": "system_control",
+    "lock": "system_control",
+    "sleep": "system_control",
+    "shutdown": "system_control",
+    "restart": "system_control",
+}
+
+# Carried over from the one member the turn loop passed as a polling name.
+SYSTEM_POLLING_ACTIONS = frozenset({"status"})
+
+
+def system_tool(inp):
+    """Read the machine or change its state, with one action.
+
+    Input: {"action": one of the system actions, "input": the argument text}. The
+    resolved action picks the handler and its own validation, and the power
+    actions keep their text so the approval rule inside them still fires.
+    """
+    data = inp if isinstance(inp, dict) else {"input": inp}
+    action = str(data.get("action", "")).strip().lower()
+    if action not in SYSTEM_ACTIONS:
+        return ("ERROR: unknown system action %r. Use one of: %s."
+                % (action, ", ".join(sorted(SYSTEM_ACTIONS))))
+    handler_name, takes_text, min_length, hint = SYSTEM_ACTIONS[action]
+    text = _cluster_input_text(data)
+    if takes_text and len(text.strip()) < min_length:
+        return (f"ERROR: system '{action}' needs {hint} in its input. "
+                f'Example: {{"action": "' + action + '", "input": "' + hint + '"}')
+    handler = _live_tool_func(globals()[handler_name])
+    return handler(text) if takes_text else handler()
+
+
 def click_coordinates(input_str):
     try:
         return _os_control_module().click_coordinates(input_str)
@@ -6343,10 +6408,6 @@ def _write_file_tool(input_str, folder=None):
     return write_file(filename, content, folder)
 
 
-def _current_time_tool(_input=""):
-    return current_time()
-
-
 # Actions `sprite_control` forwards to the live pet, with the line the model
 # gets back. The widget replies with its own status, but a queued signal cannot
 # return a value across threads, so the tool's answer is composed here.
@@ -6667,12 +6728,29 @@ def _build_tool_registry():
             func=execute_python,
         ),
         ToolSpec(
-            name="open_app",
-            description="Launch a desktop or known web app by name.",
-            input_schema=_input_string(min_length=1),
+            name="system",
+            description=(
+                "Touch the machine with one action: status, battery, time = "
+                "read; volume = '45'/'mute', media = 'play'/'pause'/'next'/"
+                "'prev'/'stop', notify = 'title|message', beep, open_app = a "
+                "name; lock, sleep, shutdown, restart."),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": sorted(SYSTEM_ACTIONS)},
+                    "input": {"type": "string"},
+                },
+                "required": ["action"],
+                "additionalProperties": False,
+            },
             effect_class="system_control",
-            timeout=20,
-            func=open_app,
+            # `battery` lets powercfg run for 30 s of its own, so the cluster
+            # cannot declare less time than one of its actions may take.
+            timeout=45,
+            func=system_tool,
+            action_effects=dict(SYSTEM_ACTION_EFFECTS),
+            polling_actions=SYSTEM_POLLING_ACTIONS,
         ),
         ToolSpec(
             name="search_web",
@@ -6729,18 +6807,6 @@ def _build_tool_registry():
             effect_class="system_control",
             timeout=30,
             func=type_text,
-        ),
-        ToolSpec(
-            name="set_volume",
-            description="Set system volume to an integer 0-100.",
-            input_schema={
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 100,
-            },
-            effect_class="system_control",
-            timeout=10,
-            func=set_volume,
         ),
         ToolSpec(
             name="screen",
@@ -6822,14 +6888,6 @@ def _build_tool_registry():
             effect_class="read_only",
             timeout=20,
             func=news,
-        ),
-        ToolSpec(
-            name="current_time",
-            description="Real current date and time.",
-            input_schema=_input_string(max_length=0),
-            effect_class="read_only",
-            timeout=5,
-            func=_current_time_tool,
         ),
         ToolSpec(
             name="add_task",
@@ -7061,7 +7119,7 @@ def _live_tool_func(func):
 # Tools whose input is a structured envelope rather than a "a|b" string.
 OBJECT_INPUT_TOOLS = frozenset({
     "edit_docx_safe", "sprite_control", "musicapp_control", "kali_task",
-    "screen_copilot", "screen", "files", "delegate_task",
+    "screen_copilot", "screen", "files", "system", "delegate_task",
 })
 
 
@@ -7176,7 +7234,6 @@ def _execute_tool_impl(action):
     elif tool == 'search_web':             return search_web(inp)
     elif tool == 'show_last_result':       return show_last_result()
     elif tool == 'open_website':           return open_website(inp)
-    elif tool == 'open_app':               return open_app(inp)
     elif tool == 'youtube_search':         return youtube_search(inp)
     elif tool == 'get_video_links':        return get_video_links(inp)
     elif tool == 'play_on_youtube':        return play_on_youtube(inp)
@@ -7192,23 +7249,13 @@ def _execute_tool_impl(action):
     elif tool == 'forget':                 return forget_fact(inp)
     elif tool == 'clipboard_read':         return clipboard_read()
     elif tool == 'clipboard_write':        return clipboard_write(inp)
-    elif tool == 'set_volume':             return set_volume(inp)
-    elif tool == 'media_control':          return media_control(inp)
-    elif tool == 'system_status':          return system_status()
-    elif tool == 'check_battery_health':   return check_battery_health()
     elif tool == 'watch_system_condition':
         if not isinstance(inp, str) or len(parts := inp.split('|', 2)) != 3:
             return "ERROR: watch_system_condition needs condition|target|message."
         return watch_system_condition(*parts)
-    elif tool == 'lock_pc':                return lock_pc()
-    elif tool == 'sleep_pc':               return sleep_pc()
-    elif tool == 'shutdown_pc':            return shutdown_pc(inp)
-    elif tool == 'restart_pc':             return restart_pc(inp)
     elif tool == 'todo':                   return todo(inp)
     elif tool == 'list_windows':           return list_windows()
     elif tool == 'focus_window':           return focus_window(inp)
-    elif tool == 'notify':                 return notify(inp)
-    elif tool == 'beep':                   return beep()
     elif tool == 'close_window':           return close_window(inp)
     elif tool == 'watch_folder':           return watch_folder(inp)
     elif tool == 'stop_watching':          return stop_watching()
@@ -7220,7 +7267,6 @@ def _execute_tool_impl(action):
     elif tool == 'air_quality':            return air_quality(inp)
     elif tool == 'news':                   return news(inp)
     elif tool == 'set_name':               return set_name(inp)
-    elif tool == 'current_time':           return current_time()
     elif tool == 'send_telegram_message':  return send_telegram_message(inp)
     elif tool == "telegram_user_send":     return telegram_user_send(action.get("input", ""))
     elif tool == "telegram_user_delete":   return telegram_user_delete(action.get("input", ""))
@@ -7778,8 +7824,9 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
                 max_steps=MAX_STEPS_PER_TURN,
                 stop_event=stop_event,
                 tool_registry=TOOL_REGISTRY,
-                # system_status is AgentBot's get_status equivalent.
-                polling_tools=("system_status",),
+                # system_status is AgentBot's get_status equivalent, and the
+                # cluster's spelling is what the guard compares against.
+                polling_tools=(("system", "status"),),
             )
             _ROUTED.autonomous_loop = loop
             result = loop.run(
