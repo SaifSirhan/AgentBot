@@ -432,7 +432,10 @@ def resolve_qoder_executable(env=None, which=None) -> str:
     local_app = env.get("LOCALAPPDATA")
     if local_app:
         base = Path(local_app) / "Programs" / "Qoder IDE" / "bin"
-        candidates.extend(str(base / name) for name in ("qoder.exe", "qoder.cmd", "qoder"))
+        # Some installs ship only the VS Code launcher as the --new-window
+        # capable binary; the qoder-named shim there belongs to Qoder CLI.
+        candidates.extend(str(base / name) for name in
+                          ("qoder.exe", "qoder.cmd", "code.cmd", "qoder"))
     found = which("qoder")
     if found:
         candidates.append(found)
