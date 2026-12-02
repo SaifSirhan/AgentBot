@@ -1458,8 +1458,7 @@ def _build_plan_prompt(user_request, context, correction=None, native=False):
             f"tools: {', '.join(sorted(SAFE_GROUP_TOOLS))}.\n\n"
             "BLOCKED in groups:\n"
             "- rag_search (the user's personal indexed documents)\n"
-            "- read_file, write_file, patch_file, find_files, move_files\n"
-            "- run_command, list_symbols, repo_map\n"
+            "- files (any action), run_command\n"
             "- screen (any action), clipboard_read\n"
             "- remember, forget (personal memory writes)\n"
             "- telegram_user_send, telegram_user_delete, telegram_user_edit\n"
@@ -2226,7 +2225,8 @@ def move_files(input_str):
             lines.append(f"  ... and {len(matches) - 20} more")
         lines.append("")
         lines.append(
-            f"To execute, call: move_files('{src_name}|{pattern_field}|{dest_name}|confirm')"
+            f'To execute, call: files(action="move", '
+            f"input='{src_name}|{pattern_field}|{dest_name}|confirm')"
         )
         return "\n".join(lines)
 
@@ -2271,13 +2271,14 @@ def move_files_tool(input_str):
     tokens = [p.lower() for p in parts]
     if "confirm" in tokens:
         return ("ERROR: 'confirm' from a tool call is not user approval; nothing "
-                "was moved. To request execution, call move_files("
-                "'source|pats|dest|execute'); the user will be asked to approve.")
+                "was moved. To request execution, call files("
+                'action="move", input=\'source|pats|dest|execute\'); '
+                "the user will be asked to approve.")
     if "execute" not in tokens:
         return _agent_facing_preview(move_files(input_str))
     clean = [p for p in parts if p.lower() != "execute"]
     if len(clean) < 3:
-        return "ERROR: move_files needs 'source|pat1,pat2|dest' plus 'execute'."
+        return "ERROR: files 'move' needs 'source|pat1,pat2|dest' plus 'execute'."
     objective = (f"Move files matching '{clean[1]}' from '{clean[0]}' "
                  f"to '{clean[2]}'")
     if not kali_bus.request_action_approval(
@@ -5401,7 +5402,7 @@ VALID_TOOLS = {
     "skill_manage", "load_skill", "browse_web", "sprite_control",
     "musicapp_control",
     "kali_task", "kali_scope",
-    "screen",
+    "screen", "files",
 }
 
 
@@ -5840,7 +5841,7 @@ SCREEN_ACTION_EFFECTS = {
 SCREEN_POLLING_ACTIONS = frozenset({"screenshot", "dump_tree"})
 
 
-def _screen_input_text(data):
+def _cluster_input_text(data):
     inner = data.get("input")
     if inner is None or isinstance(inner, str):
         return inner or ""
@@ -5860,7 +5861,7 @@ def screen_tool(inp):
         return ("ERROR: unknown screen action %r. Use one of: %s."
                 % (action, ", ".join(sorted(SCREEN_ACTIONS))))
     handler_name, takes_text, min_length = SCREEN_ACTIONS[action]
-    text = _screen_input_text(data)
+    text = _cluster_input_text(data)
     if takes_text and len(text.strip()) < min_length:
         return (f"ERROR: screen '{action}' needs a window in its input. "
                 f'Example: {{"action": "' + action + '", "input": "Notepad"}}')
@@ -5887,6 +5888,63 @@ def _domain_payload(raw_tool, action, inp):
     if declared:
         payload["action"] = str(declared).strip()
     return payload
+
+
+FILES_ACTIONS = {
+    # action: (handler name, minimum input length, what the input must hold).
+    # The handler keeps its own validation, so `patch` still rejects a two-part
+    # body and `move` still cannot approve itself: the minimum here only stops an
+    # empty call from reaching a handler that would walk the disk.
+    "find": ("find_files", 1, "'folder|pattern1,pattern2'"),
+    "read": ("read_file", 1, "an exact file path"),
+    "write": ("_write_file_tool", 1, "'filename|content'"),
+    "patch": ("patch_file", 1, "'path|||old_text|||new_text'"),
+    "move": ("move_files_tool", 1, "'source|pat1,pat2|dest'"),
+    "mkdir": ("make_folder", 1, "a folder name"),
+    "open_folder": ("find_and_open_folder", 1, "a folder name"),
+    "symbols": ("list_symbols", 1, "a .py file path"),
+    "repo_map": ("repo_map", 1, "a folder name"),
+    "artifact": ("read_artifact_tool", 32, "a stored artifact id"),
+}
+
+FILES_ACTION_EFFECTS = {
+    "find": "read_only",
+    "read": "read_only",
+    "symbols": "read_only",
+    "repo_map": "read_only",
+    "artifact": "read_only",
+    "write": "write",
+    "patch": "write",
+    "move": "write",
+    "mkdir": "write",
+    # Opens Explorer, which is how `open_app` is classed. It observes nothing, so
+    # it may not batch beside a read the way `read_file` alone used to.
+    "open_folder": "system_control",
+}
+
+# Carried over from the two members that were registered `is_polling=True`.
+FILES_POLLING_ACTIONS = frozenset({"read", "find"})
+
+
+def files_tool(inp):
+    """Find, read, write, patch, move, or list files and folders.
+
+    Input: {"action": one of the files actions, "input": the argument text}. The
+    resolved action picks the handler and its own validation, and `move` goes
+    through `move_files_tool` so the approval rule survives the collapse.
+    """
+    data = inp if isinstance(inp, dict) else {"input": inp}
+    action = str(data.get("action", "")).strip().lower()
+    if action not in FILES_ACTIONS:
+        return ("ERROR: unknown files action %r. Use one of: %s."
+                % (action, ", ".join(sorted(FILES_ACTIONS))))
+    handler_name, min_length, hint = FILES_ACTIONS[action]
+    text = _cluster_input_text(data)
+    if len(text.strip()) < min_length:
+        return (f"ERROR: files '{action}' needs {hint} in its input. "
+                f'Example: {{"action": "' + action + '", "input": "' + hint + '"}')
+    handler = _live_tool_func(globals()[handler_name])
+    return handler(text)
 
 
 def click_coordinates(input_str):
@@ -6605,22 +6663,30 @@ def _build_tool_registry():
             func=search_web,
         ),
         ToolSpec(
-            name="read_file",
-            description="Read a text file at an exact path.",
-            input_schema=_input_string(min_length=1),
-            effect_class="read_only",
-            timeout=15,
-            func=read_file,
-            is_polling=True,
-        ),
-        ToolSpec(
-            name="write_file",
+            name="files",
             description=(
-                "Create or overwrite a file: 'filename|content'."),
-            input_schema=_input_string(min_length=1),
-            effect_class="write",
-            timeout=15,
-            func=_write_file_tool,
+                "Work on files with one action: find = list name matches, "
+                "read = a path's text, write = create/overwrite "
+                "'filename|content', patch = 'path|||old|||new', move = "
+                "'src|pats|dest' (execute asks the user first), mkdir = a new "
+                "folder, open_folder = show it in Explorer, symbols = a .py "
+                "file's symbols, repo_map = a folder's outline, artifact = "
+                "re-read stored tool output by id."),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": sorted(FILES_ACTIONS)},
+                    "input": {"type": "string"},
+                },
+                "required": ["action"],
+                "additionalProperties": False,
+            },
+            effect_class="system_control",
+            timeout=30,
+            func=files_tool,
+            action_effects=dict(FILES_ACTION_EFFECTS),
+            polling_actions=FILES_POLLING_ACTIONS,
         ),
         ToolSpec(
             name="click_coordinates",
@@ -6720,27 +6786,6 @@ def _build_tool_registry():
             effect_class="system_control",
             timeout=300,
             func=_screen_copilot_tool,
-        ),
-        ToolSpec(
-            name="find_files",
-            description=(
-                "Find files by name: 'folder|pattern1,pattern2'."),
-            input_schema=_input_string(min_length=1),
-            effect_class="read_only",
-            timeout=30,
-            func=find_files,
-            is_polling=True,
-        ),
-        ToolSpec(
-            name="patch_file",
-            description=(
-                "SEARCH/REPLACE edit: "
-                "'path|||old_text|||new_text'."),
-            input_schema=_input_string(
-                min_length=1, pattern=r"\|{3}[\s\S]*\|{3}"),
-            effect_class="write",
-            timeout=20,
-            func=patch_file,
         ),
         ToolSpec(
             name="weather",
@@ -6867,16 +6912,6 @@ def _build_tool_registry():
             effect_class="write",
             timeout=10,
             func=remember_fact,
-        ),
-        ToolSpec(
-            name="read_artifact",
-            description=(
-                "Read a large tool-output artifact in full by id."),
-            input_schema=_input_string(
-                min_length=32, pattern=r"^[0-9a-fA-F-]{32,36}$"),
-            effect_class="read_only",
-            timeout=10,
-            func=read_artifact_tool,
         ),
         ToolSpec(
             name="telegram_user_send",
@@ -7006,7 +7041,7 @@ def _live_tool_func(func):
 # Tools whose input is a structured envelope rather than a "a|b" string.
 OBJECT_INPUT_TOOLS = frozenset({
     "edit_docx_safe", "sprite_control", "musicapp_control", "kali_task",
-    "screen_copilot", "screen", "delegate_task",
+    "screen_copilot", "screen", "files", "delegate_task",
 })
 
 
@@ -7017,7 +7052,6 @@ def _execute_tool_impl(action):
     if tool == "delegate_to_qoder" and not inp:
         inp = action.get('prompt', '')
     goal = action.get('goal', '')
-    folder = action.get('folder', None)
     if not _tool_allowed(tool):
         return f"ERROR: {_not_allowed_error(tool)}"
     if GROUP_MODE and tool not in SAFE_GROUP_TOOLS:
@@ -7034,8 +7068,6 @@ def _execute_tool_impl(action):
         except InputValidationError:
             expected = json.dumps(spec.input_schema, sort_keys=True)
             return f"ERROR: Invalid input for {tool}. Expected {expected}."
-        if tool == "write_file":
-            return _live_tool_func(spec.func)(inp, folder)
         return _live_tool_func(spec.func)(inp)
 
     from rag_tool import index_documents, search_documents
@@ -7051,15 +7083,6 @@ def _execute_tool_impl(action):
     if tool == 'chat':                     return f"AI: {inp}"
     elif tool == 'google_search_and_open': return google_search_and_open(inp)
     elif tool == 'read_and_summarize':     return read_and_summarize(inp)
-    elif tool == 'make_folder':            return make_folder(inp)
-    elif tool == 'find_and_open_folder':   return find_and_open_folder(inp)
-    elif tool == 'write_file':
-        if '|' in inp:
-            filename, content = inp.split('|', 1)
-        else:
-            filename, content = inp, ""
-        return write_file(filename, content, folder)
-    elif tool == 'read_file':              return read_file(inp)
     elif tool == 'edit_document':
         parts = inp.split("|", 1)
         if len(parts) < 2:
@@ -7089,9 +7112,6 @@ def _execute_tool_impl(action):
     elif tool == 'set_word_language':
         import office_control
         return office_control.set_word_language(inp.strip() or "en-US")
-    elif tool == 'patch_file':             return patch_file(inp)
-    elif tool == 'list_symbols':           return list_symbols(inp)
-    elif tool == 'repo_map':               return repo_map(inp)
     elif tool == 'crawl_site':             return crawl_site(inp)
     elif tool == 'map_site':               return map_site(inp)
     elif tool == 'web_fetch':              return web_fetch(inp)
@@ -7197,8 +7217,6 @@ def _execute_tool_impl(action):
     elif tool == 'deep_research':          return deep_research(inp)
     elif tool == 'hardware_scan':          return hardware_scan()
     elif tool == 'recommend_models':       return recommend_models()
-    elif tool == 'find_files':             return find_files(inp)
-    elif tool == 'move_files':             return move_files_tool(inp)
     elif tool == 'scan_file':              return security_tools.scan_file(inp)
     elif tool == 'scan_process':           return security_tools.scan_process(inp)
     elif tool == 'quarantine_file':        return security_tools.quarantine_file(inp)
@@ -7285,6 +7303,12 @@ def _autonomous_tool_spec(name):
         return (f"{_router_tool_description(name)} "
                 'args: {"target": string, "goal": string}')
     spec = TOOL_REGISTRY.get(name)
+    if spec is None and name in ALIASES:
+        # A retired name the loop grants by hand is only a key in ALIASES, so
+        # the catalog has to name the action the dispatcher will inject.
+        domain, action = ALIASES[name]
+        return (f"{_router_tool_description(domain)} [{action}] "
+                'args: {"input": string}')
     if spec is not None and spec.action_effects:
         # A cluster is unusable unless the catalog names its actions: the
         # generic string shape produces calls the schema rejects.

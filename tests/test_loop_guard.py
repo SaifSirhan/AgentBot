@@ -308,19 +308,20 @@ class GuardIdentityTests(unittest.TestCase):
     """The key the loop guard stores must be the call it will execute."""
 
     def test_a_collapsed_alias_and_a_direct_domain_call_agree(self):
-        with mock.patch.dict(tool_registry.ALIASES,
-                             {"read_file": ("files", "read")}):
-            legacy = agent._guard_identity(
-                {"tool": "read_file", "input": "a.txt"})
-            direct = agent._guard_identity(
-                {"tool": "files", "action": "read", "input": "a.txt"})
+        legacy = agent._guard_identity(
+            {"tool": "read_file", "input": "a.txt"})
+        direct = agent._guard_identity(
+            {"tool": "files", "action": "read", "input": "a.txt"})
         self.assertEqual(legacy, direct)
         self.assertEqual(legacy[0], "files")
 
     def test_a_name_alias_canonicalizes_the_key(self):
+        # `list_files` used to be this test's case and is now a cluster alias, so
+        # it agrees with a domain call instead of with a canonical name. A
+        # name-to-name alias still has to key on the tool it resolves to.
         self.assertEqual(
-            agent._guard_identity({"tool": "list_files", "input": "docs|*.py"}),
-            ("find_files", "docs|*.py"))
+            agent._guard_identity({"tool": "get_status", "input": ""}),
+            ("system_status", ""))
 
     def test_an_object_envelope_payload_carries_its_own_action(self):
         self.assertEqual(

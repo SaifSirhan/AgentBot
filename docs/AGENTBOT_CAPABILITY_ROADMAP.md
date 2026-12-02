@@ -22,7 +22,7 @@ Rules that override any instruction in a phase:
 
 > ### ⚠️ Read first
 >
-> **§7.3 is a confirmed live defect, not a feature.** `move_files` (`agent.py:2062`, dispatched at `:6685`) and `telegram_user_delete` (`agent.py:6670` → `telegram_user.py:724`) decide whether a human approved an irreversible action by looking for the word `confirm` **inside the model's own input string** — and `agent.py:2101` literally tells the model to re-call with that token itself. The model can supply it. Fix that before spending effort anywhere else in this document.
+> **§7.3 was a confirmed live defect; it is closed.** As of `8267599` the lines below decided whether a human approved an irreversible action by looking for the word `confirm` **inside the model's own input string**, and the preview text literally told the model to re-call with that token itself. `01e7705` replaced that convention with a prompt from the interface (`kali_bus.py:108 request_action_approval`), and Phase 1 step 4 kept the gate when `files` collapsed (`agent.py:5902` routes the `move` action to the wrapper, not the raw executor). See §7.3 for the current lines and what is deliberately unchanged.
 >
 > **§2.1 is a hard constraint.** The Mark-L project that inspired much of this plan is **CC BY-NC 4.0 (non-commercial)**; AgentBot is MIT. Lift the designs, write original code, copy nothing.
 
@@ -143,7 +143,7 @@ Suggested groupings, derived from the actual `VALID_TOOLS` set:
 | `desktop` | `list_windows`, `focus_window`, `close_window`, `focus_task`*, `activate_task`*, `window_*` | `system_control` |
 | `input_control` | `click_coordinates`, `type_text`, `get_pixel_color`, `uia_click`, `uia_type`, `save_macro`, `play_macro` | `system_control` |
 | `screen` | `read_screen`, `describe_screen`, `analyze_screenshot`, `save_screenshot`, `screenshot_background` | ~~`read_only`~~ **mixed → per-action class**, as landed: `read`/`describe`/`dump_tree` `read_only`, `save` `write`, `analyze`/`screenshot` `system_control` (`bc38aef`, `261347e`) |
-| `files` | `find_files`, `read_file`, `write_file`, `patch_file`, `move_files`, `make_folder`, `find_and_open_folder`, `list_symbols`, `repo_map`, `read_artifact` | mixed → per-action class |
+| `files` | `find_files`, `read_file`, `write_file`, `patch_file`, `move_files`, `make_folder`, `find_and_open_folder`, `list_symbols`, `repo_map`, `read_artifact` | mixed → per-action class, as landed: five reads `read_only`, `write`/`patch`/`move`/`mkdir` `write`, `open_folder` `system_control`; declared class is the worst |
 | `web` | `search_web`, `google_search_and_open`, `open_website`, `browse_web`, `web_fetch`, `crawl_site`, `map_site`, `crawl_managed`, `run_recipe`, `deep_research` | `read_only` mostly |
 | `gmail` | `gmail_unread`, `gmail_read`, `gmail_search` (+ Phase 6's `send`/`reply`/`draft`) | mixed |
 | `telegram` | `send_telegram_message`, `telegram_user_send/delete/edit`, `send_image_telegram`, `search_group_chat`, `grep_group_chat` | mixed |
@@ -178,7 +178,7 @@ Suggested groupings, derived from the actual `VALID_TOOLS` set:
    is *not* finished: **16,443 chars still separate the tree
    from ≤17,857**, and what is left is parameter blocks and per-tool schemas, not adjectives. The §3.2 re-run
    for this slice is still owed.
-3. For each cluster: write the domain tool as a thin dispatcher over the **existing handlers** — do not move handler bodies. Registration stays in the 31 `ToolSpec(` sites; consider a per-file layout (Phase 5.3) only if the diff gets unreadable.
+3. For each cluster: write the domain tool as a thin dispatcher over the **existing handlers** — do not move handler bodies. Registration stays in the per-tool `ToolSpec(` sites (31 at the baseline, **27** after `files`: five of the ten retired names were registered, five were advertised without a schema, and each cluster adds one). **Two clusters landed this way:** `screen` (spec §9.3, `bc38aef` + `261347e`) and `files` (spec §9.7, 2026-12-02): ten actions, ten `ToolSpec` names retired behind eleven `(domain, action)` aliases and replaced by one cluster (net −9 declarations), no handler body moved.
 4. Keep every old name registered as an **alias** (§3.3) that resolves to `(domain, action)` and is marked deprecated in logs.
 5. Update the `AVAILABLE:` prompt text (`agent.py:1186`: *"If a tool is not listed, call request_tool with its name."*) — it already supports the recovery path and needs no change. Confirm the wording still reads correctly with 15 names.
 6. Update `docs/ARCHITECTURE.md`, the tool-systems wiki page, and `README.md:15` (the stale "top 5" claim) in the **same** change.
@@ -186,7 +186,7 @@ Suggested groupings, derived from the actual `VALID_TOOLS` set:
 
 ### 4.3 Gates
 
-- Payload dump shows top-level declarations ≤ 20 and total tool chars **down ≥ 50%** vs §3.1 baseline. Not reachable by collapsing names alone — measured 114 declarations / 35,048 chars at `4a7fa32`, `screen`'s collapse worth 1,156 of the ~17,191 needed (see §4.2 step 2). Re-dumped after the trim slice at **114 / 34,300** (`5018a93`, `docs/reports/tool-payload-2026-12-02.json`): declarations unmoved by a description pass, 16,443 chars still to cut.
+- Payload dump shows top-level declarations ≤ 20 and total tool chars **down ≥ 50%** vs §3.1 baseline. Not reachable by collapsing names alone — measured 114 declarations / 35,048 chars at `4a7fa32`, `screen`'s collapse worth 1,156 of the ~17,191 needed (see §4.2 step 2). Re-dumped after the trim slice at **114 / 34,300** (`5018a93`, `docs/reports/tool-payload-2026-12-02.json`): declarations unmoved by a description pass, 16,443 chars still to cut. After `files` (step 4) the same dump reads **105 / 32,268** (default and group chat; 109 / 33,482 for the autonomous loop): ten names retired and one cluster added, **2,032 chars** back, 14,411 short of ≤17,857.
 - Selection accuracy (§3.2) **≥ baseline**. If a cluster *hurts* accuracy (likely candidate: `screen`'s five near-synonyms), split it back out and record why — that is a valid result, not a failure.
 - `python -m pytest tests/ -q` fully green with **no test deleted or weakened**; retarget assertions that name old tools and disclose each retarget.
 - A real GUI smoke: three requests from the eval set executed end-to-end in `agent_gui_qt.py`. **Compile success is not evidence.**
@@ -290,11 +290,13 @@ Steps: `undo_stack.py` (stack + lock + depth cap + a `restore` tool with an expl
 
 Gate: a test proves an undone `move_files` restores the original path; a test proves a full stack drops the oldest entry; a GUI smoke performs one mistake and undoes it. **A closure holding a whole file's old contents must be bounded — depth 10 is their answer; pick a byte cap too.**
 
-### 7.3 The forged-confirmation bug — audit required (reference: `Mark-L/core/confirm.py`)
+### 7.3 The forged-confirmation bug — closed (reference: `Mark-L/core/confirm.py`)
+
+**Status 2026-12-02: fixed by `01e7705` and preserved through the `files` collapse (spec §9.7).** The two model-facing gates now live in wrappers that reject a model-written token and ask the desktop instead: `agent.py:2263 move_files_tool` (rejects at `:2272`, `kali_bus.request_action_approval(..., kind="files")` at `:2284`) and `agent.py:5069 telegram_user_delete` (rejects at `:5080`, approval at `:5093`, `kind="telegram"`). `shutdown_pc`/`restart_pc` were folded into the same shape at `:3008`/`:3023`. The raw executors still read `confirm` — `agent.py:2189` and `telegram_user.py:724` — and that is deliberate: each is reached either from its wrapper after a human yes, or from the human-typed `|move` chat command, which calls the handler directly (`agent_gui_qt.py:6279`) and may legitimately carry its own approval word. A repo-wide grep for the pattern (`"confirm" in`, `.get("confirm`, `approved =`, `i_understand`) finds no third model-writable gate. The lines below are the pre-fix measurement, kept because §12 cites them.
 
 Mark-L's old gate was `confirmed = params.get("confirmed")` — a **model-writable parameter**, so nothing proved a human was involved, and coverage was two actions while deletes and network-off went ungated. Their fix: the UI issues the token, hands back a CONFIRM/CANCEL banner, and only a real click runs the stored callable off the UI thread.
 
-**CONFIRMED DEFECT — fix this first, ahead of the rest of Phase 4.** Two destructive tools accept a **model-writable** confirmation token, so a human is never actually required. The model supplies the whole input string itself (`action.get("input", "")` in the dispatcher), and the "gate" is a substring of it:
+**CONFIRMED DEFECT at `8267599` — the paragraph below describes the bug as it stood then.** Two destructive tools accepted a **model-writable** confirmation token, so a human was never actually required. The model supplies the whole input string itself (`action.get("input", "")` in the dispatcher), and the "gate" was a substring of it:
 
 1. **`move_files`** — dispatch `agent.py:6685` (`elif tool == 'move_files': return move_files(inp)`), and `agent.py:2062`: `confirmed = len(parts) >= 4 and parts[3].lower() == "confirm"`. The docstring at `:2050` documents the contract (`'src|pats|dest'` previews, `'src|pats|dest|confirm'` executes), and the preview itself instructs the model at `:2101`: *"To execute, call: `move_files('…|…|…|confirm')`"* — i.e. the design **teaches the model to write its own approval token** as a second tool call. No human is ever in the loop. The two-stage preview is a good design; the enforcement is a convention.
 2. **`telegram_user_delete`** — dispatch `agent.py:6670` → `agent.py:4896 telegram_user_delete(input_str)` → `telegram_user.delete_tool(input_str)` → `telegram_user.py:724`: `confirmed = "confirm" in flags` → `:473 delete_message_by_text(..., confirmed)` → `:301` / `:326`: `if not confirmed:` (dry run). The module's own usage example at `:763` shows the confirmation as a plain argument. **The model can delete Telegram messages with no human involvement.**
@@ -395,7 +397,7 @@ If built, these are requirements, not options: opt-in per app with an exclusion 
 ```
 P0 measure + aliases  →  P1 collapse 121→~15  →  P2 retrieval + grant net
                                                  →  P3 brief/tier budget
-P4 outcome + undo + confirm audit   (independent; start after P0 — but §7.3 ALONE first, it is a live defect)
+P4 outcome + undo              (independent; start after P0 — §7.3's forged-confirm part already shipped in Phase 1 as `01e7705`)
 P5a tool-per-file                    (after P1)  →  P5b MCP host (after P2+P3)
 P6 outbound comms → P7 sub-agents → P8 self-extension → P9 ambient recall
 ```
@@ -432,4 +434,4 @@ Ideas in §4-§9.4 were informed by reading the **CC BY-NC 4.0**-licensed *Mark 
 4. Whether `evals.py` can drive the turn loop offline (§3.2).
 5. Exact per-turn tool payload (my ~59k-char figure is an upper bound from the 500-char cap × ~119 names, **not a measurement** — §3.1 replaces it).
 6. Whether the `docs/superpowers/specs/2026-11-30-qoder-delegation-design.md` and `plans/2026-12-01-qoder-delegation.md` work in flight touches tool dispatch, and therefore conflicts with Phases 1-2. **Read both before starting P1.**
-7. Whether `move_files` / `telegram_user_delete` have any other caller that passes `confirmed` legitimately (tests, scripts) — the §7.3 fix changes the contract, so enumerate call sites before editing.
+7. ~~Whether `move_files` / `telegram_user_delete` have any other caller that passes `confirmed` legitimately~~ — **answered 2026-12-02.** Two callers, both intentional: each tool's own wrapper after a human yes (`agent.py:2287`, `:5096`) and the human-typed `|move` chat command (`agent_gui_qt.py:6279`). Details in §7.3's status block.

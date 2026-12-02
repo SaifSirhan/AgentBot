@@ -37,7 +37,7 @@ _NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 # A Phase 1 collapse adds (domain, action) targets: the old name keeps working
 # while only the domain tool is declared.
 ALIASES = {
-    "list_files": "find_files",
+    "list_files": ("files", "find"),
     "get_status": "system_status",
     "remember_fact": "remember",
     # The `screen` cluster (roadmap Phase 1 step 2): each retired name performs
@@ -48,6 +48,19 @@ ALIASES = {
     "save_screenshot": ("screen", "save"),
     "screenshot_background": ("screen", "screenshot"),
     "uia_dump_tree": ("screen", "dump_tree"),
+    # The `files` cluster (roadmap Phase 1 step 4). `list_files` was a name to
+    # name alias for `find_files`; it now names the cluster directly because an
+    # alias is resolved in one hop, and a chain would stop on a retired name.
+    "find_files": ("files", "find"),
+    "read_file": ("files", "read"),
+    "write_file": ("files", "write"),
+    "patch_file": ("files", "patch"),
+    "move_files": ("files", "move"),
+    "make_folder": ("files", "mkdir"),
+    "find_and_open_folder": ("files", "open_folder"),
+    "list_symbols": ("files", "symbols"),
+    "repo_map": ("files", "repo_map"),
+    "read_artifact": ("files", "artifact"),
 }
 
 

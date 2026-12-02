@@ -42,6 +42,18 @@ def has_substantive_success(history):
     return any(item.ok is True and item.tool not in CONTROL_TOOLS for item in history)
 
 
+def _pages_its_own_text(tool_name, call):
+    """True when the observation is already a page of stored text.
+
+    `read_artifact` is the `artifact` action of the `files` cluster now, so the
+    name alone no longer identifies the reader; `call_action` covers the cluster
+    spelling, the nested payload and the retired name.
+    """
+    if tool_name == "scratchpad_read":
+        return True
+    return call_action(tool_name, call) == ("files", "artifact")
+
+
 class Scratchpad:
     def __init__(self):
         self._observations = []
@@ -237,17 +249,18 @@ class AutonomousLoop:
         return outcome
 
     @staticmethod
-    def _prepare_observation(tool_name, observation):
+    def _prepare_observation(tool_name, observation, call=None):
         """Save oversized output and return a bounded artifact summary."""
         # These tools already page bounded text; never wrap a page in another
         # artifact, which would force repeated reads to reach the same bytes.
-        if (tool_name in ("read_artifact", "scratchpad_read")
+        if (_pages_its_own_text(tool_name, call)
                 or len(observation) <= artifact_store.ARTIFACT_THRESHOLD_CHARS):
             return observation
         if tool_name == "execute_python":
             body, receipt = split_python_receipt(observation)
             if receipt:
-                summary = AutonomousLoop._prepare_observation(tool_name, body)
+                summary = AutonomousLoop._prepare_observation(
+                    tool_name, body, call)
                 return f"{summary}\n\n{receipt}"
         try:
             artifact_id = artifact_store.save_artifact(observation, tool_name)
@@ -802,12 +815,12 @@ class AutonomousLoop:
             if batch is not None:
                 stored_observations = [
                     self._prepare_observation(
-                        item["tool"], item_outcome.observation)
+                        item["tool"], item_outcome.observation, item)
                     for item, item_outcome in zip(batch, outcomes)
                 ]
             else:
                 stored_observation = self._prepare_observation(
-                    tool, outcome.observation)
+                    tool, outcome.observation, args)
 
             if batch is not None:
                 for item, item_outcome, stored in zip(

@@ -98,7 +98,7 @@ python -m unittest discover -s tests -t tests -p "test_prompt_router.py"
 
 ## Selection eval baseline (roadmap Phase 0)
 
-`evals_suites/selection_v2.json` (60 cases) is the scoreboard; `python -m evals`
+`evals_suites/selection_v2.json` (61 cases) is the scoreboard; `python -m evals`
 runs it. `evals_suites/selection_v1.json` is frozen as the record of the first
 measurement and scores 0.65, which is a floor rather than a selection rate:
 several v1 cases point at an attachment, an artifact or prior history that a

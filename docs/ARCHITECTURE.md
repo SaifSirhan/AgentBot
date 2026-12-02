@@ -91,7 +91,7 @@ remaining use of it.
                                    v
                      +---------------------------+
                      |   tool dispatch           |
-                     |  find_files / read /      |
+                     |  files / screen /         |
                      |  search_web / rag /       |
                      |  scheduler / system / ... |
                      +-------------+-------------+

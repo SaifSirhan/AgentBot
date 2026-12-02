@@ -1,17 +1,21 @@
 {
-  "generated_at": "2026-12-01T16:20:04+00:00",
-  "commit": "5018a93",
+  "generated_at": "2026-12-02T00:20:18+00:00",
+  "commit": "997534e",
   "interpreter": "3.11.9",
   "counter": "chars = len(json.dumps(spec, ensure_ascii=False)); est tokens = chars / 4",
   "scenarios": {
     "default": {
-      "tool_count": 114,
-      "total_chars": 34300,
-      "est_tokens_chars_div_4": 8575,
+      "tool_count": 105,
+      "total_chars": 32268,
+      "est_tokens_chars_div_4": 8067,
       "tools": [
         {
           "name": "kali_task",
           "chars": 969
+        },
+        {
+          "name": "files",
+          "chars": 715
         },
         {
           "name": "sprite_control",
@@ -126,20 +130,12 @@
           "chars": 313
         },
         {
-          "name": "read_artifact",
-          "chars": 312
-        },
-        {
           "name": "send_image_telegram",
           "chars": 312
         },
         {
           "name": "shutdown_pc",
           "chars": 312
-        },
-        {
-          "name": "patch_file",
-          "chars": 310
         },
         {
           "name": "send_gif",
@@ -202,10 +198,6 @@
           "chars": 296
         },
         {
-          "name": "move_files",
-          "chars": 295
-        },
-        {
           "name": "close_window",
           "chars": 293
         },
@@ -262,10 +254,6 @@
           "chars": 279
         },
         {
-          "name": "find_and_open_folder",
-          "chars": 277
-        },
-        {
           "name": "gmail_search",
           "chars": 277
         },
@@ -282,19 +270,11 @@
           "chars": 271
         },
         {
-          "name": "find_files",
-          "chars": 271
-        },
-        {
           "name": "kali_scope",
           "chars": 271
         },
         {
           "name": "type_text",
-          "chars": 271
-        },
-        {
-          "name": "write_file",
           "chars": 271
         },
         {
@@ -354,10 +334,6 @@
           "chars": 262
         },
         {
-          "name": "make_folder",
-          "chars": 260
-        },
-        {
           "name": "clipboard_read",
           "chars": 259
         },
@@ -368,10 +344,6 @@
         {
           "name": "reply_with_gif",
           "chars": 259
-        },
-        {
-          "name": "read_file",
-          "chars": 257
         },
         {
           "name": "crawl_managed",
@@ -395,10 +367,6 @@
         },
         {
           "name": "current_time",
-          "chars": 253
-        },
-        {
-          "name": "list_symbols",
           "chars": 253
         },
         {
@@ -443,10 +411,6 @@
         },
         {
           "name": "map_site",
-          "chars": 241
-        },
-        {
-          "name": "repo_map",
           "chars": 241
         },
         {
@@ -468,13 +432,17 @@
       ]
     },
     "group_chat": {
-      "tool_count": 114,
-      "total_chars": 34300,
-      "est_tokens_chars_div_4": 8575,
+      "tool_count": 105,
+      "total_chars": 32268,
+      "est_tokens_chars_div_4": 8067,
       "tools": [
         {
           "name": "kali_task",
           "chars": 969
+        },
+        {
+          "name": "files",
+          "chars": 715
         },
         {
           "name": "sprite_control",
@@ -589,20 +557,12 @@
           "chars": 313
         },
         {
-          "name": "read_artifact",
-          "chars": 312
-        },
-        {
           "name": "send_image_telegram",
           "chars": 312
         },
         {
           "name": "shutdown_pc",
           "chars": 312
-        },
-        {
-          "name": "patch_file",
-          "chars": 310
         },
         {
           "name": "send_gif",
@@ -665,10 +625,6 @@
           "chars": 296
         },
         {
-          "name": "move_files",
-          "chars": 295
-        },
-        {
           "name": "close_window",
           "chars": 293
         },
@@ -725,10 +681,6 @@
           "chars": 279
         },
         {
-          "name": "find_and_open_folder",
-          "chars": 277
-        },
-        {
           "name": "gmail_search",
           "chars": 277
         },
@@ -745,19 +697,11 @@
           "chars": 271
         },
         {
-          "name": "find_files",
-          "chars": 271
-        },
-        {
           "name": "kali_scope",
           "chars": 271
         },
         {
           "name": "type_text",
-          "chars": 271
-        },
-        {
-          "name": "write_file",
           "chars": 271
         },
         {
@@ -817,10 +761,6 @@
           "chars": 262
         },
         {
-          "name": "make_folder",
-          "chars": 260
-        },
-        {
           "name": "clipboard_read",
           "chars": 259
         },
@@ -831,10 +771,6 @@
         {
           "name": "reply_with_gif",
           "chars": 259
-        },
-        {
-          "name": "read_file",
-          "chars": 257
         },
         {
           "name": "crawl_managed",
@@ -858,10 +794,6 @@
         },
         {
           "name": "current_time",
-          "chars": 253
-        },
-        {
-          "name": "list_symbols",
           "chars": 253
         },
         {
@@ -909,10 +841,6 @@
           "chars": 241
         },
         {
-          "name": "repo_map",
-          "chars": 241
-        },
-        {
           "name": "set_name",
           "chars": 241
         },
@@ -931,13 +859,17 @@
       ]
     },
     "autonomous_loop": {
-      "tool_count": 118,
-      "total_chars": 35514,
-      "est_tokens_chars_div_4": 8879,
+      "tool_count": 109,
+      "total_chars": 33482,
+      "est_tokens_chars_div_4": 8371,
       "tools": [
         {
           "name": "kali_task",
           "chars": 969
+        },
+        {
+          "name": "files",
+          "chars": 715
         },
         {
           "name": "sprite_control",
@@ -1056,20 +988,12 @@
           "chars": 313
         },
         {
-          "name": "read_artifact",
-          "chars": 312
-        },
-        {
           "name": "send_image_telegram",
           "chars": 312
         },
         {
           "name": "shutdown_pc",
           "chars": 312
-        },
-        {
-          "name": "patch_file",
-          "chars": 310
         },
         {
           "name": "send_gif",
@@ -1132,10 +1056,6 @@
           "chars": 296
         },
         {
-          "name": "move_files",
-          "chars": 295
-        },
-        {
           "name": "close_window",
           "chars": 293
         },
@@ -1192,10 +1112,6 @@
           "chars": 279
         },
         {
-          "name": "find_and_open_folder",
-          "chars": 277
-        },
-        {
           "name": "gmail_search",
           "chars": 277
         },
@@ -1212,19 +1128,11 @@
           "chars": 271
         },
         {
-          "name": "find_files",
-          "chars": 271
-        },
-        {
           "name": "kali_scope",
           "chars": 271
         },
         {
           "name": "type_text",
-          "chars": 271
-        },
-        {
-          "name": "write_file",
           "chars": 271
         },
         {
@@ -1292,10 +1200,6 @@
           "chars": 262
         },
         {
-          "name": "make_folder",
-          "chars": 260
-        },
-        {
           "name": "clipboard_read",
           "chars": 259
         },
@@ -1306,10 +1210,6 @@
         {
           "name": "reply_with_gif",
           "chars": 259
-        },
-        {
-          "name": "read_file",
-          "chars": 257
         },
         {
           "name": "crawl_managed",
@@ -1333,10 +1233,6 @@
         },
         {
           "name": "current_time",
-          "chars": 253
-        },
-        {
-          "name": "list_symbols",
           "chars": 253
         },
         {
@@ -1385,10 +1281,6 @@
         },
         {
           "name": "map_site",
-          "chars": 241
-        },
-        {
-          "name": "repo_map",
           "chars": 241
         },
         {

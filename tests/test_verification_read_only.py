@@ -121,10 +121,40 @@ class ActionAwareReadOnlyTests(unittest.TestCase):
             [("files", {"action": "read", "input": "a.txt"}, "the contents")],
             "Done — I read the file."))
 
-    def test_a_write_action_evidences_no_read_claim(self):
+    def test_a_write_action_evidences_only_the_verbs_it_performed(self):
+        """Retargeted: `files(write)` used to evidence nothing at all, so every
+        completion phrase was blocked. Declaring its verbs made the true claim
+        admissible; what still has to fail is a mutation the action did not do.
+        """
+        steps = [("files", {"action": "write", "input": "a.txt"}, "saved")]
+        self.assertTrue(_supported(steps, "Done — I saved the file."))
+        self.assertFalse(_supported(steps, "Done — I moved the file."))
+        self.assertFalse(_supported(steps, "Done — I edited the file."))
+
+    def test_a_bare_read_over_claim_is_not_what_the_verb_gate_polices(self):
+        """The old `write` denial also rejected "I read the file", and that
+        stopped being true once the action had verbs. It is not a hole the
+        collapse opened: READ_ACTION is deliberately outside ENFORCED_ACTIONS
+        (verification_adapter.py:68-71), so a read claim is satisfied by any
+        evidence at all. The gate that blocked it was having none, which the
+        next test moves onto a real carrier.
+        """
+        steps = [("files", {"action": "write", "input": "a.txt"}, "saved")]
+        self.assertTrue(_supported(steps, "Done — I read the file."))
+
+    def test_an_action_without_verbs_evidences_no_completion(self):
+        # `open_folder` declares no evidence, exactly as the retired name did, so
+        # a completion sentence has nothing to stand on whichever verb it uses.
+        steps = [("files", {"action": "open_folder", "input": "Downloads"},
+                  "opened")]
+        self.assertFalse(_supported(steps, "Done — I saved the file."))
+        self.assertFalse(_supported(steps, "Done — I read the file."))
+        self.assertFalse(_supported(steps, "Done — I opened the folder."))
+
+    def test_a_read_action_evidences_no_mutation_claim(self):
         self.assertFalse(_supported(
-            [("files", {"action": "write", "input": "a.txt"}, "saved")],
-            "Done — I read the file."))
+            [("files", {"action": "read", "input": "a.txt"}, "the contents")],
+            "Done — I saved the file."))
 
 
 class ReportedSpeechTests(unittest.TestCase):

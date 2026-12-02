@@ -382,7 +382,7 @@ prompts, skill docs, and stored macros rather than live config.
    enum is not an available lever); and because a description is a selection signal, the §3.2 eval suite is
    re-run after the pass — paid provider calls, so that needs its own approval.
 4. **`files`** (10 actions, mixed). First real per-action effect exercise and the one that touches the
-   §7.3 approval gate.
+   §7.3 approval gate. **Landed 2026-12-02 — see §9.7 for what it measured and §11 for the docs it moved.**
 5. **`system`** (12 actions).
 6. `web` (+`read_and_summarize`), `tasks`, `memory`, `telegram`, `gmail`, `media`, `documents`,
    `desktop`, `input_control`, `images`.
@@ -544,6 +544,66 @@ of the `08f0cfc` row, so the second figure is bounded at 300 s and does **not** 
 except the two recorded hangs — is what the gate is judged on here, not the 23-module prompt subset. The
 subset exists because the description text is asserted in 20 modules and only some of them are prompt tests;
 the full sweep closes the other 8.
+**Re-derived a fifth time for the `files` cluster (HEAD `997534e`, 2026-12-02).** `997534e` is now also
+`origin/main` — the user pushed it — so this derivation is the first taken against a *published* HEAD. The
+clean tree was `C:\Users\USER\AgentBot_head`, detached at `997534e` with `git status --porcelain` empty, and
+every red module and both hangs were run there by name before any cluster code existed
+(`scratch/baseline_step4.txt`).
+
+One thing changed underneath this derivation while it was being recorded, and it is worth stating so the counts
+are not misread later: the user merged `0ec9d67` (+`87f50f8`) — the `--new-window` IDE launcher probe — at
+08:50, twenty minutes after the sweep finished. It touches only `qoder_delegate.py` and adds
+`tests/test_qoder_workspace.py`, and **both were already in the swept tree**: that module is row `[78/111]` of
+`scratch/sweep_step4_final.txt`, `Ran 30 tests in 15.659s -> OK`, and it was in the 112-discovered `5018a93`
+sweep too (row `[77/110]`), which is why the 112 → 113 delta above is the one new files suite and nothing else.
+So step 4 is committed on `87f50f8`, not on `997534e`; `git diff HEAD` for those two files is empty, and
+`origin/main` still points at `997534e` — meaning `87f50f8` and this commit are both local-only.
+
+| Module | Clean `997534e` | Final step-4 tree | Verdict |
+| --- | --- | --- | --- |
+| `tests.test_verification_adapter` | `Ran 37 tests in 364.800s FAILED (failures=9, errors=1)` — 10 names | `Ran 37 tests in 389.519s FAILED (failures=9, errors=1)`, **the same 10 names** (set comparison, not eyeballs) | pre-existing |
+| `tests.test_autonomous_task_integration` | `Ran 38 tests in 12.231s FAILED (failures=1)` — `test_real_python_creates_docx_and_host_inspects_its_contents` | same 38 / same 1 name | pre-existing |
+| `tests.test_verification_turn` | `Ran 11 tests in 2.228s FAILED (errors=2)` — the two python-receipt tests | `Ran 11 tests in 3.688s`, same 2 names | pre-existing |
+| `tests.test_stop_signal` | `Ran 7 tests in 1.973s FAILED (failures=2)` — `test_cancelled_python_does_not_count_as_a_failed_run`, `test_stop_terminates_a_running_python_process` | `Ran 7 tests in 2.998s`, same 2 names | pre-existing |
+| `tests.test_python_sandbox` | **`NO_RESULT at 300 s`** | excluded from the sweep | still a hang at five minutes, re-proved not inherited |
+| `tests.test_execute_python` | **`NO_RESULT at 300 s`** | excluded from the sweep | same |
+
+The working-tree side is a **full per-module sweep of the final tree** (`scratch/sweep_full.py` →
+`scratch/sweep_step4_final.txt`): **113 discovered, 111 run** (both hangs excluded), **2,400 tests**,
+**107 green**, **4 red**, **0 `NO_RESULT`**, and 111 `Ran` lines for 111 targets, so nothing collected zero
+silently. The red set is exactly the four rows above, and each name list was re-captured solo afterwards in
+the final tree (`scratch/sweep_step4_rednames.txt` plus the per-module `scratch/fail_*.txt` dumps), because
+the sweep prints only summaries. Population went 112 → 113 discovered because of **exactly one new suite** —
+`tests/test_files_cluster.py` — and nothing left it (set-diff against `scratch/sweep_full_5018a93.txt`:
+added `test_files_cluster`, removed none). The collapse-critical modules are green with their own counts:
+`test_files_cluster` 58, `test_verification_read_only` 20, `test_tool_registry` 71, `test_loop_guard` 44,
+`test_screen_cluster` 42, `test_parallel_batch` 15, `test_autonomous_loop` 10, and the four 4,100-token
+guards 18 / 27 / 71 / 29.
+
+**Three disclosures about how this baseline was produced.**
+1. **An earlier sweep of this tree was thrown away, not quietly.** `scratch/sweep_full_step4.txt` ran against
+   a half-finished tree and showed `tests.test_files_cluster: Ran 52 tests in 0.015s -> FAILED (failures=1)` —
+   my own new
+   `test_find_globs_where_move_matches_substrings`, which asserted filesystem state after
+   `TemporaryDirectory()` had already cleaned it up. A direct probe proved the preview moves nothing, so the
+   test was wrong rather than the code; it was fixed (§9.7 finding 1) and the whole sweep re-run. The row in
+   that discarded log is not evidence of a pre-existing failure and is not counted anywhere.
+2. **A killed chained job orphaned the sandbox profile's writer.** The first baseline pass ran the four red
+   modules and both hangs in one chained script and hit the harness's 1,800 s ceiling while
+   `test_execute_python` was still running; the kill left two `python_sandbox.py --scan-read-root` children
+   (PIDs 28012, 38328) alive after their parent was gone. That is the process that owns the profile whose
+   missing ACL state produces these reds, so they were verified orphaned, stopped, and the tree re-checked for
+   live AgentBot Python before anything ran again. `test_execute_python` was then re-probed solo with a 300 s
+   cap (the line after the NOTE in `scratch/baseline_step4.txt`), which is why that row is bounded at 300 s.
+3. **One target name in that chain never existed.** `tests.test_batch_execution` was passed as a module; the
+   tree has only `tests/test_parallel_batch.py`. Measured: `python -m unittest tests.test_batch_execution`
+   exits **1** with `ERROR: test_batch_execution (unittest.loader._FailedTest…)` — so a bad name fails loudly
+   rather than scoring as a pass, which is the reason it surfaced. Two things follow. A hand-written target
+   list is a liability: any total taken from `Ran N tests` lines silently omits that row (it prints the
+   singular `Ran 1 test`, §9.1's step-2 trap), while a per-module red count would count a module that does not
+   exist. `sweep_full.py` therefore derives its population by globbing `tests/test_*.py`, and this step's
+   113/111 counts come from that glob, not from a list I typed.
+
 - No test deleted or weakened; every retarget listed in the report.
 - A real GUI smoke of three eval-set requests through `agent_gui_qt.py`. Compile success is not
   evidence.
@@ -803,6 +863,161 @@ which tool a model would choose. **§9's GUI-smoke condition is likewise unmet f
 still routes correctly. Green suites prove the prose did not break a pinned assertion, which is a weaker
 claim than the one §4.4 is about.
 
+### 9.7 Step 4 landed: the `files` cluster (2026-12-02)
+
+Ten path-shaped names — `read_file`, `find_files`, `write_file`, `patch_file`, `move_files`, `make_folder`,
+`find_and_open_folder`, `list_symbols`, `repo_map`, `read_artifact` (plus the older `list_files` alias) — are
+now one declaration, `files`, whose `action` picks the handler. `agent.py:5893` holds the action table
+(`action → handler name, minimum input length, hint`), `agent.py:5910` the per-action effect map and
+`agent.py:5926` the polling pair carried from the two members that were registered `is_polling=True`.
+**No handler body moved**: `files_tool` (agent.py:5929) resolves the action and calls the live function, so
+`move` still goes through `move_files_tool` and keeps the §7.3 approval gate, and `write` keeps
+`_write_file_tool`. The declared class is the worst member (`system_control`, because `open_folder` opens
+Explorer); §5.2's `effective_effect_class` does the per-action work, which is what §4.1's "mixed → per-action
+class" row claimed and is now true for the second cluster.
+
+**Registered versus advertised, because the two numbers differ.** `grep -c 'ToolSpec(' agent.py` goes **31 → 27**:
+five of the ten retired names held a registration (`find_files`, `read_file`, `write_file`, `patch_file`,
+`read_artifact`) and five were advertised without a schema (`move_files`, `make_folder`, `find_and_open_folder`,
+`list_symbols`, `repo_map`) — set-diff of the registered `name=` strings between `997534e` and this tree. That is
+why the declaration count (§3.1's payload view) drops by nine while registrations drop by four, and it is roadmap
+§4.4's "89 un-migrated tools have no schema to collapse into" showing up in the middle of a cluster.
+
+**Payload, re-measured with `python tools_payload.py`** (`docs/reports/tool-payload-2026-12-02.json`):
+
+| mode | declarations before → after | chars before → after | est. tokens (`len//4`) |
+| --- | --- | --- | --- |
+| `default` / `group_chat` | 114 → **105** | 34,300 → **32,268** | 8,575 → **8,067** |
+| `autonomous_loop` | 118 → **109** | 35,514 → **33,482** | 8,879 → **8,371** |
+
+The diff is attributable by name: ten retired declarations were worth 2,747 chars and the one cluster costs
+715, so **−2,032 chars for −9 net declarations** with every other tool unchanged (`files` and `screen` are
+the only entries that moved). Per retired name that is ~202 chars against `screen`'s ~193 (§9.3), so the
+§9.3 conclusion holds and gets sharper: **name collapse is not how the ≤17,857 gate is reached.** 14,411
+chars remain, and §14 item 12 is still the only route to them.
+
+**Consumers §5.3 predicted, measured as real.** The collapse is not just a registration edit:
+`native_tools.actions_from_tool_calls` had to carry the alias's action onto the call in both payload shapes
+(`native_tools.py:133-139` resolves the name, `:163-175` attaches the action to the envelope and the
+shorthand forms) — an alias is the only thing that knows which of ten actions a retired spelling meant, and
+a cluster call without its action cannot be dispatched; `audit_tools.audit_wiring` resolves the alias before
+choosing its audit target, or a retired name reads as "MISSING wiring" (§14 item 4's class of bug, on the
+audit consumer); `OBJECT_INPUT_TOOLS` gained `files` (`agent.py:7042`); the group-BLOCKED prompt line
+collapsed eight names into `files (any action)` (`agent.py:1461`); and `_execute_tool_impl`'s per-name
+branches plus the `folder` sibling key went away (`folder` was `write_file`-only; an AST pass over the
+function, `agent.py:7048-7226`, finds no `folder` name left — only the `watch_folder` literal — which is why
+the shorthand could go without touching a handler).
+
+**One consumer §5.3 did not predict: the loop's artifact pager.**
+`autonomous_loop._prepare_observation` refuses to wrap an observation in an artifact when that observation is
+already a page of stored text, and it keyed on the name `read_artifact`. After the collapse the model writes
+`files` with `action: "artifact"`, the key missed, and the loop would have saved an artifact **of an
+artifact** — the second read returns a preview of a preview, which is precisely the failure the guard exists
+to prevent (its own comment: "would force repeated reads to reach the same bytes"). Fixed the same way the
+screen cluster was: `_pages_its_own_text` (autonomous_loop.py:45) resolves the call with `call_action`, so
+the cluster spelling, the nested payload and the retired name all answer the same way; the two call sites
+pass the call through. `FilesArtifactPagingTests` pins all three, including that `files(read)` — which is not
+a page — still pages.
+
+**Group mode fails closed, and now says so in a test.** The block is a name *allowlist*
+(`SAFE_GROUP_TOOLS`, `agent.py:225`) checked on the raw tool name before alias resolution
+(`agent.py:1342`, `:7057`, `:7662`), so neither `files` nor a retired spelling can enter a group turn.
+`test_a_retired_files_name_is_still_blocked_in_a_group_chat` pins both spellings.
+
+**Every step-4 test change, listed (gate: no test deleted, none loosened).** Two test definitions were
+removed by name across the whole change and both are renames in place, recorded in the two rows below; four
+definitions were added outside the new file.
+
+| File | Change | Why it had to move |
+| --- | --- | --- |
+| `tests/test_files_cluster.py` | **new**, 58 tests | Registration and per-action effect, batch direction, guard identity and streaks, alias surface including `list_files`, the approval gate (wrapper not raw executor, deny, approve-once), verification evidence per action, turn parsing (sibling form, domain payload, stray `folder` key), the autonomous catalog's action field, the artifact pager, group blocking, and the find/move pattern contract below. |
+| `tests/gui_files_cluster_smoke.py` | **new**, manual, 8 legs | §9's GUI gate for this cluster. Not auto-discovered (`gui_*`), like the smoke beside it. |
+| `tests/test_tool_registry.py` | +29/−21 lines, 1 rename | The advertised-name list, the flat-polling loop and the alias cases now speak the cluster. **Two** cases mocked `ALIASES` to invent a `read_file → files/read` mapping that the collapse made **real**, so the mock is gone and the assertion runs against production data. `list_files` was the "name-to-name alias" example in **three** suites; it is now a cluster alias, so `test_tool_registry` and `test_loop_guard` use `get_status → system_status` to keep that property under test rather than drop it, and `test_tool_aliases` keeps `list_files` with its expectation moved to the cluster. `test_write_file_still_receives_the_action_folder` became `test_a_stray_folder_key_no_longer_reaches_the_writer`, which asserts the *opposite* of the old side channel: the writer now receives `None`, so an undeclared `folder` cannot redirect a write. |
+| `tests/test_verification_read_only.py` | +33/−3 lines: 1 rename, 3 added | `test_a_write_action_evidences_no_read_claim` asserted that `files(write)` supported *nothing* — true only because `write_file` had no evidence entry, so every completion sentence fell through the "no evidence at all" gate. Granting the action its verbs made that trivially-green assertion false. It became `test_a_write_action_evidences_only_the_verbs_it_performed` (true claim + the two ungranted mutation denials), and the vacated read denial moved to two honest carriers: `test_a_bare_read_over_claim_is_not_what_the_verb_gate_polices` records that `READ_ACTION` sits outside `ENFORCED_ACTIONS` by design (verification_adapter.py:68-71), and `test_an_action_without_verbs_evidences_no_completion` puts the original *gate* onto `open_folder`, which declares no verbs as the retired name did. Plus `test_a_read_action_evidences_no_mutation_claim`. Nothing deleted; one denial became 8 assertions across 4 tests. |
+| `tests/test_loop_guard.py`, `tests/test_provider_stop.py` | retargeted, no defs changed | The identity test's retired-name pair now runs unmocked, and its name-alias case follows `list_files` to `get_status`; the turn-ledger fixture keeps the name the model wrote *and* the payload the dispatcher resolved, which is what makes a cluster call's evidence name its action. |
+| `tests/test_prompt_router.py` | +14/−5 lines | The prompt must show `- files:` and must **not** show `- read_file:` — a collapse that reaches the dispatcher but not the prompt leaves the model writing ten names. The grant-set assertion gained `assertNotIn("read_file", allowed)`. |
+| `tests/test_tool_aliases.py` | +27/−7 lines, 1 test added | A native `tool_calls` message naming `read_file` must reach the cluster handler with its action; the error-log, allowlist and invalid-input assertions now name `files`, and the native-call assertions carry `object_input_tools` because the cluster is an envelope tool. |
+| `tests/test_skills_integration.py` | 1 needle retargeted | `test_core_tools_manual_teaches_reading_logs` pinned the phrase "you MUST use the read_file tool". The rule is unchanged; the manual now says `files(action="read")`, so the needle follows. The 4,100-token guard in the same file was **not** touched. |
+| `tests/test_eval_suite.py` + `evals_suites/selection_v2.json` | 7 cases + notes, +8/−3 | The files cases name the cluster with an `expected_action`, so a reply that picks `files` but the wrong action cannot score. `forbidden_tools` needed no change: the scorer already resolves a fixture name through `call_action` (evals.py:435-443), so `forbidden_tools: ["write_file"]` bars exactly `files(write)` while the `files(find)` this case expects stays allowed — the per-action bar step 2 introduced for the screen family. The collision-family assertion gained the seven graded file actions; `symbols`, `repo_map` and `open_folder` remain ungraded, as the three names they replaced were ungraded too. |
+
+**Documentation in the same change (§11).** `skills/core_tools/SKILL.md` is the model's source for exact
+input formats, and step 2 set the precedent that the manual moves with the cluster: the LOCAL FILES block now
+opens with the one-object `files(input)` shape and its ten-action enum, and every action carries its own
+`files(action="…")` line. Three things in that pass were already wrong, not merely renamed:
+`move_files(input) — … add |confirm to move` taught the spelling the §7.3 gate **rejects** from a model call
+(now `|execute`, which the user then approves); `Patterns as in find_files` was false (see the pattern
+finding below); and the `list_symbols` entry had a broken sentence (`call this.` / `before patch_file …`),
+now one sentence. `docs/ARCHITECTURE.md:94`'s dispatch box said `find_files / read`, which is now the box line
+`files / screen /`, and `TESTING.md:101` said the v2 suite has 60 cases where it has had 61 since `bc38aef` —
+measured against the file at `bc38aef`, `261347e`, `5018a93`, `997534e` and here.
+
+**Four findings, two of them mine.**
+
+1. **`find` globs; `move` does not.** `find_files` runs patterns through `_name_matches`
+   (`agent.py:2124`), which treats a pattern holding `*`, `?` or `[` as a glob; `move_files` uses a plain
+   substring test (`agent.py:2208`). My first fixtures wrote `*.txt` for both and the move leg answered
+   `No files matching any of ['*.txt']`. **Pre-existing, not a collapse regression** — but the collapse puts
+   both behind one documented `'pat1,pat2'` spelling, so the divergence is now pinned by
+   `FilesPatternContractTests` and spelled out in the manual instead of being something a model discovers by
+   failing. Unifying them would *widen* what a gated write tool moves, so it is §14 item 13, not this commit.
+2. **The verb matcher reads a filename as a first-person claim.** With the fixture named `saved.txt`, an
+   honest `files(patch)` completion was rejected: the matcher collected `['edit', 'save']` from "…edit the
+   file saved.txt", required both, and `patch` grants only `edit`. Renaming the fixture to `memo.txt` made
+   the claim land (`claimed: ['edit']`, supported). **Smoke-fixture bug, not a production defect** — recorded
+   because it is a property of `verification_adapter`'s matcher that any future eval fixture can trip.
+3. **The step line names the tool, never the action — so a cluster read and a cluster write are now
+   indistinguishable in a recorded trace.** `agent.py:8304` renders `Action: {tool}({inp})`, where `inp` is the
+   action's own `input`, and the autonomous loop renders `Action: {tool}(autonomous)` (`agent.py:7773`). All
+   eight smoke legs confirm the shape: `Action: files(C:\…\note.txt)` for a read, and for a write
+   `Action: files(C:\…\memo.txt|HELLO-SMOKE)`. The two trace consumers parse exactly that prefix —
+   `_evals.record_trace` at `agent.py:7979-7983` and the same partition at `agent.py:8473` — so the tool they
+   record is `files` and the payload they see is a path string. **Pre-existing format, newly lossy**: while
+   the ten names existed, the tool *was* the action. Only the native envelope spelling keeps an action in the
+   line, because there `inp` is the whole dict. Not fixed here: the line format is a consumer-facing contract
+   (the GUI parses it with `_STEP_TOOL_LINE`), and this section already carries one pager fix. §14 item 14.
+4. **The pet lost its reading pose for file reads.** `agent_gui_qt.py:5756` keys `_PET_READ_TOOLS` on
+   `{"read_file", "rag_search", "read_and_summarize"}` and reads the tool back out of the step line
+   (`agent_gui_qt.py:5759`), so a cluster read arrives as `files`, matches nothing, and the "reading"
+   animation no longer plays. Cosmetic, and invisible to the suite: the pet tests assert pose *state*, not
+   pose triggers. It needs finding 3's format decision to fix honestly — a pose keyed on `files` alone would
+   also fire on a write — so it travels with the same §14 item rather than getting a one-line patch here.
+
+**Deliberately not changed.** `move_files`' own error strings still say `move_files needs
+'source|pat1,pat2|dest' (add |confirm to execute)` (`agent.py:2186`, `:2202`) and the raw handler still honors
+`|confirm` (`agent.py:2189`): the human `/move` slash command (`agent_gui_qt.py:6279`) calls that handler
+directly, and §7.3's rule is only that a *model* cannot self-approve — the wrapper enforces that, and the
+wrapper's rejection text is what a model sees. `_ROUTED.allowed.add("read_artifact")` (`agent.py:7659`) and
+the pager's "Use read_artifact to view the full text." (`autonomous_loop.py:271`) stay for the same reason:
+the carve-out grants one action, and granting the cluster instead would hand an autonomous turn all ten.
+`LEGACY_READ_ONLY_TOOLS` keeps the retired names (`verification_adapter.py:82`) because a step recorded
+before this commit can still be replayed.
+
+**Not verified.** Same two gaps as §9.6, unchanged by this step: the §3.2 selection re-run has not been
+executed (paid provider calls, needs approval), so the cluster's *routing* quality is unmeasured — the 8
+smoke legs stub the planner and prove plumbing, not selection; and whether a provider accepts a ten-action
+`enum` in one native schema (§9.3's open half) is still untested for the same reason.
+
+**GUI smoke, run twice because production text changed after the first run.** `tests/gui_files_cluster_smoke.py`
+drives `AgentWindow._start_agent_turn` offscreen (`QT_QPA_PLATFORM=offscreen`) with the real dispatcher, the real
+verification adapter and the real disk; only the planner is stubbed, so it costs no provider call. All eight legs
+pass in the final tree (`scratch/gui_files_step4_final.txt`, `SMOKE EXIT=0`): the unlisted `frobnicate` action
+is stopped by the schema's `action` enum — `ERROR: Invalid input for files. Expected {"additionalProperties":
+false, "properties": {"action": {"enum": [...]` — before any handler runs, and the engine then rejects the
+follow-up claim; `read` and `find` come back accepted, `write` produces a file the verifier
+sees, `patch` evidences an edit rather than a create, the preview moves nothing and its hint says
+`files(...|execute)` with no `move_files(` and no `|confirm`, an unapproved `execute` answers "Move was not
+approved" and leaves the file, and an approved `execute` moves it once with exactly one `kind="files"` approval
+request. The first pass was recorded before the pager and catalog-prose fixes landed, so it was re-run rather
+than trusted.
+
+**Prompt state after the collapse, measured not estimated.** `scratch/prompt_no_blocks.py` reports this tree
+at **15,826 chars = 3,956.5 est tokens** with the project-scoped `[LEARNED LESSONS]` block (478 chars) and
+15,348 / 3,837.0 without it, against §9.6's **15,988 / 3,997.0** — so the merge of the group-BLOCKED line and
+the shorter catalog list bought back **162 chars (40.5 est tokens)**, and the collapse's payload saving of
+2,032 chars is a *separate* budget that only `tools_payload.py` measures (32,268, still 14,411 over the
+≤17,857 gate). All four 4,100-token guards were re-run per module on pyenv 3.11.9 with no assertion edited:
+`test_kali_routing` 18, `test_skills_integration` 27, `test_tool_registry` 71, `test_user_model` 29 — all OK.
+
 ## 10. Risks and mitigations
 
 | Risk | Mitigation |
@@ -838,6 +1053,17 @@ behaviour) are what actually need restating.
 **Scope as landed for step 3's first slice:** no documentation moved. `0f22f34` touches `agent.py`,
 `prompt_catalog.py` and `prompt_router.py` only, and `skills/core_tools/SKILL.md` stays the source of record
 for exact input formats — which is what makes trimming the prompt's one-line glosses defensible.
+
+**Scope as landed for step 4:** three docs moved. `skills/core_tools/SKILL.md` (82 lines) is the real one — it
+carries the per-action input formats for the new enum surface, which is what §4.1's ten names resolve to.
+`docs/ARCHITECTURE.md`'s dispatch diagram named `find_files / read`, now `files / screen /` (one line).
+`TESTING.md`'s scoreboard line said "60 cases" and now says 61 — **drift step 2 introduced**: the fixture was
+added with 60 cases at `91e04a5` and `bc38aef` raised it to 61 without touching `TESTING.md:101`, which has
+read 60 at every commit since (measured at `bc38aef`, `261347e`, `5018a93`, `997534e` and here). Step 4
+changes eight *expected tool names* in the fixture and adds or removes no case (set-diff of case ids: empty
+both ways). `README.md:15`'s
+stale "top 5 relevant tools" claim is **still** unfixed and still belongs to §8 step 9 — nothing in this
+collapse touched routing, so no new number for that line exists yet.
 
 ## 12. Out of scope, restated
 
@@ -990,6 +1216,18 @@ commit or push without a new explicit ask.
     advertised payload stops being the contract, so they are design changes and need their own spec
     section, not a trim commit. Nothing here is scheduled; step 4 (`files`) goes first on the strength of
     §9.6's 808 chars.
+13. **`files(find)` globs and `files(move)` does not** (opened by §9.7's finding 1, 2026-12-02). One
+    `'pat1,pat2'` spelling, two matchers: `_name_matches` (agent.py:2124) treats `*?[` as a glob, `move_files`
+    (agent.py:2208) does a substring test. Documented and pinned rather than unified, because making `move`
+    glob would widen what an approval-gated destructive tool can touch, which is a security decision the user
+    makes, not a cleanup. → needs a ruling: unify on glob, or give `move` its own documented pattern word.
+14. **The step line cannot name a cluster's action** (opened by §9.7's findings 3 and 4, 2026-12-02).
+    `Action: {tool}({inp})` (agent.py:8304) and `Action: {record.tool}(autonomous)` (agent.py:7773) carry no
+    action token, so `_evals.record_trace` (agent.py:7979-7983), the second parser at agent.py:8473 and
+    `_PET_READ_TOOLS` (agent_gui_qt.py:5756) all see `files` where they used to see `read_file` or
+    `write_file`. The pet's reading pose is already dead for cluster reads. Fixing it means choosing a line
+    format (`Action: files[read](path)` vs `Action: files(read=path)`) that every existing parser and the GUI
+    regex accept — a contract change across three modules, so it is its own step, not a fold-in.
 
 ## 15. Where this step's evidence lives
 
@@ -1014,3 +1252,21 @@ already states), `scratch/payload_diff2.py` + `scratch/payload_tools.py` (scenar
 `docs/reports/tool-payload-2026-12-02.json` (`commit: 5018a93`, 114 / 34,300). The two budget guards, the
 payload dump and the sweeps are all reproducible from this tree; the selection eval is not, because it has
 not been run (§9.6, "Not verified").
+
+**Step 4's evidence adds:** `scratch/baseline_step4.txt` (clean `997534e`, four red modules by name plus both
+hangs re-probed at 300 s), `scratch/sweep_step4_final.txt` (the full **113 discovered / 111 run / 2,400
+tests / 107 green / 4 red / 0 NO_RESULT** sweep of the final tree), `scratch/sweep_step4_rednames.txt` with
+`scratch/fail_tests.*.txt` (each red module re-run solo in the final tree so the comparison is by test name),
+`scratch/sweep_full_step4.txt` (the **discarded** mixed-tree sweep kept only so its one bogus red is traceable),
+`scratch/prompt_step4_final.txt` (`prompt_no_blocks.py` output: 15,826 / 478 / 15,348 = 3,956.5 / 3,837.0),
+`docs/reports/tool-payload-2026-12-02.json` (regenerated against `997534e` + this tree: 105 / 32,268 default,
+109 / 33,482 autonomous) and **`scratch/payload_step3_5018a93.json`**, which is the copy of the *previous*
+report (114 / 34,300, `commit: 5018a93`) saved before `tools_payload.py` overwrote it in place — without that
+snapshot the "before" half of every §9.7 figure would be unreproducible, since only one dated report per day is
+kept. `scratch/payload_tools.py` is the per-name differ for those two files (re-run for this step: retired
+names 2,747, `files` 715, net −2,032, and the list of common tools whose character count changed is **empty**,
+which is what licenses "every other tool unchanged"),
+`tests/test_files_cluster.py` (58 tests) and `tests/gui_files_cluster_smoke.py` (8 legs, offscreen Qt, planner
+stubbed so the smoke costs no provider call), and `scratch/gui_files_step4_final.txt` (that smoke re-run after
+the pager and catalog-prose fixes, which is the run §9.7's claims rest on). As before, `scratch/` is
+gitignored: the durable record is §9.1's fifth derivation and §9.7.

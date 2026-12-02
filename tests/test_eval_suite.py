@@ -146,13 +146,18 @@ class SelectionSuiteV2Tests(unittest.TestCase):
         expected = {case.get("expected_tool") for case in self.cases}
         for family in ({"open_website", "browse_web", "web_fetch"},
                        {"set_reminder", "set_reminder_at", "schedule_task"},
-                       {"write_file", "patch_file", "edit_docx_safe"}):
+                       {"edit_docx_safe"}):
             self.assertLessEqual(family, expected)
-        # The screen family collides inside one tool now, so its members are
-        # actions: a suite that cannot tell them apart cannot grade the collapse.
+        # The screen and files families collide inside one tool now, so their
+        # members are actions: a suite that cannot tell them apart cannot grade
+        # the collapse. `symbols`, `repo_map` and `open_folder` stay ungraded, as
+        # the three retired names they replaced were ungraded too.
         pairs = self._pairs(self.cases)
         for action in agent.SCREEN_ACTIONS:
             self.assertIn(("screen", action), pairs, action)
+        for action in ("find", "read", "artifact", "write", "patch", "mkdir",
+                       "move"):
+            self.assertIn(("files", action), pairs, action)
 
 
 class SelectionRunTests(unittest.TestCase):

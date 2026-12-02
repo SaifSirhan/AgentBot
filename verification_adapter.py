@@ -238,6 +238,14 @@ DOMAIN_ACTION_EVIDENCE = {
     # file it promised. Listed here because a non-read_only class removes it
     # from tool_is_read_only's fallback, and that fallback is not evidence.
     ("screen", "analyze"): frozenset({READ_ACTION}),
+    # The `files` cluster: each entry is the verb its retired name already had,
+    # carried onto the resolved action so a collapse cannot silently widen or
+    # lose a claim. `open_folder` has none, exactly as the standalone name had
+    # none: it opens a window, which no enforced verb describes.
+    ("files", "write"): frozenset({"save", "create"}),
+    ("files", "patch"): frozenset({"edit"}),
+    ("files", "mkdir"): frozenset({"create"}),
+    ("files", "move"): frozenset({"move"}),
 }
 
 

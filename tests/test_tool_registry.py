@@ -277,37 +277,36 @@ class BatchModeActionAwareTests(unittest.TestCase):
 
 class ResolveAliasTargetTests(unittest.TestCase):
     def test_a_plain_name_alias_returns_the_input_untouched(self):
+        # `list_files` used to be this case and is now a cluster alias; a
+        # name-to-name alias still has to hand the payload back unmodified.
         self.assertEqual(
-            resolve_alias_target("list_files", "docs|*.py"),
-            ("find_files", "docs|*.py"))
+            resolve_alias_target("get_status", ""), ("system_status", ""))
 
     def test_an_unknown_name_passes_through(self):
         self.assertEqual(
             resolve_alias_target("weather", "Tokyo"), ("weather", "Tokyo"))
 
     def test_a_collapsed_alias_injects_the_action(self):
-        with mock.patch.dict(ALIASES, {"read_file": ("files", "read")}):
-            self.assertEqual(
-                resolve_alias_target("read_file", "a.txt"),
-                ("files", {"action": "read", "input": "a.txt"}))
+        self.assertEqual(
+            resolve_alias_target("read_file", "a.txt"),
+            ("files", {"action": "read", "input": "a.txt"}))
 
     def test_resolve_alias_still_returns_a_name_for_a_collapsed_alias(self):
-        with mock.patch.dict(ALIASES, {"read_file": ("files", "read")}):
-            self.assertEqual(resolve_alias("read_file"), "files")
+        self.assertEqual(resolve_alias("read_file"), "files")
 
 
 class AgentRegistryIntegrationTests(unittest.TestCase):
+    # The registry holds what a model can be shown. The five retired `files`
+    # names are dispatchable aliases, not declarations, so they are absent here
+    # and represented by the one cluster that answers them.
     CORE_TOOLS = {
         "execute_python",
         "open_app",
         "search_web",
-        "read_file",
-        "write_file",
+        "files",
         "click_coordinates",
         "type_text",
         "screen",
-        "find_files",
-        "patch_file",
         "weather",
         "news",
         "current_time",
@@ -317,7 +316,6 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         "uia_type",
         "screen_copilot",
         "set_volume",
-        "read_artifact",
         "sprite_control",
         "musicapp_control",
         "kali_task",
@@ -502,9 +500,13 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
 
     def test_polling_tools_are_flagged_in_the_registry(self):
         registry = self.agent.TOOL_REGISTRY
-        for name in ("read_file", "find_files"):
-            with self.subTest(name=name):
-                self.assertTrue(registry.get(name).is_polling)
+        # The two polling file names are actions of the `files` cluster now, so
+        # the grace period has to be resolved per action.
+        files = registry.get("files")
+        for action in ("read", "find"):
+            with self.subTest(action=action):
+                self.assertTrue(effective_is_polling(files, {"action": action}))
+        self.assertFalse(effective_is_polling(files, {"action": "write"}))
         self.assertTrue(effective_is_polling(
             registry.get("screen"), {"action": "screenshot"}))
         self.assertFalse(registry.get("execute_python").is_polling)
@@ -536,7 +538,11 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         result = self.agent.execute_tool({"tool": "chat", "input": "hello"})
         self.assertEqual(result, "AI: hello")
 
-    def test_write_file_still_receives_the_action_folder(self):
+    def test_a_stray_folder_key_no_longer_reaches_the_writer(self):
+        # `write_file`'s schema only ever advertised a string input, so a sibling
+        # `folder` was a side channel the model could invent. Under the cluster
+        # the payload carries 'filename|content' and nothing else, and the write
+        # lands in the default root instead of a folder that was never declared.
         with mock.patch.object(
                 self.agent, "write_file", return_value="written") as write:
             result = self.agent.execute_tool({
@@ -546,7 +552,7 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
             })
 
         self.assertEqual(result, "written")
-        write.assert_called_once_with("note.txt", "hello", "reports")
+        write.assert_called_once_with("note.txt", "hello", None)
 
     def test_current_time_accepts_empty_input(self):
         with mock.patch.object(
@@ -775,10 +781,12 @@ class PromptCatalogIntegrationTests(unittest.TestCase):
             result.system_prompt, "list_tasks")["maxLength"], 0)
 
     def test_unregistered_tools_keep_their_old_description(self):
-        result = self.route("use make_folder to create a folder")
-        line = self.line_for(result.system_prompt, "make_folder")
+        # `make_folder` was this case until the `files` cluster retired it, so
+        # the fixture now uses a name the registry has never declared.
+        result = self.route("use load_skill to read a manual")
+        line = self.line_for(result.system_prompt, "load_skill")
         self.assertNotIn("input:", line)
-        self.assertIn("Create a folder.", line)
+        self.assertIn("full manual", line)
 
     def test_normal_route_stays_within_the_4100_token_budget(self):
         self.agent._clear_turn_route()

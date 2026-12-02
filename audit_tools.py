@@ -30,6 +30,8 @@ ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import tool_registry
+
 # Tools whose implementation is not simply the same-named agent attribute.
 SPECIAL_TARGETS = {
     "chat": ("agent._execute_tool_impl",),
@@ -136,15 +138,19 @@ def audit_tool(name: str, agent_module):
 
 def audit_wiring(name: str, agent_module):
     """Check dispatch wiring without importing modules or running probes."""
-    for target in SPECIAL_TARGETS.get(name, (f"agent.{name}",)):
+    # A retired alias declares nothing of its own; it audits the tool that
+    # answers it, so collapsing a namespace cannot read as missing wiring.
+    canonical = tool_registry.resolve_alias(name)
+    default_target = f"agent.{canonical}"
+    for target in SPECIAL_TARGETS.get(name, (default_target,)):
         if target.startswith("agent."):
             try:
                 implementation = getattr(agent_module, target.split(".", 1)[1])
             except AttributeError:
                 implementation = None
-            if not callable(implementation) and target == f"agent.{name}":
+            if not callable(implementation) and target == default_target:
                 registry = getattr(agent_module, "TOOL_REGISTRY", None)
-                spec = registry.get(name) if registry is not None else None
+                spec = registry.get(canonical) if registry is not None else None
                 implementation = getattr(spec, "func", None)
             if not callable(implementation):
                 return "MISSING", f"{target} is not callable"

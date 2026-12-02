@@ -13,6 +13,8 @@ import json
 import re
 from typing import Any, Callable, Iterable, Sequence
 
+from tool_registry import call_action
+
 # Tool output goes back to the model verbatim, so one oversized observation
 # (a file read, a screen dump) would be re-sent on every remaining step.
 MAX_TOOL_MESSAGE_CHARS = 6000
@@ -128,8 +130,13 @@ def actions_from_tool_calls(message: dict, *, valid_names: Iterable[str],
     for call in calls:
         function = (call or {}).get("function") or {}
         name = str(function.get("name") or "").strip()
+        alias_action = None
         if name and aliases:
-            name = aliases.get(name, name)
+            # A collapsed name's alias is a (tool, action) pair. The registry and
+            # the allowlist hold the domain tool, so the name has to resolve for
+            # the checks — and the action has to travel with it, or the cluster
+            # dispatcher is handed a payload with no way to pick a handler.
+            name, alias_action = call_action(name)
         raw = function.get("arguments")
         if not name:
             errors.append("ERROR: a tool call arrived with no name.")
@@ -154,11 +161,18 @@ def actions_from_tool_calls(message: dict, *, valid_names: Iterable[str],
                             "input": str(args.get("prompt", "")),
                             "goal": str(args.get("goal", ""))})
         elif name in envelopes:
+            if alias_action and not str(args.get("action") or "").strip():
+                # The retired name already chose the action; arguments cannot
+                # override it, which is the same precedence the dispatcher uses.
+                args = {**args, "action": alias_action}
             actions.append({"tool": name, "input": args})
         else:
             value = args.get("input", "")
-            actions.append({"tool": name,
-                            "input": value if isinstance(value, str) else ""})
+            action = {"tool": name,
+                      "input": value if isinstance(value, str) else ""}
+            if alias_action:
+                action["action"] = alias_action
+            actions.append(action)
 
     if errors:
         return [], errors

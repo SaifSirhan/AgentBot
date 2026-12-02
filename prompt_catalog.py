@@ -8,9 +8,7 @@ import prompt_router
 EXCLUDED = {"chat", "done"}
 
 FILE_TOOLS = frozenset({
-    "read_file", "write_file", "patch_file", "make_folder",
-    "find_and_open_folder", "find_files", "move_files", "list_symbols",
-    "repo_map", "execute_python", "edit_document", "inspect_docx",
+    "files", "execute_python", "edit_document", "inspect_docx",
     "edit_docx_safe", "read_word_doc", "set_word_language", "scan_file",
     "quarantine_file", "list_quarantine", "watch_folder", "stop_watching",
     "deep_research",
@@ -43,7 +41,6 @@ SECURITY_TOOLS = frozenset({"kali_task", "kali_scope"})
 
 DESCRIPTIONS = {
     "search_web": "Search the live web and return titles, URLs, and summaries.",
-    "read_artifact": "Read the full text of a saved large tool-output artifact by id.",
     "read_and_summarize": "Fetch a URL and summarize it.",
     "google_search_and_open": "Google search and open the top result.",
     "youtube_search": "Search YouTube and open the top result.",
@@ -70,12 +67,11 @@ DESCRIPTIONS = {
         "bounded monitoring; does not complete the task."),
     "capability_health": "Read-only capability health and safe next actions.",
     "rag_search": "Search the user's indexed documents by keywords.",
-    "read_file": "Read a text file at an exact full path.",
-    "write_file": "Create or fully overwrite a file.",
-    "patch_file": "Surgical search/replace edit in an existing file.",
-    "make_folder": "Create a folder.",
-    "find_files": "Find files by name pattern.",
-    "move_files": "Preview, then move matching files.",
+    "files": (
+        "Work on files with one action: find or read a path, write "
+        "'name|content', patch 'path|||old|||new', move 'src|pats|dest' "
+        "(asks before moving), mkdir, open_folder, symbols, repo_map, "
+        "artifact."),
     "edit_document": "Edit DOCX/XLSX/PPTX/PDF by plain-language instruction.",
     "inspect_docx": "Map a DOCX's paragraphs, tables, cells before editing.",
     "edit_docx_safe": "Locked, atomic Word edit; use for every .docx change.",
@@ -148,16 +144,13 @@ DESCRIPTIONS = {
 }
 
 EXTRA_KEYWORDS = {
-    "read_file": ("file", "read", "open", "edit"),
-    "write_file": ("file", "write", "save", "create", "edit"),
-    "patch_file": ("file", "patch", "edit", "change"),
+    "files": ("file", "files", "read", "open", "edit", "write", "save",
+              "create", "patch", "change", "find", "search", "move", "rename",
+              "folder", "directory", "artifact"),
     "edit_docx_safe": ("file", "word", "docx", "document", "edit"),
     "edit_document": ("file", "document", "edit", "docx", "xlsx", "pptx", "pdf"),
     "inspect_docx": ("docx", "word", "document"),
     "read_word_doc": ("word", "docx", "document", "read"),
-    "find_files": ("find", "search"),
-    "move_files": ("move", "rename"),
-    "make_folder": ("folder", "create", "directory"),
     "execute_python": ("python", "script", "run", "code", "docker",
                        "terminal", "server"),
     "open_app": ("open", "app", "launch", "application", "docker",
@@ -179,7 +172,6 @@ EXTRA_KEYWORDS = {
     "play_macro": ("macro", "play", "movie", "film", "episode", "stremio"),
     "save_macro": ("macro", "save", "record"),
     "search_web": ("search", "web", "google", "look", "up"),
-    "read_artifact": ("artifact", "read", "saved", "full", "text"),
     "rag_search": ("search", "documents", "notes", "files", "rag"),
     "weather": ("weather", "forecast", "temperature"),
     "air_quality": ("aqi", "air", "quality", "pollution"),

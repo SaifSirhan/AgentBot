@@ -168,9 +168,11 @@ class SkillIntegrationTests(unittest.TestCase):
 
     def test_core_tools_manual_teaches_reading_logs(self):
         manual = " ".join(agent.load_skill_tool("core_tools").split())
+        # Retargeted with the `files` collapse: the rule (the manual must send a
+        # log request to the reader) is unchanged, the name it teaches is not.
         self.assertIn(
             "If the user asks to see your logs or errors, you MUST use the "
-            "read_file tool", manual)
+            'files(action="read") tool', manual)
         self.assertIn("AgentMemory\\crash.log", manual)
         self.assertIn("AgentMemory\\evals\\traces", manual)
 

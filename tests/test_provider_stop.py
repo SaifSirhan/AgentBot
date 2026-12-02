@@ -296,7 +296,10 @@ class ProviderStopTests(unittest.TestCase):
                 mock.patch.object(self.a.verification_adapter, "reply_is_supported", return_value=True) as reply:
             self.a._run_agent_turn_impl("hello", [], stop_event=stop)
         build.assert_called_once_with(
-            [("read_file", "notes.txt", "data")], stop_event=stop)
+            # The step keeps the name the model wrote and the payload the
+            # dispatcher resolved, so a cluster call's evidence names its action.
+            [("read_file", {"action": "read", "input": "notes.txt"}, "data")],
+            stop_event=stop)
         reply.assert_called_once_with(engine, "hello", stop_event=stop)
 
     def test_normal_turn_stop_propagates_without_fallback_or_skill_generation(self):

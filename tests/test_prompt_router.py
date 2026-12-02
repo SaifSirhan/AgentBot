@@ -367,9 +367,13 @@ class AgentRoutingTests(unittest.TestCase):
         prompt = self.agent._build_plan_prompt("edit a file", "")
         self.assertIn(pr.RULES["python"], prompt)
         self.assertNotIn(pr.RULES["stremio"], prompt)
-        for name in ("read_file", "write_file", "patch_file",
-                     "edit_docx_safe", "load_skill"):
+        self.assertIn("- files:", prompt)
+        for name in ("edit_docx_safe", "load_skill"):
             self.assertIn(name, prompt)
+        # The collapse has to reach the prompt, not only the dispatcher: an
+        # advertised retired name would keep the model writing ten tool names.
+        for retired in ("read_file", "write_file", "patch_file"):
+            self.assertNotIn(f"- {retired}:", prompt, retired)
         self.assertLess(len(prompt) / 4, self.agent.MAX_PROMPT_TOKENS)
 
     def test_artist_song_prompt_exposes_music_tools(self):
@@ -393,9 +397,11 @@ class AgentRoutingTests(unittest.TestCase):
 
     def test_unmatched_request_keeps_core_os_and_python_tools(self):
         prompt = self.agent._build_plan_prompt("tell me a joke", "")
-        for name in ("open_app", "type_text", "execute_python",
-                     "read_file", "write_file", "load_skill"):
+        self.assertIn("- files:", prompt)
+        for name in ("open_app", "type_text", "execute_python", "load_skill"):
             self.assertIn(name, prompt)
+        for retired in ("read_file", "write_file"):
+            self.assertNotIn(f"- {retired}:", prompt, retired)
         self.assertIn(pr.RULES["os"], prompt)
         self.assertIn(pr.RULES["python"], prompt)
         self.assertNotIn("No relevant tools are exposed.", prompt)
@@ -431,8 +437,11 @@ class AgentRoutingTests(unittest.TestCase):
         self.assertEqual(allowed,
                          set(self.agent.VALID_TOOLS) - pc.SECURITY_TOOLS
                          - set(tool_registry.ALIASES))
-        self.assertIn("read_file", allowed)
+        self.assertIn("files", allowed)
         self.assertIn("search_web", allowed)
+        # A retired name stays dispatchable but is not part of the grant set, so
+        # a model cannot be told the old spelling exists.
+        self.assertNotIn("read_file", allowed)
         action, error = self.agent.parse_action(
             '{"tool": "read_file", "input": "notes.txt"}')
         self.assertIsNone(error)
