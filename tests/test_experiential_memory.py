@@ -290,6 +290,31 @@ class LearnedBlockTests(LessonTestBase):
         self.assertIn("NEWEST", block)
         self.assertNotIn("OLD", block)
 
+    def test_the_cap_holds_when_a_caller_asks_for_more(self):
+        # Ruling 5 asked for a *hard* cap. MAX_INJECT_CHARS was only a default:
+        # learned_lessons_block(max_chars=5000) returned 2,477 chars against the
+        # real store, so any caller could widen the very block the prompt guards
+        # are measured with. The constant has to bound it from above.
+        em.rules_path().parent.mkdir(parents=True, exist_ok=True)
+        em.rules_path().write_text(json.dumps(
+            [f"L{i} " + "z" * 120 for i in range(21)]), encoding="utf-8")
+
+        block = em.learned_lessons_block(max_chars=5000)
+
+        self.assertLessEqual(len(block), em.MAX_INJECT_CHARS, f"{len(block)} chars")
+        # Clamping must not empty the block: newest-first selection still runs.
+        self.assertTrue(block.startswith("[LEARNED LESSONS]\n"), block)
+        self.assertIn("L20", block)
+
+    def test_a_smaller_requested_cap_is_still_honoured(self):
+        # The clamp is one-way. A caller asking for 100 chars must get 100, not the
+        # 500 ceiling, or a widening bug hides behind a shrinking fix.
+        em.rules_path().parent.mkdir(parents=True, exist_ok=True)
+        em.rules_path().write_text(json.dumps(
+            [f"L{i} " + "z" * 120 for i in range(21)]), encoding="utf-8")
+
+        self.assertLessEqual(len(em.learned_lessons_block(max_chars=100)), 100)
+
     def test_malformed_rules_file_is_ignored(self):
         em.rules_path().parent.mkdir(parents=True, exist_ok=True)
         em.rules_path().write_text("{not json", encoding="utf-8")

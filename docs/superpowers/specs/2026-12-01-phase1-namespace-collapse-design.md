@@ -1545,20 +1545,43 @@ commit or push without a new explicit ask.
    "I looked at the screen" reply became a rejected fabrication. `FAST_PATH_GUARD_EXEMPT_TOOLS` keeps the
    pair (the Stremio flow needs it) and `SCREEN_POLLING_ACTIONS` is unchanged, so the batch behaviour the
    skill depends on is sequential-by-class now rather than sequential-by-accident.
-10. **A worktree-derived baseline is blind to the project-scoped prompt blocks.** §9.1's re-derivations run
+10. ~~**A worktree-derived baseline is blind to the project-scoped prompt blocks** — and whether the lessons
+    block should be capped in code~~ — **the cap half landed 2026-12-03; the baseline-visibility half stands as a
+    citation rule, not a defect.** §9.1's re-derivations run
     in `C:\Users\USER\AgentBot_head`, which sees **0** `[LEARNED LESSONS]` chars while the real tree sees
-    **478** (21 lessons scoped to `C:\Users\USER\AgentBot`), so the four 4,100-token guards can read green
+    **478** (21 lessons scoped to `C:\Users\USER\AgentBot`), so the four budget guards (4,100 when this item was
+    opened, 6,100 since item 12) can read green
     in the baseline and red in the tree with no code delta. Settled for now: budget guards are swept in the
-    project tree and cited with which blocks were suppressed (`scratch/prompt_no_blocks.py`). Still open:
-    whether `MAX_INJECT_CHARS = 500` should shrink, whether the guards should pin the lessons-free prompt,
-    and whether the baseline worktree should carry a copy of the lessons store at all.
+    project tree and cited with which blocks were suppressed (`scratch/prompt_no_blocks.py`). Still open after
+    the landing: whether the guards should pin the lessons-free prompt, and whether a future baseline worktree
+    should carry a copy of the lessons store at all — the first option that *was* open here, shrinking
+    `MAX_INJECT_CHARS`, is answered below.
     **Sharper after §9.6:** the guards are green at 3,997.0 with the real 478-char block and would read
     4,002.5 at the 500-char cap, so 103 est tokens of margin now sits *inside* a block that grows without
     being edited by anyone. The first option (shrink `MAX_INJECT_CHARS`) is the only one of the three that
     protects the guard from future drift; the other two only make the number honest. **Ruled 2026-12-02: cap it**
     — a hard character limit on the lessons block, because *"103 tokens of margin is too tight"* to sit inside
     text nobody edits. Which cap, chosen from the measured lesson distribution, and what it costs in recall, is
-    the implementation decision still to make. Not yet implemented.
+    the implementation decision still to make.
+    **Landed 2026-12-03, and the number 500 survived while the reason for shrinking it did not.** "Hard cap"
+    could have meant two things, and only one of them was a bug: the block total was already capped whenever the
+    default was used — `test_block_is_capped_and_prefers_newest` pins it — but the *parameter* was a default any
+    caller could widen.
+    Measured against the real 21-lesson store, `learned_lessons_block(max_chars=5000)` returned **2,477 chars** —
+    1,977 over the ceiling the guards are measured with — and the test fixture reached **2,676**. The fix is one
+    clamp line (`experiential_memory.py:343`: `max_chars = min(max_chars, MAX_INJECT_CHARS)`), one-way so a caller
+    asking for 100 chars still gets 100. The single production caller (`agent.py:1498`) passes no argument, so
+    today's prompt bytes are unchanged; this closes a door rather than shrinking a room.
+    **Why the value stayed at 500:** the ruling's stated reason — *"103 tokens of margin"* — was measured against
+    the 4,100 guard that item 12 raised to 6,100 the same day. The margin is now **2,158.8 est** on the full
+    build, so the block no longer sits inside the whole budget. Shrinking the ceiling would buy protection that
+    the raise already provides and pay for it in recall, which the distribution measures: 500 keeps **4 of 21**
+    lessons, 450/400/350 keep **3**, 300/250 keep **2**, 200 keeps **1**. Lowering the constant is a separate
+    content decision for the user, not part of this ruling.
+    Honest on two points: `test_a_smaller_requested_cap_is_still_honoured` passed before the clamp existed, so it
+    is a characterization guard for the one-way direction rather than a RED leg; and the two questions listed as
+    still open above are genuinely untouched — the guards still pin the prompt with the real lessons block, and
+    `prompt_no_blocks.py` remains the way a bare figure is cited.
 11. **The trimming pass (§8 step 3) has no design yet — only a number.** ~~fully open~~ **Half answered by
     §9.6:** the prose policy is now decided and landed — one-line purpose per tool, no input-shape sentence
     where the serialized `input:` schema states it (`sprite_control`, `remember`), contract fragments kept
@@ -1592,7 +1615,7 @@ commit or push without a new explicit ask.
     zero hits. **The denominator, re-grepped after the edit rather than carried over from the earlier draft:** the
     suite holds 16 prompt-size asserts — the 5 I moved (4 static at 6,100 plus the 6,500 companion) and **11 that
     stay where they are**, because they bind the production wall, not the negotiated ceiling. Five hardcode 7,800
-    (`test_experiential_memory.py:339`/`:341`, `test_macro_engine.py:511`, `test_os_tools_integration.py:157`,
+    (`test_experiential_memory.py:364`/`:366`, `test_macro_engine.py:511`, `test_os_tools_integration.py:157`,
     `test_web_tools.py:240`) and six key on `MAX_PROMPT_TOKENS` (`test_browser_integration.py:47`,
     `test_prompt_router.py:380`, `test_skills_integration.py:265`/`:285`/`:335`, `test_tool_registry.py:815`); two
     test-local `MAX_PROMPT_TOKENS = 7800` constants (`test_browser_integration.py:27`,
@@ -1661,8 +1684,15 @@ commit or push without a new explicit ask.
     **Prompt cost, measured not assumed:** the plan prompt is 15,765 chars = 3,941.2 est on the full build and 14,985
     = 3,746.2 on the static one, against the 6,500/6,100 guards raised in item 12; `python tools_payload.py` still
     reports 94 tools / 29,505 chars for the default and group-chat turns and 98 / 30,719 for the autonomous loop. The
-    only carrier that changes a number a guard reads is the registry `ToolSpec`, and its reflow was checked to preserve
-    the concatenated string exactly, which is why the payload is unchanged from item 12's 29,505.
+    only carrier that changes a number a guard reads is the registry `ToolSpec`. Its **reflow** was checked to preserve
+    the concatenated string exactly, but the **word swap inside it did cost**: `'src|pats|dest'` →
+    `'src|substr1,substr2|dest'` is +11 chars in one `ToolSpec` description, which is exactly the payload movement above
+    (item 12 read 29,494 / 30,708, so this commit is +11 in every scenario, not flat). The sentence this replaces read
+    "the payload is unchanged from item 12's 29,505" — wrong twice over: 29,505 is *this* commit's
+    number, item 12's was 29,494, and the description change is the reason it moved. The word also reaches the prompt,
+    not just the
+    payload: `substr1` renders on the `files` catalog line while `pats` and `pat1` appear nowhere in the built prompt
+    (see §15, item 10's paragraph, which found this while attributing a +10 bare-prompt delta).
 14. ~~**The step line cannot name a cluster's action**~~ — **landed 2026-12-02; see §9.8 for the format, the
     six writers and the mutation probe.** The original finding, for the record: `Action: {tool}({inp})` carried
     no action token, so `_evals.record_trace`, the skill generator's copy and `_PET_READ_TOOLS` all saw `files`
@@ -1925,3 +1955,27 @@ run was made this round: the `/move` path is `agent.move_files(args)` called dir
 what is covered is that function plus the help text read as data (`test_the_manual_and_the_slash_help_use_the_same_move_word`),
 not a click through the window. `scratch/probe_catalog_ab.py` is the A/B described in §14 item 13 — including the
 `lru_cache` mistake it caught, which is why its output is a negative result rather than a confirmation.
+
+Item 10's cap is evidenced by `scratch/sweep_full_lessons_cap.txt`: **117 discovered, 115 run, 2,531 tests, 111
+green, 4 red, 0 `NO_RESULT`**. Parsed as (count, verdict) tuples against item 13's sweep of the committed tree
+(`scratch/sweep_full_move_rename.txt`, 115 / 2,529 / 111 / 4), all 115 modules are present in both and **exactly one
+row differs**: `tests.test_experiential_memory` 27 → 29, which is this commit's two new legs. No module changed
+verdict, none appeared or disappeared. The four reds were re-run solo (`scratch/redcap_fail_test_*.txt`, 1 + 2 + 10 + 2
+names) and the set is **`diff`-identical to item 13's 15 names** (`scratch/rednames_lessons_cap.txt` vs
+`scratch/rednames_move_rename.txt`), zero added and zero removed; the baseline's own header summed to 19 because it
+counted the 4 non-test `access`/`cannot` lines too, the trap §14 item 12's paragraph records. Per-module, the
+`test_verification_turn` pair matches the earlier solo capture `scratch/fail_tests.test_verification_turn.txt`
+byte-for-byte in names, so the +4 in that header was noise and not a hidden fifth failure. Prompt, measured in this
+tree after the clamp (`scratch/prompt_lessons_cap.txt`): **15,732 chars = 3,933.0 est** with both volatile blocks
+live, of which `[LEARNED LESSONS]` is **478**, and **15,254 = 3,813.5** bare. The clamp costs **0 prompt chars by
+construction, not by measurement**: the only production caller passes no argument, so the clamp evaluates
+`min(500, 500)`, and in the bare column the block is patched out entirely, which makes 15,254 also HEAD's own value.
+§9.9's same-probe capture read 15,722 / 478 / 15,244, so the +10 is present in the bare column too and therefore is
+not this commit's — it belongs to item 13's description word. That is now verified rather than assumed: a source diff
+of the `files` `ToolSpec` between `d9ce6f2` and its parent shows `'src|pats|dest'` → `'src|substr1,substr2|dest'`
+(**+11**), and a probe of the built prompt finds `substr1` on the `files` catalog line with `pats` and `pat1` absent
+from the whole prompt. The 1-char gap against +11 is the cross-session drift §9.8 already records for this probe
+(bare moved 113 chars at one commit), so only the with-blocks figure gates. No payload re-dump was taken: the diff
+touches no `ToolSpec` text outside that one already-counted description, and `tools_payload.py` counts only specs. The
+lesson distribution behind the recall table lives in `scratch/probe_lessons_distribution.py`; it prints numbers and no
+content, and needs a no-op `_migrate_legacy_rules` because that function writes.

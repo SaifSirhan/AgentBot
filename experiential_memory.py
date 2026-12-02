@@ -338,6 +338,9 @@ def extract_lessons() -> str:
 def learned_lessons_block(max_chars: int = MAX_INJECT_CHARS,
                           cwd: str | None = None) -> str:
     """Newest project-visible lessons that fit the cap, or ""."""
+    # A ceiling, not a default: no caller may widen the block that the prompt
+    # budget guards are measured with. Smaller requests are still honoured.
+    max_chars = min(max_chars, MAX_INJECT_CHARS)
     if max_chars <= 0:
         return ""
     try:
