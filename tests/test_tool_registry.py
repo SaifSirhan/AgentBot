@@ -791,7 +791,7 @@ class PromptCatalogIntegrationTests(unittest.TestCase):
         self.assertNotIn("input:", line)
         self.assertIn("full manual", line)
 
-    def test_normal_route_stays_within_the_4100_token_budget(self):
+    def test_normal_route_stays_within_the_6100_token_budget(self):
         self.agent._clear_turn_route()
         self.agent._clear_copilot_runtime()
         self.addCleanup(self.agent._clear_turn_route)
@@ -799,7 +799,11 @@ class PromptCatalogIntegrationTests(unittest.TestCase):
 
         prompt, _selected = self.agent._route_prompt("hello")
 
-        self.assertLessEqual(len(prompt) / 4, 4100)
+        # 6,100, not 4,100: Phase 1 raised the ceiling by 2,000 to give the
+        # cluster collapses room (spec §14 item 12). Revisit in Phase 2.
+        self.assertLessEqual(
+            len(prompt) / 4, 6100,
+            f"routed prompt is {len(prompt)} chars (~{len(prompt) / 4:.0f} tokens)")
 
     def test_agent_route_prompt_uses_the_registry_and_stays_in_budget(self):
         prompt, _selected = self.agent._route_prompt(

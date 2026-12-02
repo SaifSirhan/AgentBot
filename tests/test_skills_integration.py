@@ -179,12 +179,14 @@ class SkillIntegrationTests(unittest.TestCase):
 
     def test_progressive_disclosure_prompt_budget(self):
         # The profile is a deliberate extra block; the static prompt guard
-        # stays under 4,100 tokens with the full tool catalog exposed.
+        # stays under 6,100 est tokens with the full tool catalog exposed.
+        # Phase 1 raised that from 4,100 (spec §14 item 12); the message prints
+        # the real figure because the raise buys room, not a margin to ignore.
         with mock.patch.object(
                 agent.memory, "get_user_model_block", return_value=""):
             prompt = agent._build_plan_prompt("hello", "")
         self.assertLess(
-            len(prompt) / 4, 4100,
+            len(prompt) / 4, 6100,
             f"prompt is {len(prompt)} chars (~{len(prompt) / 4:.0f} tokens)")
 
     def test_prompt_bans_tool_inventory_and_unseen_visual_claims(self):

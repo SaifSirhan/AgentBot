@@ -1359,12 +1359,12 @@ by an actual shutdown.
 | **Guard immunity via `is_polling`** | `polling_actions` (§5.2) so immunity is per action; test 3 in §5.5 proves a sibling write action is still blocked. |
 | **Prompt-cache invalidation** | One-time at merge; sorted-name order preserved in `build_specs`. |
 | ~~**Static plan prompt is at ~4,086 of 4,100**~~ — **corrected after step 2: measured, and the collapse adds characters** | The row claimed collapsing `_PROMPT_TOOL_NAMES` *reduces* the static prompt. Measured for `screen`: the catalog goes **127 → 122 lines but 10,706 → 10,732 chars**, i.e. five fewer lines and **26 more characters**, because one merged line is longer than the five it replaces. The apparent +504-char growth against the baseline worktree is a `[LEARNED LESSONS]` block present in the working tree and absent there, not the cluster. Separately, this row first claimed **no test enforces 4,100** — that claim is **wrong and is corrected
-here**: `grep 4100 tests/` finds it asserted in four places (`test_kali_routing.py:86`,
-`test_skills_integration.py:184`, `test_tool_registry.py:790`
-`test_normal_route_stays_within_the_4100_token_budget`, `test_user_model.py:358`), so the +26 chars this
+here**: `grep 4100 tests/` finds it asserted in four places (`test_kali_routing`, `test_skills_integration`,
+`test_tool_registry`'s `test_normal_route_stays_within_the_4100_token_budget`, `test_user_model`; the live sites
+and their current values are §14 item 12), so the +26 chars this
 cluster costs lands inside a real, runnable guard; `agent.MAX_PROMPT_TOKENS` (7,800) is the production wall,
 not the binding limit. All four host modules passed in the step-2 sweep (18 / 27 / 68 / 29 tests), so the
-guard absorbed the +26 chars as measured. Both numbers must be re-measured per cluster, not re-estimated, and name collapse is a **declaration-count** lever, not a character lever. **Superseded by measurement at `4a7fa32`: the guard is now red.** `test_kali_routing::test_static_prompt_stays_in_budget_and_hides_kali` and `test_skills_integration::test_progressive_disclosure_prompt_budget` both report **4,198.5 est tokens (16,794 chars)** in the project tree — **98.5 over** — with the tree at `4a7fa32` and my step files reverted, so the overage is inherited from the delegation merge (+448 prompt chars, +1 tool / +489 payload chars), not from a cluster. The step-2 figure this row recorded (~4,086) was real and is now spent. `scratch/prompt_no_blocks.py` is the discriminator: it separates the **478-char project-scoped `[LEARNED LESSONS]` block** (present in `C:\Users\USER\AgentBot`, absent in any worktree) from the prompt the code builds, so a budget claim must say which of the two it measured. Mitigation is §8 step 3, not more renaming. **Mitigation landed: §9.6's first slice reclaimed 808 chars, and `main` at `5018a93` measures 15,988 = 3,997.0 est in this tree — both guards green again.** |
+guard absorbed the +26 chars as measured. Both numbers must be re-measured per cluster, not re-estimated, and name collapse is a **declaration-count** lever, not a character lever. **Superseded by measurement at `4a7fa32`: the guard is now red.** `test_kali_routing::test_static_prompt_stays_in_budget_and_hides_kali` and `test_skills_integration::test_progressive_disclosure_prompt_budget` both report **4,198.5 est tokens (16,794 chars)** in the project tree — **98.5 over** — with the tree at `4a7fa32` and my step files reverted, so the overage is inherited from the delegation merge (+448 prompt chars, +1 tool / +489 payload chars), not from a cluster. The step-2 figure this row recorded (~4,086) was real and is now spent. `scratch/prompt_no_blocks.py` is the discriminator: it separates the **478-char project-scoped `[LEARNED LESSONS]` block** (present in `C:\Users\USER\AgentBot`, absent in any worktree) from the prompt the code builds, so a budget claim must say which of the two it measured. Mitigation is §8 step 3, not more renaming. **Mitigation landed: §9.6's first slice reclaimed 808 chars, and `main` at `5018a93` measures 15,988 = 3,997.0 est in this tree — both guards green again.** **Ceiling renegotiated 2026-12-02 (§14 item 12): the four guards keyed on 4,100 now read 6,100 est tokens (three on the plan prompt, one on the routed prompt) and the full-profile companion 6,500, by ruling rather than by necessity — the tree measured 3,930.5, inside the old 4,100, before the raise.** |
 | **Approval bypass** | The §7.3 wrappers remain the only executors; the dispatcher routes the resolved action through them instead of calling raw handlers. A test asserts `files(action="move", input="…|confirm")` is still rejected. |
 | **Big-bang in a 7,994-line file** | One cluster per commit; each step leaves the old name working as an alias. |
 | **Delegation branch collision** | `delegate_to_qoder` and `delegate_task` stay out of the collapse; both branches touch `agent.py`/`native_tools.py`/`prompt_catalog.py`, so the dump is re-measured after the merge. |
@@ -1490,7 +1490,15 @@ commit or push without a new explicit ask.
    measurements (the `frozenset()` parity probe and the `test_screen_copilot` baseline reproduction), both
    already recorded here, and the ruling that ends it is §14 item 16's opt-in gate — after that, a sweep needs
    no clean tree to explain a red. Worktrees holding unmerged branches (`kestrel-qoder-delegation`) are not in
-   this scope.
+   this scope. **Both baseline worktrees are gone (2026-12-02, after item 15's commit was verified).** Before
+   removing them: `git status --porcelain` empty in each, `git merge-base --is-ancestor` says **YES** for both
+   `997534e` and `d46e5d3` against `main`, and the one file inside them (`kestrel-stepline-baseline/scratch/
+   prompt_no_blocks.py`) hashes identical to the main-tree copy
+   (`914fd5dc…808d6f64`), so `git worktree remove` needed no `--force` and lost nothing. `git worktree prune
+   --dry-run` is silent afterwards, and the three branch worktrees
+   (`kestrel-qoder-delegation`, `kestrel-qoder`, `kestrel-slice4-headless`) are untouched. Consequence to
+   remember: **there is no clean comparison tree left on this machine**, so any future baseline must be created
+   with `git worktree add` from a named commit rather than assumed to exist.
 2. ~~`_normalize_action` narrowing, moved here from step 1 (§6)~~ — **landed in step 2.** A tool-name-less
    domain payload is now refused with "not a valid tool name" instead of echoing as `chat`, pinned by
    `test_a_domain_payload_without_a_tool_name_is_not_echoed_as_chat` together with the positive control that
@@ -1568,7 +1576,43 @@ commit or push without a new explicit ask.
     catalog collapses toward ~20 clusters. §4.3's ≤17,857 target is **deferred to Phase 2 retrieval**, not
     abandoned. This is a renegotiation the user authorized, not an assertion loosened to make a number pass: the
     tree is green at 3,930.5 today, so the raise buys room for the remaining collapses rather than hiding an
-    overage. Not yet implemented.
+    overage. **Landed 2026-12-02.** Four guards keyed on 4,100 read **6,100**: three bind the plan prompt
+    (`test_kali_routing`'s `test_static_prompt_stays_in_budget_and_hides_kali`, `test_skills_integration`'s
+    `test_progressive_disclosure_prompt_budget`, `test_user_model`'s static leg) and one binds the **routed**
+    prompt (`test_tool_registry`), so calling all four "static" would be imprecise. The
+    full-profile companion moved **4,500 → 6,500** so its +400-token profile allowance is unchanged; the
+    `test_normal_route_stays_within_the_4100_token_budget` leg is renamed `..._stays_within_the_6100_token_budget`
+    because a test named for a number it no longer asserts is a lie in the report, and two prose references to
+    "the 4,100 promise" / "under 4,100 tokens" are repointed at §14 item 12. **Nothing else moved: no description,
+    no schema, no `MAX_PROMPT_TOKENS` (7,800), no router reserve** — grep for `4100`/`4500` across `tests/` returns
+    zero hits. **The denominator, re-grepped after the edit rather than carried over from the earlier draft:** the
+    suite holds 16 prompt-size asserts — the 5 I moved (4 static at 6,100 plus the 6,500 companion) and **11 that
+    stay where they are**, because they bind the production wall, not the negotiated ceiling. Five hardcode 7,800
+    (`test_experiential_memory.py:339`/`:341`, `test_macro_engine.py:511`, `test_os_tools_integration.py:157`,
+    `test_web_tools.py:240`) and six key on `MAX_PROMPT_TOKENS` (`test_browser_integration.py:47`,
+    `test_prompt_router.py:380`, `test_skills_integration.py:265`/`:285`/`:335`, `test_tool_registry.py:815`); two
+    test-local `MAX_PROMPT_TOKENS = 7800` constants (`test_browser_integration.py:27`,
+    `test_skills_integration.py:32`) also stay at 7,800. An earlier draft of this paragraph said "eight other
+    budget asserts" and missed `test_macro_engine.py:511`, `test_os_tools_integration.py:157` and
+    `test_browser_integration.py:47` — grep the asserted expression, not the number, when a suite has two limits in
+    play. Measured in this tree after the edit,
+    per fixture rather than re-estimated: the plan fixture is **15,722 chars = 3,930.5 est** (2,169.5 under), the
+    route fixture **9,337 = 2,334.25** (3,765.75 under), and `test_user_model`'s own fixture builds **14,975 =
+    3,743.8** static and **15,755 = 3,938.8** full, so the 800-char profile block costs 780 chars / 195 est tokens
+    against its 400-token allowance (`scratch/budget_guards_6100_measured.txt`). A guard raised this far is only
+    worth keeping if it still bites, so each site was probed with an inflated prompt and restored: padding
+    `CORE_PERSONA` takes the plan prompt to 75,722 chars and both plan-prompt expressions report **False**, and
+    padding one `ToolSpec.description` takes the routed prompt to 27,337 chars = **6,834.2**, which the 6,100
+    expression reports **False** while staying inside the router's own 7,600-token wall (`scratch/probe_budget_bite.py`,
+    `scratch/probe_budget_bite_routed.py`, output in `scratch/budget_guards_6100_bite*.txt`; both print
+    `restored: True` and a same-shape re-measure after the pad). One side-effect of that second probe is worth
+    recording: pad a routed prompt past 30,400 chars and the failure is not the test guard at all —
+    `prompt_router.build_dynamic_prompt:329` raises *"Full toolset and rules exceed token budget; raise max_tokens
+    instead of hiding tools"*, which is production's wall arriving first, as §14 item 12's own history assumed.
+    **What the raise costs, stated plainly:** the 4,100 figure was also a creep detector — it went red on 448 chars
+    of delegation merge — and at 6,100 nothing will notice several thousand chars of drift. That job moves to the
+    lessons cap (§14 item 10, ruled and still to be implemented) and to Phase 2 retrieval, where the user agreed the
+    tight budget comes back.
 13. **`files(find)` globs and `files(move)` does not** (opened by §9.7's finding 1, 2026-12-02). One
     `'pat1,pat2'` spelling, two matchers: `_name_matches` (agent.py:2124) treats `*?[` as a glob, `move_files`
     (agent.py:2208) does a substring test. Documented and pinned rather than unified, because making `move`
@@ -1768,9 +1812,11 @@ its `[105/114] tests.test_user_model: NO_RESULT at 600 s` line is stale — that
 solo (`scratch/user_model_solo.txt`) and 29 in 0.891 s in the chained re-run, and the baseline recorded it at
 0.487 s `OK`, so it never hung; the file's figures come from lines `[1/114]`–`[104/114]` plus the re-run of
 `[105/114]`–`[114/114]`, counting 105 once. Four reds survive and every one of them is a baseline red: the four
-modules were re-run individually and their **17 failing names are `diff`-identical to the step-5 capture**
-(`scratch/selfevidence_rednames.txt` vs `scratch/step5_rednames.txt` + `scratch/fail_step5_adapter.txt`, same 17
-names, no additions, no removals) — all of them the sandboxed-Python receipt family that errors with *"The existing
+modules were re-run individually and their **15 failing names are `diff`-identical to the step-5 capture**
+(`scratch/selfevidence_rednames.txt` vs `scratch/step5_rednames.txt` + `scratch/fail_step5_adapter.txt`, same 15
+names, no additions, no removals; this figure read **17** when the paragraph was first written, which §14 item 12's
+record corrects — the captures hold 15 test names plus 4 non-test `ERROR:` noise lines, so 17 matched neither) — all
+of them the sandboxed-Python receipt family that errors with *"The existing
 Python sandbox profile has no ACL state"* or *"access denied"*. The fifth baseline red — `test_screen_copilot`,
 which errored in `LiveAdapterTests.test_capture_matches_fixture_bounds` with
 `TargetDrift: The approved target is not the foreground window` — is `OK` here on the same 63 tests, so the only
@@ -1796,3 +1842,30 @@ unset) and the same two live modules re-run `-v` (`Ran 66 tests in 0.691s / OK (
 opens, it does not delete. The one skip in that run is the gate test's own reason-check, which `skipTest`s itself
 when the gate is open because no skip reason exists to read; the 10.8 s is the two fixture windows being raised and
 torn down, which is exactly the cost the default path no longer pays.
+
+Item 12's ceiling raise is the smallest edit in this phase and the one with the most bookkeeping, because the
+number appears in test *names* and *prose* as well as in assertions. `scratch/probe_budget_bite.py` pads
+`CORE_PERSONA` by 60,000 chars and re-evaluates the plan-prompt expressions: **15,722 → 75,722 chars**, both
+report `False`, then `restored: True` and a re-measure identical to the clean run. `scratch/probe_budget_bite_routed.py`
+pads one `ToolSpec.description` (`execute_python`, swapped in via `dataclasses.replace` and put back by identity,
+`restored: True`) and shows the routed path at **9,337 → 27,337 chars = 6,834.2 est → `False`** — chosen to land
+between the new 6,100 guard and the router's own wall, because the first attempt at 60,000 chars never reached the
+test assert at all: `prompt_router.py:329` raised *"Full toolset and rules exceed token budget; raise max_tokens
+instead of hiding tools"* first. That is a useful fact about the ordering of the two limits, not a defect.
+`scratch/probe_measure_full_prompt.py` is the fixture-level measurement (it spies `agent._build_plan_prompt` while
+`test_prompt_budget_with_a_full_profile` runs, so the numbers are the ones the guard actually sees: 15,755 full /
+14,975 static) and its output plus the two bite probes are in `scratch/budget_guards_6100_measured.txt` and
+`scratch/budget_guards_6100_bite*.txt`. All four host modules re-run together after the edit: **145 tests OK**
+(18 + 27 + 71 + 29, the same counts as before the raise — no leg was renamed away or deleted, only the number in
+one name), and the whole-tree sweep after the raise is **115 modules run / 2,526 tests / 111 green / 4 red / 0
+no-result** (`scratch/sweep_full_budget6100.txt`, rc=0; the live-gate skips from §14 item 16 are still visible at
+`test_screen_copilot` skipped=6 and `test_uia_control` skipped=2). The discriminator is the comparison against the
+sweep of the *committed* tree taken before this edit (`scratch/sweep_full_livegate.txt`): parsed line by line, all
+115 modules match on both test count and result and the totals are 2,526 = 2,526, so the raise flipped nothing — it
+moved a number no green test was near. The 4 red modules were then re-run solo for their names, because a sweep
+summary carries counts only: **15 failing test names, identical to the step-5 baseline** with zero added and zero
+removed (`scratch/rednames_budget6100.txt` vs `scratch/baseline_rednames.txt`). That count is **15, not the 17 §14
+item 15 recorded**: re-counting the captures item 15 names, `selfevidence_rednames.txt` holds 15 `FAIL:/ERROR: test_`
+names and 4 non-test `ERROR:` lines the runner prints separately, and `step5_rednames.txt` + `fail_step5_adapter.txt`
+union to the same 15, so 17 is reproducible from neither and the §15 paragraph above is corrected in place. The
+name-level verdict is unchanged either way: zero additions, zero removals.
