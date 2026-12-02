@@ -1635,16 +1635,48 @@ commit or push without a new explicit ask.
     a wider pre-existing defect than this item (it does not belong to the `system` namespace) and granting it
     here would make a volume call the machine's only way to prove every `configure` claim in the product. Left
     open on purpose; it needs its own ruling.
-16. **`test_screen_copilot` has live-desktop legs that fail non-deterministically** (surfaced by §9.9's final
-    sweep, 2026-12-02). Three runs of one module produced three different failing sets —
-    `test_capture_matches_fixture_bounds` (`TargetDrift: The approved target is not the foreground window`),
+16. ~~**`test_screen_copilot` has live-desktop legs that fail non-deterministically**~~ — **landed 2026-12-02,
+    under the ruling below.** The original finding, for the record: three runs of one module produced three
+    different failing sets — `test_capture_matches_fixture_bounds`
+    (`TargetDrift: The approved target is not the foreground window`),
     `test_one_approval_runs_two_actions_and_denial_runs_none` (reads `'2'` where the test wants `'1'`, i.e. a
     fixture left over from an earlier run), and `test_stop_prevents_invoke_and_typing` /
     `test_sets_fixture_search_text` alternating. The same module fails the same class of legs from a detached
     `d46e5d3` worktree, so it is not a Phase 1 regression, but the suite is currently unverifiable on a busy
     desktop and every future sweep will have to re-attribute it. **Ruled 2026-12-02: quarantine them behind an
     explicit opt-in** — skipped unless `RUN_LIVE_GUI_TESTS=1` is set, because *"headless tests are enough for
-    CI."* Both paths get proven: default says skipped, opt-in actually runs them. Not yet implemented.
+    CI."* Both paths get proven: default says skipped, opt-in actually runs them.
+
+    **How it landed.** One shared helper, `tests/live_gui_gate.py`: `live_gui_enabled(environ)` is the parse,
+    `RUN_LIVE_GUI_TESTS` is that parse evaluated once at import (the only moment a class can be skipped without
+    touching every method), and `skip_live_desktop` is the `skipUnless` decorator both modules import. It is the
+    **topmost** decorator on `LiveAdapterTests` (`tests/test_screen_copilot.py:1550`), `LiveServiceTests`
+    (`:1612`) and `LiveWindowTests` (`tests/test_uia_control.py:48`), so when the gate and the existing
+    win32/pywinauto guards would both skip, the reason the suite prints is the one that says how to open it.
+    **The population is two modules, not a guess:** grepping `tests/` for `"-STA"` — the flag both fixtures pass
+    to the PowerShell window they raise — hits only `tests/test_screen_copilot.py:1491` and
+    `tests/test_uia_control.py:64`, and the other classes in those files patch pywinauto out. The qoder modules
+    that mention `foreground` use a fake object, so they are not live.
+    **My judgment call, disclosed:** the user's ruling named the screen-control tests; gating
+    `test_uia_control.LiveWindowTests` alongside them is my extension of it, because it raises a real window the
+    same way and would have kept the sweep non-deterministic on its own. `test_live_gui_gate.py` pins the
+    extension too, so removing it fails loudly.
+    **Only the value `1` opens the gate** — `"0"`, `""` and `"true"` do not, so an environment that exports
+    `RUN_LIVE_GUI_TESTS=0` does not start clicking the desktop.
+    **No test deleted or weakened:** all 8 legs (5 + 1 + 2) are still collected and still run when opted in;
+    `python -m unittest tests.test_screen_copilot tests.test_uia_control` reports `Ran 66 tests / OK (skipped=8)`
+    in 0.691 s with the variable unset, and the same two modules plus the gate test (`tests.test_live_gui_gate`)
+    report `Ran 70 / OK (skipped=8)` in 0.794 s closed versus `Ran 70 tests in 10.811s / OK (skipped=1)` open,
+    with all 8 live legs printed `ok` (`scratch/live_gui_gate_default.txt`, `scratch/live_gui_gate_optin.txt`).
+    The one skip in the open run is the gate test's own reason-check, which `skipTest`s itself when the gate is
+    open because there is no skip reason to read — its other three legs run, which is why the open run costs
+    10.8 s and the closed run 0.8 s. The
+    module that used to cost 12.5 s of focus-stealing is now 1.062 s. The first red for the gate was the honest
+    one: `AssertionError: False != True : LiveAdapterTests does not follow RUN_LIVE_GUI_TESTS`, before any
+    decorator existed.
+    **Swept after the gate:** **117 discovered / 115 run / 2,526 tests / 111 green / 4 red / 0 `NO_RESULT`**
+    (`scratch/sweep_full_livegate.txt`) — +1 module and +4 tests over §15's item-15 sweep, from the new gate
+    module alone, with the same four reds. A sweep no longer needs a quiet desktop.
 
 ## 15. Where this step's evidence lives
 
@@ -1746,3 +1778,21 @@ module-level change is one live leg passing because nothing stole focus: that le
 while the sweep runs, which is the behaviour §14 item 16 rules on.
 `scratch/sweep_full_selfevidence_partial40.txt` is the *discarded* earlier run, stopped at 40/114 when a probe
 made the pending `publish` grant a live question, kept only so that stop is traceable.
+
+Item 16's gate is measured the same way. **`scratch/sweep_full_livegate.txt`: 117 modules discovered, 115 run, 2,526
+tests, 111 green, 4 red, 0 `NO_RESULT`, `rc=0`** — against item 15's 114 / 2,522 / 110 / 4. The module and test
+counts move only because of this commit: `tests/test_live_gui_gate.py` is the +1 module and its 4 headless legs are
+the +4 tests, so nothing that ran before stopped running. The two rows that changed behaviour are
+`[84/115] tests.test_screen_copilot: Ran 63 tests in 1.062s -> OK (skipped=6)` and
+`[105/115] tests.test_uia_control: Ran 3 tests in 1.159s -> OK (skipped=2)`; before the gate that module took
+12.5 s and raised a fixture window that took the foreground, which is the same focus-stealing that made item 15's
+fifth baseline red a coin-flip. The same 1.062 s module is what a sweep spends now, so a full sweep no longer needs
+a quiet desktop. Both directions were also proven by hand rather than inferred from the sweep:
+`scratch/live_gui_gate_default.txt` holds the three-module run (`Ran 70 tests in 0.794s / OK (skipped=8)`, variable
+unset) and the same two live modules re-run `-v` (`Ran 66 tests in 0.691s / OK (skipped=8)`), where every one of the
+8 live legs prints the reason *"drives the real desktop; set RUN_LIVE_GUI_TESTS=1 to run these legs"* — 6 in
+`test_screen_copilot`, 2 in `test_uia_control`. `scratch/live_gui_gate_optin.txt` is the same three modules with
+`RUN_LIVE_GUI_TESTS=1`: `Ran 70 tests in 10.811s / OK (skipped=1)` with all 8 live legs printing `ok`, so the gate
+opens, it does not delete. The one skip in that run is the gate test's own reason-check, which `skipTest`s itself
+when the gate is open because no skip reason exists to read; the 10.8 s is the two fixture windows being raised and
+torn down, which is exactly the cost the default path no longer pays.

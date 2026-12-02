@@ -18,6 +18,7 @@ from unittest import mock
 from PIL import Image
 
 import screen_copilot as sc
+from tests.live_gui_gate import skip_live_desktop
 
 
 def make_bounds(**changes):
@@ -1546,6 +1547,7 @@ class LiveFixture:
             return element.window_text()
 
 
+@skip_live_desktop  # raises a fixture window and takes the foreground
 @unittest.skipUnless(sys.platform == "win32", "Windows only")
 @unittest.skipUnless(
     getattr(sc, "PYWINAUTO_AVAILABLE", False),
@@ -1607,6 +1609,7 @@ class LiveAdapterTests(LiveFixture, unittest.TestCase):
             sc.observation_digest(self.adapter.observe(self.target.hwnd)), before)
 
 
+@skip_live_desktop  # raises a fixture window and takes the foreground
 @unittest.skipUnless(sys.platform == "win32", "Windows only")
 @unittest.skipUnless(
     getattr(sc, "PYWINAUTO_AVAILABLE", False),
