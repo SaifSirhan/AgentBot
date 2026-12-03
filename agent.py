@@ -6079,6 +6079,27 @@ def _build_qoder_task_prompt(task_title, goal, workspace, verify_cmd):
     return "\n".join(lines)
 
 
+def _delegation_capture_path():
+    """Prepare and return the R-A raw-stream recording path for one run.
+
+    Resolved at call time, not import, so tests can redirect config.memory_dir().
+    The recording lands under the memory store, never in the delegate workspace:
+    a stray file there would dirty the checkout, and preflight_workspace refuses
+    to delegate from a dirty one, so the capture would break the next
+    delegation. One rotating file overwritten per run bounds disk usage the same
+    way the ledger keeps only the latest run per task. Returns None when the
+    directory cannot be prepared: run_task deliberately raises on an unopenable
+    raw_path, and a diagnostics artifact must not fail a paid run the user
+    already approved.
+    """
+    try:
+        capture_dir = Path(_cfg.memory_dir()) / "delegations"
+        capture_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    return capture_dir / "latest.stream.jsonl"
+
+
 def _qoder_approval_payload(task, goal, workspace, previous_unobserved,
                             base_commit, verify_cmd):
     warning = (
@@ -6311,7 +6332,7 @@ def delegate_task(input_value):
             return qr.run_task(
                 task=prompt, workspace=target.workspace,
                 base_commit=target.base_commit, cli=target.cli_path,
-                verify_cmd=approved_cmd,
+                verify_cmd=approved_cmd, raw_path=_delegation_capture_path(),
                 stop_event=context.stop_event,
                 kill_active=context.kill_active, on_event=context.report,
                 poll=qm.KILL_POLL_SECONDS, timeout=context.timeout)

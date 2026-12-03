@@ -10,6 +10,8 @@ inside preflight.
 import contextlib
 import hashlib
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,6 +24,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import agent
+import config
 import qoder_delegate as qd
 import qoder_monitor as qm
 import qoder_runner as qr
@@ -33,6 +36,12 @@ CLI_PATH = "C:/Users/tester/.qoder/bin/qodercli/qodercli.exe"
 # The unpatched function, kept so one test can run its real body against an
 # injected `git` and prove the card shows a rev-parse output, not a literal.
 REAL_BASE_COMMIT = qd.workspace_base_commit
+
+# The real AgentMemory root, read before setUpModule redirects it, so the
+# isolation test can assert nothing new was created under it. Reading it here
+# cannot itself damage the store: config.memory_dir() only creates the root,
+# which importing agent already does through its module-level SKILLS_DIR.
+REAL_MEMORY_DIR = config.memory_dir()
 
 # ---------------------------------------------------------------------------
 # Test-safety floor (review Finding 2)
@@ -52,6 +61,7 @@ FLOOR_TRIP = "TEST SAFETY FLOOR: unpatched production side effect reached"
 _floor_trips = []
 _live_monitors = []
 _safety_stack = None
+_module_memory_dir = None
 
 
 def _trip(name, args, kwargs):
@@ -75,10 +85,17 @@ def _floor_native_reply(*args, **kwargs):
 
 
 def setUpModule():
-    global _safety_stack
+    global _safety_stack, _module_memory_dir
     _floor_trips.clear()
     _live_monitors.clear()
     _safety_stack = contextlib.ExitStack()
+    # Every case in this suite runs with the memory dir pointed at a temp, and
+    # the redirect sits on the module floor for the same reason the stubs do:
+    # a monitor thread that outlives its test must not reach the user's real
+    # %LOCALAPPDATA%\Kestrel\AgentMemory.
+    _module_memory_dir = tempfile.mkdtemp(prefix="kestrel_test_memory_")
+    _safety_stack.enter_context(mock.patch.object(
+        config, "memory_dir", return_value=_module_memory_dir))
     _safety_stack.enter_context(mock.patch.object(
         qr, "run_task", side_effect=_floor_run_task))
     _safety_stack.enter_context(mock.patch.object(
@@ -90,7 +107,7 @@ def setUpModule():
 
 
 def tearDownModule():
-    global _safety_stack
+    global _safety_stack, _module_memory_dir
     leaked = []
     trips = []
     try:
@@ -107,6 +124,9 @@ def tearDownModule():
         if _safety_stack is not None:
             _safety_stack.close()
             _safety_stack = None
+        if _module_memory_dir is not None:
+            shutil.rmtree(_module_memory_dir, ignore_errors=True)
+            _module_memory_dir = None
     if leaked:
         raise AssertionError(f"{FLOOR_TRIP}: live monitor thread(s) {leaked}")
     if trips:
@@ -940,6 +960,75 @@ class MonitorWiringTests(DelegationFixture):
         self.assertNotEqual(self.monitors[0].release_guard,
                             self.runtime.report_progress)
         self.assertTrue(callable(self.monitors[0].release_guard))
+
+
+class StreamCaptureTests(DelegationFixture):
+    """R-A: a delegated run must actually ask for its raw-stream recording.
+
+    qoder_runner.run_task can write the child's stdout byte for byte to a
+    raw_path, but only a caller that passes one gets the artifact; without it
+    a failed run leaves nothing but the ledger's bounded observations. These
+    cases assert on the recorded kwargs of the production call site -- the
+    run() closure inside delegate_task -- with run_task still stubbed.
+    """
+
+    def completed_kwargs(self):
+        """One full real delegation to completion; the stub's recorded kwargs."""
+        with self.patches():
+            self.delegate()
+            self.assertEqual(self.wait_for_terminal(), "completed")
+            self.wait_for_thread(self.monitors[0])
+        self.assertEqual(len(self.run.calls), 1)
+        kwargs = self.run.calls[0]
+        self.assertIn("raw_path", kwargs,
+                      "delegate_task hands run_task no raw_path at all: the "
+                      "capture capability exists but nothing calls it")
+        return kwargs
+
+    def test_the_production_call_passes_a_capture_path(self):
+        capture = Path(self.completed_kwargs()["raw_path"])
+        self.assertEqual(capture.name, "latest.stream.jsonl")
+        # Ruling 1: under config.memory_dir(), in a delegations subdirectory,
+        # resolved at call time (the fixture's temp redirect is what this
+        # assertion reads back).
+        self.assertEqual(capture.parent,
+                         Path(_module_memory_dir) / "delegations")
+
+    def test_the_capture_is_never_inside_the_delegate_workspace(self):
+        # Ruling 3: a recording under the delegate workspace would dirty that
+        # checkout, and preflight_workspace refuses to delegate from a dirty
+        # one -- so the capture would break the very next delegation.
+        capture = Path(self.completed_kwargs()["raw_path"])
+        self.assertFalse(capture.is_relative_to(Path(self.workspace)),
+                         f"capture {capture} sits inside workspace "
+                         f"{self.workspace}")
+
+    def test_an_unpreparable_capture_directory_degrades_to_no_recording(self):
+        # Ruling 4: run_task deliberately raises RunnerError on a raw_path it
+        # cannot open, so the caller must prepare first and pass None when
+        # preparation fails -- the run the user approved and paid for goes
+        # through uncaptured rather than not at all.
+        blocker = self.path.parent / "memory_not_a_directory"
+        blocker.write_text("", encoding="utf-8")
+        with mock.patch.object(config, "memory_dir",
+                               return_value=str(blocker / "delegations")):
+            kwargs = self.completed_kwargs()
+        self.assertIsNone(kwargs["raw_path"])
+
+    def test_the_real_memory_store_stays_untouched(self):
+        # Non-negotiable isolation: a test that leaves a file in the user's
+        # AgentMemory store is a defect even when it reports OK. Compared as a
+        # before/after delta so a delegations dir left by a real production
+        # run cannot make this lie in either direction.
+        before = (set(os.listdir(REAL_MEMORY_DIR))
+                  if os.path.isdir(REAL_MEMORY_DIR) else set())
+        kwargs = self.completed_kwargs()
+        self.assertIsNotNone(kwargs["raw_path"],
+                             "the run asked for no capture, so this case "
+                             "would pass vacuously")
+        created = set(os.listdir(REAL_MEMORY_DIR)) - before
+        self.assertNotIn("delegations", created)
+        self.assertNotIn("latest.stream.jsonl", created)
 
 
 def inspect_signature_names(cls):
