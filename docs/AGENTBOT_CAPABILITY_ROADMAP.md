@@ -55,6 +55,15 @@ Windows desktop assistant; PySide6 UI; one LLM client; ~121 tools; autonomous Re
 - `README.md:10` claims failover "between eight different LLM providers". `docs/ARCHITECTURE.md:27-33` says **one** client (`deepseek-flash`), no failover chain, and `CHANGELOG.md` confirms `deepseek-flash` was added as "one client". **Code + ARCHITECTURE are authoritative; README is stale.**
 - `README.md:15` claims the router "injects only the top 5 relevant tools". `prompt_router.py:250` explicitly does the opposite: *"Expose every available tool; routing only selects rule text… it never hides tools to fit."* **Fix this README line as part of Phase 1.**
 
+**Closed 2026-12-03** (spec §11, step 9): both rows are fixed in `README.md`, together with three more the
+two bullets above do not list — the "base prompt under 1.5k tokens" claim (measured 15,732 chars = 3,933.0 est
+tokens in the populated tree), the "API keys for whichever LLM providers" line in Requirements, and the ExpeL
+line that says lessons "automatically update the agent's core rules" (`CORE_RULES` is a literal with no writer;
+lessons land in `rules_path()` and are injected capped at 500 chars). `docs/ARCHITECTURE.md` also contradicted
+itself about the tool path in its turn-loop list. `TESTING.md`'s "Ran 1753 tests … OK" row is replaced by the
+per-module sweep figures, which is what the tree actually produces. The published wiki needed no edit: its
+`tool-systems` page names no retired tool.
+
 ---
 
 ## 2. Constraints that shape every phase

@@ -114,8 +114,10 @@ remaining use of it.
    `run_agent_turn`.
 2. `agent.py` builds a prompt containing the tool descriptions, known facts, the
    current time, and the conversation context, then calls `_call_llm`.
-3. The model replies with **either** a plain-text answer **or** a single JSON
-   tool call `{"tool": ..., "input": ...}`.
+3. The model replies with **either** a plain-text answer **or** native
+   `tool_calls`. The legacy single JSON tool call `{"tool": ..., "input": ...}`
+   is only the retry path used when the native call itself fails (see "Native
+   tool calling").
 4. If it's a tool call, the tool runs; its output is appended to context and the
    loop repeats (bounded by `MAX_STEPS_PER_TURN`).
 5. When the model returns plain text, that final answer is displayed, optionally
