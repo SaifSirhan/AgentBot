@@ -2348,7 +2348,8 @@ Payload: the committed `docs/reports/tool-payload-2026-12-03-post-web.json` agai
 `docs/reports/tool-payload-2026-12-03.json`, differenced by `scratch/probe_payload_diff.py` (the three-part
 attribution: 2,987 removed, 725 added, empty changed-length list) and `scratch/probe_payload_provenance.py`
 (the `4ad3fd9`-stamped baseline versus the worktree re-run: identical in all three scenarios), with the raw
-worktree dump kept as `scratch/payload_head.json` and the older scenario-total helper `scratch/payload_totals.py`.
+worktree dump copied out as `scratch/payload_head_bc35f49.json` (`commit: bc35f49`, 94 / 29,505) before that
+worktree was removed, and the older scenario-total helper `scratch/payload_totals.py`.
 Behaviour facts quoted in §9.10 came from these probes: `scratch/probe_web_cluster_facts.py` (ALIASES /
 VALID_TOOLS / `ToolSpec(` sites / the eleven effect classes / per-action evidence for cluster and retired
 spellings / `GROUP_SAFE_ACTIONS` / advertised-set membership), `scratch/probe_registry_head.py` (HEAD had 25
@@ -2371,7 +2372,7 @@ records, so the fix is `frozenset(agent.VALID_TOOLS)`, not a different probe. Sm
 `scratch/gui_web_step6b.txt`.
 **Reproducibility caveat:** eleven of the captures listed above were produced by running a probe or suite
 *inside* `C:/Users/USER/AgentBot_head`, a detached `bc35f49` worktree created for the comparison —
-`prompt_head_numbers_bc35f49.txt`, `prompt_head_bare_bc35f49.txt`, `payload_head.json`,
+`prompt_head_numbers_bc35f49.txt`, `prompt_head_bare_bc35f49.txt`, `payload_head_bc35f49.json`,
 `web_touched_baseline.txt`, `head_rednames_step6.txt`, `rulegroups_head.txt`, `groups_head.txt`,
 `webtokens_head.txt`, `webtokens_head_b.txt`, `registry_head.txt` (25 rows, `search_web` the only registered web
 name, `action_effects` empty) and `evidence_head.txt` (HEAD's `_actions_for` for all eleven names: `read` for
