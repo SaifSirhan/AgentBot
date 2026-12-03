@@ -14,13 +14,61 @@ from unittest import mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from PySide6.QtCore import QEvent, QPoint  # noqa: E402
+from PySide6.QtCore import QEvent, QPoint, Qt  # noqa: E402
+from PySide6.QtGui import QKeyEvent  # noqa: E402
 from PySide6.QtTest import QSignalSpy  # noqa: E402
-from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
+from PySide6.QtWidgets import (  # noqa: E402
+    QApplication, QLineEdit, QPushButton)
 
 import agent  # noqa: E402
 import agent_gui_qt as g  # noqa: E402
 import config  # noqa: E402
+import task_ledger  # noqa: E402
+
+
+BASE_COMMIT = "340ff99d1c7b4e0a9f6e2d5c8b1a0f3e6d9c2b5a"
+PROPOSED_CMD = "python -m unittest tests.test_parser"
+# The strings agent._qoder_approval_payload emits today, copied so the card's
+# contract is tested against the real bargain text rather than a stub.
+POLICY = (
+    "Granted now, for this run only: Qoder runs with your own file access and "
+    "will edit files and run commands in this worktree copy without asking "
+    "again until it finishes, you press Stop, or 30 minutes pass. Headless "
+    "mode has no interactive approval step, so this card is the only veto.")
+POWERS = (
+    "The delegate may edit files and run commands in "
+    "AgentBot-qoder-workspace without asking again until it finishes, Stop is "
+    "pressed, or 30 minutes pass.")
+
+
+def qoder_payload(**overrides):
+    """One card payload, shaped exactly like the builder's output.
+
+    A fresh nested ``verify_cmd_ref`` per call: the ref is the card's write-back
+    channel, so two cards must never share one.
+    """
+    payload = {
+        "request_id": "one",
+        "task_title": "Fix the parser crash on empty input",
+        "goal": "make tests/test_parser.py pass",
+        "workspace": "C:/Users/USER/AgentBot-qoder-workspace",
+        "branch": "kestrel-qoder",
+        "base_commit": BASE_COMMIT,
+        "verify_cmd": PROPOSED_CMD,
+        "verify_cmd_ref": {"verify_cmd": PROPOSED_CMD},
+        "policy": POLICY,
+        "powers": POWERS,
+        "monitor_limit": "30 minutes",
+        "cancellation": (
+            "Stop kills the Qoder process tree through a Windows job object; "
+            "if that mechanism is unavailable it falls back to taskkill."),
+        "previous_unobserved": False,
+        "warning": ("Denial or timeout creates no delegation and does not "
+                    "create a workspace."),
+        "timeout_seconds": 180,
+    }
+    payload.update(overrides)
+    return payload
 
 
 class TaskLedgerGuiTests(unittest.TestCase):
@@ -447,21 +495,14 @@ class TaskLedgerGuiTests(unittest.TestCase):
 
     def test_qoder_approval_card_approve_deny_and_timeout(self):
         window = self.open_window()
-        payload = {
-            "request_id": "one", "task_title": "Fix parser", "goal": "tests pass",
-            "workspace": "C:/workspace", "branch": "kestrel-qoder",
-            "policy": "No secrets or outside changes.",
-            "monitor_limit": "30 minutes",
-            "cancellation": "Qoder may still run.",
-            "warning": "Denial executes nothing.", "timeout_seconds": 60,
-        }
-        card = g.QoderApprovalCard(payload)
-        self.assertIn("Fix parser", card.text())
+        card = g.QoderApprovalCard(qoder_payload())
+        self.assertIn("Fix the parser crash on empty input", card.text())
         seen = []
         card.resolved.connect(seen.append)
         card.approve_btn.click()
         self.assertEqual(seen, [True])
-        denied = g.QoderApprovalCard(dict(payload, request_id="two", timeout_seconds=0.01))
+        denied = g.QoderApprovalCard(
+            qoder_payload(request_id="two", timeout_seconds=0.01))
         denied_seen = []
         denied.resolved.connect(denied_seen.append)
         deadline = time.monotonic() + 1
@@ -469,6 +510,143 @@ class TaskLedgerGuiTests(unittest.TestCase):
             self.app.processEvents()
             time.sleep(0.005)
         self.assertEqual(denied_seen, [False])
+
+    def test_qoder_approval_card_states_the_bargain(self):
+        window = self.open_window()
+        card = g.QoderApprovalCard(qoder_payload())
+        text = card.text()
+        self.assertIn("Fix the parser crash on empty input", text)
+        # Item B's promise to the human: the commit the diff is measured against.
+        self.assertIn(BASE_COMMIT, text)
+        self.assertIn("kestrel-qoder", text)
+        # Item D: the powers line appears verbatim, because headless -p has no
+        # interactive approval channel and this card is the only veto.
+        self.assertIn(POWERS, text)
+        self.assertIn("without asking again", text)
+        self.assertIn(POLICY, text)
+        self.assertIn("AgentBot-qoder-workspace", text)
+
+    def test_qoder_approval_card_has_no_ide_route_language_left(self):
+        # The retired IDE route drove Qoder with keystrokes and read a screenshot
+        # back. Any of that surviving here would describe a mechanism that no
+        # longer exists, on the one surface the human relies on.
+        window = self.open_window()
+        card = g.QoderApprovalCard(qoder_payload())
+        text = card.text().casefold()
+        for stale in ("ctrl+l", "ctrl+v", "screenshot", "permission prompt",
+                      "own permission"):
+            self.assertNotIn(stale, text)
+
+    def test_qoder_approval_card_exposes_an_editable_verify_command(self):
+        window = self.open_window()
+        card = g.QoderApprovalCard(qoder_payload())
+        self.assertIsInstance(card.verify_edit, QLineEdit)
+        self.assertEqual(card.verify_command(), PROPOSED_CMD)
+        self.assertEqual(card.verify_edit.text(), PROPOSED_CMD)
+        # The bridge copies the payload shallowly, so mutating a top-level string
+        # is invisible to agent.py. The nested ref is the only channel, and the
+        # write must be synchronous: no event loop involved.
+        edited = "python -m compileall ."
+        card.verify_edit.setText(edited)
+        self.assertEqual(card.verify_cmd_ref["verify_cmd"], edited)
+        self.assertEqual(card.verify_command(), edited)
+
+    def test_qoder_approval_card_sends_an_emptied_field_as_empty_text(self):
+        # An emptied command must travel as "", never whitespace, because
+        # agent.py maps falsy to None and whitespace would reach the ledger as a
+        # command that cannot run.
+        window = self.open_window()
+        card = g.QoderApprovalCard(qoder_payload())
+        card.verify_edit.setText("")
+        self.assertEqual(card.verify_cmd_ref["verify_cmd"], "")
+        self.assertEqual(card.verify_command(), "")
+        card.verify_edit.setText("   ")
+        self.assertEqual(card.verify_cmd_ref["verify_cmd"], "")
+        self.assertEqual(card.verify_command(), "")
+
+    def test_qoder_approval_card_bounds_the_command_at_the_ledger_cap(self):
+        # Non-vacuous: the card itself calls no setMaxLength beyond the ledger's
+        # own constant, so this fails if the row is a plain QLineEdit.
+        window = self.open_window()
+        card = g.QoderApprovalCard(qoder_payload())
+        self.assertEqual(card.verify_edit.maxLength(),
+                         task_ledger.MAX_VERIFY_CMD_CHARS)
+        card.verify_edit.setText("z" * 900)
+        self.assertLessEqual(len(card.verify_cmd_ref["verify_cmd"]),
+                             task_ledger.MAX_VERIFY_CMD_CHARS)
+        self.assertLessEqual(len(card.verify_command()),
+                             task_ledger.MAX_VERIFY_CMD_CHARS)
+
+    def test_qoder_approval_card_writes_the_field_on_resolve(self):
+        # Approving must not silently approve the string that was proposed: the
+        # text in the box at the moment of the click is what travels.
+        window = self.open_window()
+        card = g.QoderApprovalCard(qoder_payload())
+        edited = "python -m unittest discover -s tests"
+        card.verify_edit.setText(edited)
+        card.verify_edit.setText("python -m compileall .")
+        seen = []
+        card.resolved.connect(
+            lambda approved: seen.append((approved, dict(card.verify_cmd_ref))))
+        card.approve_btn.click()
+        self.assertEqual(seen, [(True, {"verify_cmd": "python -m compileall ."})])
+
+    def test_qoder_approval_card_resolve_writes_even_without_textchanged(self):
+        # Isolates the write inside resolve() itself: with textChanged suppressed
+        # the ref is provably stale, so only the resolve-time write can repair it.
+        # Without this leg the keystroke signal covers for the missing call and a
+        # dropped self._sync_verify_cmd() in resolve() would go unnoticed.
+        window = self.open_window()
+        card = g.QoderApprovalCard(qoder_payload())
+        card.verify_edit.blockSignals(True)
+        try:
+            card.verify_edit.setText("python -m compileall .")
+        finally:
+            card.verify_edit.blockSignals(False)
+        self.assertEqual(card.verify_cmd_ref["verify_cmd"], PROPOSED_CMD)
+        seen = []
+        card.resolved.connect(
+            lambda approved: seen.append((approved, dict(card.verify_cmd_ref))))
+        card.approve_btn.click()
+        self.assertEqual(seen, [(True, {"verify_cmd": "python -m compileall ."})])
+
+    def test_qoder_approval_card_enter_in_the_command_field_does_not_resolve(self):
+        # The card is the veto: Enter in a text field must never approve a
+        # delegation, and it must not submit the line edit either.
+        window = self.open_window()
+        card = g.QoderApprovalCard(qoder_payload())
+        spy = QSignalSpy(card.resolved)
+        card.verify_edit.setFocus(Qt.FocusReason.OtherFocusReason)
+        self.app.processEvents()
+        event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return,
+                          Qt.KeyboardModifier.NoModifier)
+        self.assertTrue(g.QApplication.sendEvent(card.verify_edit, event))
+        self.assertEqual(spy.count(), 0)
+        self.assertEqual(card.verify_cmd_ref["verify_cmd"], PROPOSED_CMD)
+        card.verify_edit.setText("python -m compileall .")
+        self.assertEqual(spy.count(), 0)
+        card.deny_btn.click()
+        self.assertEqual(spy.count(), 1)
+        self.assertEqual(list(spy.at(0)), [False])
+
+    def test_qoder_approval_card_tolerates_a_payload_without_a_ref(self):
+        # The read-only guard suites build cards straight from agent.py, whose
+        # post-approval path can survive without the nested dict. The card must
+        # not raise, and its own ref must stay a dict it can write.
+        window = self.open_window()
+        card = g.QoderApprovalCard(qoder_payload(verify_cmd=None))
+        del card.payload["verify_cmd_ref"]
+        bare = g.QoderApprovalCard({
+            "request_id": "bare", "task_title": "Fix parser", "goal": "tests",
+            "workspace": "C:/workspace", "branch": "kestrel-qoder",
+            "timeout_seconds": 180,
+        })
+        self.assertEqual(bare.verify_cmd_ref, {"verify_cmd": ""})
+        self.assertEqual(bare.verify_command(), "")
+        bare.verify_edit.setText("python -m compileall .")
+        self.assertEqual(
+            bare.verify_cmd_ref["verify_cmd"], "python -m compileall .")
+        self.assertEqual(card.verify_command(), "")
 
     def test_qoder_progress_updates_existing_workspace_activity(self):
         window = self.open_window()

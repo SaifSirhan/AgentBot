@@ -161,8 +161,12 @@ class AutonomousStateTests(unittest.TestCase):
         self.assertEqual(self.execute.call_count, 1)
 
     def test_resumed_delegation_still_requires_terminal_inspection(self):
-        prior = RecordedAction(1, "delegate_to_qoder", True, "Prompt sent")
-        loop = self.loop(["DONE"], max_steps=1)
+        # Retargeted with the tool, not deleted: the gate is a safety property.
+        # It is opt-in now (spec OQ16), so the caller that delegates has to name
+        # the tool for the loop to hold DONE open until the result is inspected.
+        prior = RecordedAction(
+            1, "delegate_task", True, "Delegated to a headless Qoder run")
+        loop = self.loop(["DONE"], max_steps=1, delegation_tool="delegate_task")
         result = loop.run("Build a server", initial_history=(prior,))
         self.assertEqual(result.status, "step_limit")
         self.verify.assert_not_called()

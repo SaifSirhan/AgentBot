@@ -12,7 +12,8 @@ import uuid
 import config as _cfg
 
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+SUPPORTED_SCHEMA_VERSIONS = frozenset({1, 2, 3})
 STATUSES = frozenset({"planned", "active", "done"})
 TASK_KEYS = frozenset({
     "id", "title", "status", "created_at", "updated_at", "completed_at",
@@ -22,14 +23,25 @@ DELEGATION_STATUSES = frozenset({
 })
 ACTIVE_DELEGATION_STATUSES = frozenset({"starting", "running"})
 TERMINAL_DELEGATION_STATUSES = DELEGATION_STATUSES - ACTIVE_DELEGATION_STATUSES
-DELEGATION_KEYS = frozenset({
+DELEGATION_V2_KEYS = frozenset({
     "status", "workspace", "started_at", "updated_at", "finished_at",
     "last_observation", "error", "goal_sha256", "goal_chars",
 })
+NEW_DELEGATION_KEYS = frozenset({
+    "session_id", "exit_code", "num_turns", "verify_exit", "base_commit",
+    "verify_cmd",
+})
+DELEGATION_KEYS = DELEGATION_V2_KEYS | NEW_DELEGATION_KEYS
+# Ruling AJ tolerance: v3 records started before verify_cmd joined the schema
+# carry the original five new keys and nothing else. The reader must keep
+# accepting that 14-key shape or the store's own history fails closed.
+DELEGATION_KEYS_NO_VERIFY_CMD = DELEGATION_KEYS - {"verify_cmd"}
 MAX_TITLE_LENGTH = 200
 MAX_OBSERVATION_CHARS = 500
 MAX_DELEGATION_ERROR_CHARS = 500
 MAX_GOAL_CHARS = 4_000
+MAX_VERIFY_CMD_CHARS = 500
+MAX_RUN_ID_CHARS = 64
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _PATH_LOCKS = {}
 _PATH_LOCKS_GUARD = threading.Lock()
@@ -68,6 +80,54 @@ def _normalize_title(title):
             f"Task title must be between 1 and {MAX_TITLE_LENGTH} characters"
         )
     return normalized
+
+
+def _run_fact_problems(record):
+    """Shared accept/reject rules for the six persisted run facts.
+
+    Returns human-readable problem strings; callers raise them in their
+    own exception type. The stored values are write-once because
+    ``finish_delegation`` refuses to touch a record that is already
+    terminal, not because this helper tracks the stored record: it sees
+    only the caller's values. ``0`` is storable for the three counters,
+    whose merge keys on ``is not None``; ``True`` and ``False`` are
+    refused there, and empty or whitespace-only text is refused for the
+    two identifier fields (``base_commit`` must additionally be one
+    token). ``verify_cmd`` carries exactly the rules the ``delegate_task``
+    input guard applies: text of at most ``MAX_VERIFY_CMD_CHARS`` stripped
+    characters with no NUL byte, or null.
+    """
+    problems = []
+    for key in ("session_id", "base_commit"):
+        value = record.get(key)
+        if value is None:
+            continue
+        if key == "base_commit":
+            usable = isinstance(value, str) and len(value.split()) == 1
+            rule = "must be a single non-empty token or null"
+        else:
+            usable = isinstance(value, str) and bool(value.strip())
+            rule = "must be non-empty text or null"
+        if not usable:
+            problems.append(f"Delegation {key} {rule}")
+        elif len(value) > MAX_RUN_ID_CHARS:
+            problems.append(
+                f"Delegation {key} must be at most {MAX_RUN_ID_CHARS}"
+                " characters")
+    for key in ("exit_code", "num_turns", "verify_exit"):
+        value = record.get(key)
+        if value is not None and (
+                type(value) is not int or isinstance(value, bool)):
+            problems.append(f"Delegation {key} must be an integer or null")
+    value = record.get("verify_cmd")
+    if value is not None and (
+            not isinstance(value, str)
+            or "\x00" in value
+            or len(value.strip()) > MAX_VERIFY_CMD_CHARS):
+        problems.append(
+            "Delegation verify_cmd must be text of at most "
+            f"{MAX_VERIFY_CMD_CHARS} characters with no NUL")
+    return problems
 
 
 class TaskLedger:
@@ -196,7 +256,8 @@ class TaskLedger:
             delegations.pop(task_id, None)
             self._commit(tasks, focused, delegations)
 
-    def start_delegation(self, task_id, workspace, goal_sha256, goal_chars):
+    def start_delegation(self, task_id, workspace, goal_sha256, goal_chars,
+                         base_commit=None, verify_cmd=None):
         if not isinstance(workspace, str) or not workspace.strip():
             raise ValueError("Delegation workspace must be non-empty text")
         if not isinstance(goal_sha256, str) or not _SHA256_RE.fullmatch(goal_sha256):
@@ -204,6 +265,10 @@ class TaskLedger:
                 "Delegation goal hash must be 64 lowercase hex characters")
         if type(goal_chars) is not int or not 1 <= goal_chars <= MAX_GOAL_CHARS:
             raise ValueError("Delegation goal length must be between 1 and 4000")
+        problems = _run_fact_problems({"base_commit": base_commit,
+                                       "verify_cmd": verify_cmd})
+        if problems:
+            raise ValueError("; ".join(problems))
         with self._lock:
             self._load()
             task = self._find(task_id)
@@ -219,10 +284,16 @@ class TaskLedger:
                 "started_at": now,
                 "updated_at": now,
                 "finished_at": None,
-                "last_observation": "Approved; preparing Qoder IDE.",
+                "last_observation": "Approved; delegation submitted.",
                 "error": None,
                 "goal_sha256": goal_sha256,
                 "goal_chars": goal_chars,
+                "session_id": None,
+                "exit_code": None,
+                "num_turns": None,
+                "verify_exit": None,
+                "base_commit": base_commit,
+                "verify_cmd": verify_cmd,
             }
             delegations = dict(self._delegations)
             delegations[task_id] = record
@@ -259,7 +330,9 @@ class TaskLedger:
             self._commit(self._tasks, self._focused_task_id, delegations)
             return copy.deepcopy(updated)
 
-    def finish_delegation(self, task_id, status, last_observation, error=None):
+    def finish_delegation(self, task_id, status, last_observation, error=None,
+                          *, session_id=None, exit_code=None, num_turns=None,
+                          verify_exit=None, verify_cmd=None):
         if status not in TERMINAL_DELEGATION_STATUSES:
             raise ValueError("Delegation finish requires a terminal status")
         if (not isinstance(last_observation, str)
@@ -271,6 +344,15 @@ class TaskLedger:
                 or len(error) > MAX_DELEGATION_ERROR_CHARS):
             raise ValueError(
                 "Delegation error must be text of at most 500 characters")
+        problems = _run_fact_problems({
+            "session_id": session_id,
+            "exit_code": exit_code,
+            "num_turns": num_turns,
+            "verify_exit": verify_exit,
+            "verify_cmd": verify_cmd,
+        })
+        if problems:
+            raise ValueError("; ".join(problems))
         with self._lock:
             self._load()
             self._find(task_id)
@@ -286,6 +368,16 @@ class TaskLedger:
                 "last_observation": last_observation,
                 "error": error,
             })
+            if session_id is not None:
+                updated["session_id"] = session_id
+            if exit_code is not None:
+                updated["exit_code"] = exit_code
+            if num_turns is not None:
+                updated["num_turns"] = num_turns
+            if verify_exit is not None:
+                updated["verify_exit"] = verify_exit
+            if verify_cmd is not None:
+                updated["verify_cmd"] = verify_cmd
             delegations = dict(self._delegations)
             delegations[task_id] = updated
             self._commit(self._tasks, self._focused_task_id, delegations)
@@ -361,7 +453,7 @@ class TaskLedger:
         if not isinstance(payload, dict):
             raise TaskLedgerError("Task ledger must be a JSON object")
         version = payload.get("version")
-        if type(version) is not int or version not in (1, SCHEMA_VERSION):
+        if type(version) is not int or version not in SUPPORTED_SCHEMA_VERSIONS:
             raise TaskLedgerError("Task ledger has an unsupported schema version")
         tasks = payload.get("tasks")
         focused = payload.get("focused_task_id")
@@ -422,9 +514,14 @@ class TaskLedger:
         for task_id, record in delegations.items():
             if task_id not in seen_ids:
                 raise TaskLedgerError("Delegation refers to a missing task")
-            if not isinstance(record, dict) or set(record) != DELEGATION_KEYS:
+            if not isinstance(record, dict) or set(record) not in (
+                    DELEGATION_KEYS, DELEGATION_KEYS_NO_VERIFY_CMD,
+                    DELEGATION_V2_KEYS):
                 raise TaskLedgerError(
                     "Task ledger contains an invalid delegation record")
+            record = dict(record)
+            for key in NEW_DELEGATION_KEYS:
+                record.setdefault(key, None)
             status = record["status"]
             if not isinstance(status, str) or status not in DELEGATION_STATUSES:
                 raise TaskLedgerError(
@@ -459,6 +556,9 @@ class TaskLedger:
             goal_chars = record["goal_chars"]
             if type(goal_chars) is not int or not 1 <= goal_chars <= MAX_GOAL_CHARS:
                 raise TaskLedgerError("Delegation goal length is invalid")
+            problems = _run_fact_problems(record)
+            if problems:
+                raise TaskLedgerError("; ".join(problems))
             validated[task_id] = dict(record)
         if active_count > 1:
             raise TaskLedgerError(

@@ -50,7 +50,7 @@ class TaskLedgerTests(unittest.TestCase):
         reloaded = self.load().list_tasks()
         self.assertEqual(reloaded, [task])
         payload = json.loads(self.path.read_text(encoding="utf-8"))
-        self.assertEqual(payload["version"], 2)
+        self.assertEqual(payload["version"], 3)
         self.assertEqual(payload["tasks"], [task])
         self.assertEqual(payload["delegations"], {})
 

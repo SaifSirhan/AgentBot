@@ -812,7 +812,8 @@ class PromptCatalogIntegrationTests(unittest.TestCase):
         self.assertIn("- delegate_task:", result.system_prompt)
         schema = self.schema_for(result.system_prompt, "delegate_task")
         self.assertEqual(schema["type"], "object")
-        self.assertEqual(set(schema["properties"]), {"task_title", "goal"})
+        self.assertEqual(set(schema["properties"]),
+                         {"task_title", "goal", "verify_cmd"})
 
     def test_delegate_task_prompt_catalog_metadata_is_pinned(self):
         import prompt_catalog
@@ -820,12 +821,31 @@ class PromptCatalogIntegrationTests(unittest.TestCase):
         self.assertIn("delegate_task", prompt_catalog.OS_TOOLS)
         self.assertEqual(
             prompt_catalog.DESCRIPTIONS["delegate_task"],
-            "Delegate the active persistent task to Qoder IDE with one approval "
+            "Delegate the active persistent task to Qoder with one approval "
             "and bounded monitoring; does not complete the task.")
         self.assertEqual(
             prompt_catalog.EXTRA_KEYWORDS["delegate_task"],
             ("task", "tasks", "delegate", "qoder", "active", "monitor",
              "coding", "build", "workspace"))
+
+    def test_delegation_descriptions_never_advertise_the_ide_route(self):
+        # This branch deleted the Qoder IDE keystroke route; a delegation
+        # tool's always-loaded DESCRIPTIONS entry that still says "IDE" is
+        # stale copy contradicting the on-demand ToolSpec. This is the
+        # guard that would have caught that bug; without it the same stale
+        # wording returns silently next time the route is reworded.
+        import re
+        import prompt_catalog
+
+        names = [name for name in prompt_catalog.DESCRIPTIONS
+                 if "delegat" in name.lower()]
+        self.assertTrue(names)  # never vacuous
+        for name in names:
+            self.assertIsNone(
+                re.search(r"\bIDE\b", prompt_catalog.DESCRIPTIONS[name],
+                          re.IGNORECASE),
+                f"{name} DESCRIPTIONS entry still advertises the deleted IDE "
+                "route")
 
     def test_rag_citation_directive_remains_in_static_prompt(self):
         # _route_prompt returns only the router catalog and its rule sections;

@@ -1,497 +1,536 @@
-"""Bounded Qoder monitor tests; no real screen or network calls."""
-import json
-import os
+"""Supervisor-thread tests: one headless run driven to its verdict.
+
+No capture, no vision call, no real qodercli. The runner boundary is the
+``run`` callable handed to ``QoderMonitor``, and every case below substitutes it.
+"""
+import inspect
+import shutil
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
-from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import qoder_monitor as qm
+import qoder_runner as qr
 import task_ledger
 
 
-class FakeClock:
-    def __init__(self):
-        self.value = 0.0
-        self.waits = []
+def outcome(**overrides):
+    base = dict(subtype="success", is_error=False, num_turns=6,
+                duration_ms=20500, session_id="8f2c", result_text="Done.",
+                permission_denials=(), tool_uses=("Edit",), events=(),
+                changed_files=("parser.py",), diff_stat=" 1 file changed",
+                verify_exit=0, exit_code=0, status="completed")
+    base.update(overrides)
+    return qr.RunOutcome(**base)
 
-    def monotonic(self):
-        return self.value
 
-    def wait(self, seconds):
-        self.waits.append(seconds)
-        self.value += seconds
+class RecordingRun:
+    """Stands in for ``qoder_runner.run_task`` and records its context."""
+
+    def __init__(self, result=None, raises=None):
+        self.result = result or outcome()
+        self.raises = raises
+        self.contexts = []
+
+    def __call__(self, context):
+        self.contexts.append(context)
+        if self.raises is not None:
+            raise self.raises
+        return self.result
+
+
+class BlockedRun:
+    """A run that only ends when the stop event it was handed is set."""
+
+    def __init__(self, result=None):
+        self.result = result or outcome(status="cancelled")
+        self.contexts = []
+        self.entered = threading.Event()
+
+    def __call__(self, context):
+        self.contexts.append(context)
+        self.entered.set()
+        context.stop_event.wait(5)
+        return self.result
+
+
+def _supervisor_case(self):
+    """Shared fixtures the new cases above assume."""
+    self.progress = []
+    self.released = []
+    self.release_guard = lambda: self.released.append("released")
+
+
+def wait_for_done(self, limit=5.0):
+    deadline = time.monotonic() + limit
+    while self.monitor_thread.is_alive() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    self.assertFalse(self.monitor_thread.is_alive(), "monitor did not finish")
+
+
+def wait_for(self, ledger, task_id, limit=5.0):
+    deadline = time.monotonic() + limit
+    while time.monotonic() < deadline:
+        if ledger.get_delegation(task_id)["status"] not in (
+                "starting", "running"):
+            return
+        time.sleep(0.01)
+    self.fail("delegation never reached a terminal status")
+
+
+def fresh_ledger(self):
+    temporary = tempfile.mkdtemp()
+    self.addCleanup(shutil.rmtree, temporary, True)
+    path = Path(temporary) / "task_ledger.json"
+    ledger = task_ledger.TaskLedger(path)
+    task = ledger.add_task("Sub task")
+    ledger.activate_task(task["id"])
+    ledger.start_delegation(task["id"], "C:/ws", "a" * 64, 10, "340ff99")
+    return ledger, task["id"]
+
+
+class _replace_method:
+    """Patch one ledger instance's bound method, not the class."""
+
+    def __init__(self, ledger, name, replacement):
+        self.ledger = ledger
+        self.name = name
+        self.replacement = replacement
+        self._previous = None
+
+    def __enter__(self):
+        self._previous = getattr(self.ledger, self.name)
+        setattr(self.ledger, self.name, self.replacement)
+        return self
+
+    def __exit__(self, *_exc):
+        setattr(self.ledger, self.name, self._previous)
         return False
 
 
-_CAPTURE_PATHS = []
+def qd_cli_unauthenticated():
+    import qoder_delegate as qd
+    return qd.CLI_UNAUTHENTICATED
 
 
-def temp_capture():
-    """Capture stub that never touches the screen; its files are tracked."""
-    handle, name = tempfile.mkstemp(suffix=".png")
-    os.close(handle)
-    path = Path(name)
-    _CAPTURE_PATHS.append(path)
-    return str(path)
-
-
-class QoderMonitorTests(unittest.TestCase):
+class SupervisorTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.path = Path(temporary.name) / "task_ledger.json"
         self.ledger = task_ledger.TaskLedger(self.path)
         task = self.ledger.add_task("Monitor task")
+        self.task_id = task["id"]
         self.ledger.activate_task(task["id"])
         self.ledger.start_delegation(
-            task["id"], "C:/workspace", "a" * 64, 10)
-        self.task_id = task["id"]
-        self.clock = FakeClock()
+            task["id"], "C:/workspace", "a" * 64, 10, "340ff99")
         self.stop = threading.Event()
-        self.progress = []
-        self.paths = []
-        _CAPTURE_PATHS.clear()
-        self.addCleanup(self._remove_capture_files)
+        self.monitor_thread = None
+        _supervisor_case(self)
+        self.addCleanup(self._retire_monitor)
 
-    @staticmethod
-    def _remove_capture_files():
-        for path in _CAPTURE_PATHS:
-            path.unlink(missing_ok=True)
-        _CAPTURE_PATHS.clear()
+    def _retire_monitor(self):
+        # A leaked daemon thread would read this ledger after the temp dir is
+        # gone and report against a progress list nobody owns.
+        monitor = self.monitor_thread
+        if monitor is None or not monitor._thread.is_alive():
+            return
+        self.stop.set()
+        monitor.join(timeout=5)
+        self.assertFalse(monitor.is_alive(),
+                         "monitor thread outlived the test that started it")
 
-    def run_monitor(self, analyses, *, capture_error=None, progress=None):
-        def capture():
-            if capture_error is not None:
-                raise capture_error
-            handle, name = tempfile.mkstemp(suffix=".png")
-            os.close(handle)
-            path = Path(name)
-            self.paths.append(path)
-            return str(path)
+    def monitor(self, run, **overrides):
+        # `release_guard` must be a no-argument callable: the monitor calls it
+        # bare, so binding self.released.append directly would append None and
+        # turn every guard assertion into a silent pass.
+        kwargs = dict(ledger=self.ledger, task_id=self.task_id,
+                      goal="make the parser pass", stop_event=self.stop,
+                      run=run, progress=self.progress.append,
+                      release_guard=self.release_guard,
+                      kill_active=lambda: False)
+        kwargs.update(overrides)
+        self.monitor_thread = qm.QoderMonitor(**kwargs)
+        return self.monitor_thread
 
-        responses = iter(analyses)
+    # -- the verdict the runner measured is the verdict recorded ------------
 
-        def analyze(path, question):
-            self.assertIn("RUNNING", question)
-            value = next(responses)
-            if isinstance(value, Exception):
-                raise value
-            return value
-
-        monitor = qm.QoderMonitor(
-            self.ledger, self.task_id, "Run parser tests", self.stop,
-            capture, analyze, progress or self.progress.append,
-            wait=self.clock.wait, monotonic=self.clock.monotonic)
-        monitor.start()
-        monitor.join(timeout=2)
-        self.assertFalse(monitor.is_alive())
-        return monitor
-
-    # -- status transitions -------------------------------------------------
-
-    def test_running_then_done_finishes_completed_without_completing_task(self):
-        self.run_monitor([
-            json.dumps({"status": "RUNNING", "evidence": "parser tests executing"}),
-            json.dumps({"status": "DONE", "evidence": "parser tests passed"}),
-        ])
+    def test_completed_verdict_is_recorded_with_the_diff(self):
+        run = RecordingRun()
+        self.monitor(run).start()
+        self.wait_for_done()
         record = self.ledger.get_delegation(self.task_id)
         self.assertEqual(record["status"], "completed")
-        self.assertEqual(self.ledger.list_tasks()[0]["status"], "active")
-        self.assertTrue(any(line.startswith("Qoder:") for line in self.progress))
-        self.assertTrue(all(not path.exists() for path in self.paths))
+        self.assertIn("1 file changed", record["last_observation"])
+        self.assertEqual(self.released, ["released"])
 
-    def test_done_requires_goal_terms_or_success_marker(self):
-        with mock.patch.object(qm, "MAX_OBSERVATIONS", 2):
-            self.run_monitor([
-                json.dumps({"status": "DONE", "evidence": "still editing files"}),
-                json.dumps({"status": "DONE", "evidence": "still editing files"}),
-            ])
+    def test_run_facts_reach_the_ledger(self):
+        run = RecordingRun(result=outcome(exit_code=7, verify_exit=0,
+                                         session_id="8f2c", num_turns=6))
+        self.monitor(run).start()
+        self.wait_for_done()
         record = self.ledger.get_delegation(self.task_id)
-        self.assertEqual(record["status"], "unobserved")
-        self.assertEqual(record["error"], "MONITOR_LIMIT_REACHED")
-        self.assertNotIn("still editing files", record["last_observation"])
-        self.assertTrue(any("insufficient" in line.casefold()
-                            for line in self.progress))
+        self.assertEqual(record["exit_code"], 7)
+        self.assertEqual(record["verify_exit"], 0)
+        self.assertEqual(record["num_turns"], 6)
+        self.assertEqual(record["session_id"], "8f2c")
 
-    def test_done_with_all_goal_terms_completes_without_success_marker(self):
-        self.run_monitor([
-            json.dumps({"status": "DONE",
-                        "evidence": "Parser run finished and tests are green"}),
-        ])
-        record = self.ledger.get_delegation(self.task_id)
-        self.assertEqual(record["status"], "completed")
-        self.assertIn("Parser", record["last_observation"])
+    def test_each_status_is_written_through(self):
+        for status in ("completed", "failed", "unobserved", "cancelled"):
+            with self.subTest(status=status):
+                ledger, task_id = self.fresh_ledger()
+                run = RecordingRun(result=outcome(status=status))
+                qm.QoderMonitor(ledger, task_id, "goal", threading.Event(),
+                                run, self.progress.append,
+                                kill_active=lambda: False).start()
+                self.wait_for(ledger, task_id)
+                self.assertEqual(ledger.get_delegation(task_id)["status"],
+                                 status)
 
-    def test_failed_requires_explicit_failure_evidence(self):
-        self.run_monitor([
-            json.dumps({"status": "FAILED", "evidence": '"AssertionError: parser broke"'}),
-        ])
+    def test_the_auth_marker_becomes_the_existing_reason_code(self):
+        run = RecordingRun(result=outcome(
+            status="failed", changed_files=(),
+            failure_reason=qr.NOT_AUTHENTICATED))
+        self.monitor(run).start()
+        self.wait_for_done()
         record = self.ledger.get_delegation(self.task_id)
         self.assertEqual(record["status"], "failed")
-        self.assertIn("AssertionError", record["last_observation"])
+        self.assertEqual(record["error"], qd_cli_unauthenticated())
+        self.assertNotEqual(record["error"], "NOTHING_CHANGED")
 
-    def test_passing_evidence_marked_failed_is_not_terminal(self):
-        self.run_monitor([
-            json.dumps({"status": "FAILED",
-                        "evidence": "all tests passed, no exception raised"}),
-            json.dumps({"status": "FAILED", "evidence": 'Qoder said "done"'}),
-            json.dumps({"status": "DONE", "evidence": "tests passed"}),
-        ])
+    def test_a_verify_failure_is_named_apart_from_an_empty_diff(self):
+        run = RecordingRun(result=outcome(
+            status="failed", verify_exit=1, diff_stat=" 2 files changed"))
+        self.monitor(run).start()
+        self.wait_for_done()
+        self.assertEqual(
+            self.ledger.get_delegation(self.task_id)["error"], "VERIFY_FAILED")
+
+    # -- error paths --------------------------------------------------------
+
+    def test_spawn_error_is_failed_not_cancelled(self):
+        run = RecordingRun(raises=qr.RunnerError("QODER_SPAWN_FAILED: gone"))
+        self.monitor(run).start()
+        self.wait_for_done()
+        record = self.ledger.get_delegation(self.task_id)
+        self.assertEqual(record["status"], "failed")
+        self.assertIn("QODER_SPAWN_FAILED", record["error"])
+
+    def test_unexpected_error_is_unobserved(self):
+        run = RecordingRun(raises=RuntimeError("boom"))
+        self.monitor(run).start()
+        self.wait_for_done()
+        record = self.ledger.get_delegation(self.task_id)
+        self.assertEqual(record["status"], "unobserved")
+        self.assertEqual(record["error"], qm.MONITOR_ERROR)
+
+    def test_a_rejected_terminal_write_still_reaches_a_terminal_status(self):
+        # Ruling X: the runner bounds session_id to MAX_EVENT_FIELD_CHARS (200)
+        # while task_ledger.MAX_RUN_ID_CHARS refuses more than 64. A rejected
+        # write must not leave the record `running` while callers are told it
+        # ended, and the id must be shortened at the boundary, not dropped.
+        oversized = "s" * (task_ledger.MAX_RUN_ID_CHARS + 137)
+        run = RecordingRun(result=outcome(session_id=oversized))
+        self.monitor(run).start()
+        self.wait_for_done()
         record = self.ledger.get_delegation(self.task_id)
         self.assertEqual(record["status"], "completed")
-        self.assertIsNone(record["error"])
-        self.assertTrue(any("failure evidence was insufficient" in line.casefold()
+        self.assertIsNotNone(record["finished_at"])
+        self.assertLessEqual(len(record["session_id"]),
+                             task_ledger.MAX_RUN_ID_CHARS)
+        self.assertTrue(record["session_id"].startswith("sss"),
+                        record["session_id"])
+        self.assertEqual(self.released, ["released"])
+
+    def test_a_refused_terminal_write_is_reported_not_swallowed(self):
+        # Both the fact-carrying write and the bare fallback are refused: the
+        # only channel left is the progress line, and it has to say so.
+        attempts = []
+
+        def refuse(task_id, *args, **kwargs):
+            attempts.append(kwargs)
+            raise ValueError("ledger is refusing")
+
+        run = RecordingRun()
+        monitor = self.monitor(run)
+        with _replace_method(self.ledger, "finish_delegation", refuse):
+            monitor.start()
+            self.wait_for_done()
+        self.assertEqual(len(attempts), 2, attempts)
+        self.assertEqual(self.released, ["released"])
+        self.assertTrue(any("Ledger" in line for line in self.progress),
+                        self.progress)
+        self.assertEqual(self.ledger.get_delegation(self.task_id)["status"],
+                         "running")
+
+    # -- the contract handed to the run ------------------------------------
+
+    def test_context_carries_the_bound(self):
+        run = RecordingRun()
+        self.monitor(run).start()
+        self.wait_for_done()
+        context = run.contexts[0]
+        self.assertIs(context.stop_event, self.stop)
+        self.assertEqual(context.timeout, qm.MAX_DURATION_SECONDS)
+        self.assertTrue(callable(context.report))
+
+    def test_the_runner_is_handed_the_stop_event_it_polls(self):
+        run = BlockedRun()
+        monitor = self.monitor(run)
+        monitor.start()
+        self.assertTrue(run.entered.wait(5), "the run never started")
+        self.assertTrue(monitor.is_alive())
+        monitor.stop()
+        self.wait_for_done()
+        self.assertIs(run.contexts[0].stop_event, self.stop)
+        self.assertTrue(self.stop.is_set())
+        record = self.ledger.get_delegation(self.task_id)
+        self.assertEqual(record["status"], "cancelled")
+        self.assertEqual(record["error"], qm.STOP_CANCELLED)
+
+    def test_guard_is_released_exactly_once_on_every_path(self):
+        for raises in (None, qr.RunnerError("x"), RuntimeError("y")):
+            with self.subTest(raises=raises):
+                self.released.clear()
+                self.monitor(RecordingRun(raises=raises)).start()
+                self.wait_for_done()
+                self.assertEqual(self.released, ["released"])
+
+    def test_progress_is_prefixed_and_bounded(self):
+        run = RecordingRun(result=outcome(
+            diff_stat="x" * 900, status="failed", changed_files=()))
+        self.monitor(run).start()
+        self.wait_for_done()
+        self.assertTrue(all(line.startswith("Qoder: ") for line in self.progress))
+        self.assertTrue(all(len(line) <= len("Qoder: ") + 500
                             for line in self.progress))
 
-    def test_unquoted_failure_is_not_terminal(self):
-        self.run_monitor([
-            json.dumps({"status": "FAILED", "evidence": "maybe broken"}),
-            json.dumps({"status": "RUNNING", "evidence": "retrying edit"}),
-            json.dumps({"status": "DONE", "evidence": "build successful"}),
-        ])
-        self.assertEqual(self.ledger.get_delegation(self.task_id)["status"],
-                         "completed")
+    def test_goal_text_never_reaches_the_ledger(self):
+        goal = "rename every module to zebra-cases"
+        run = RecordingRun(result=outcome(diff_stat=goal, changed_files=()))
+        self.monitor(run, goal=goal).start()
+        self.wait_for_done()
+        raw = self.path.read_text(encoding="utf-8")
+        self.assertNotIn("zebra-cases", raw)
+        self.assertNotIn(goal, raw)
 
-    def test_waiting_stays_running(self):
-        self.run_monitor([
-            json.dumps({"status": "WAITING", "evidence": "Approve Bash command"}),
-            json.dumps({"status": "DONE", "evidence": "build successful"}),
-        ])
-        self.assertTrue(any("user input" in line.lower() for line in self.progress))
-        self.assertEqual(self.ledger.get_delegation(self.task_id)["status"],
-                         "completed")
+    def test_the_report_channel_scrubs_the_goal(self):
+        goal = "rebuild the widget factory"
 
-    # -- failure and limit paths -------------------------------------------
+        def run(context):
+            context.report(f"working on {goal} now")
+            return outcome(diff_stat=f"edited {goal}", result_text=goal)
 
-    def build(self, capture, analyze, **kwargs):
-        monitor = qm.QoderMonitor(
-            self.ledger, self.task_id, "Run parser tests", self.stop,
-            capture, analyze, self.progress.append,
-            wait=self.clock.wait, monotonic=self.clock.monotonic, **kwargs)
-        monitor.start()
-        monitor.join(timeout=2)
-        self.assertFalse(monitor.is_alive())
-        return monitor
+        self.monitor(run, goal=goal).start()
+        self.wait_for_done()
+        self.assertTrue(self.progress)
+        self.assertNotIn("widget", "".join(self.progress))
+        self.assertNotIn(
+            "widget",
+            self.ledger.get_delegation(self.task_id)["last_observation"])
+        self.assertNotIn("widget", self.path.read_text(encoding="utf-8"))
 
-    # -- F2: the kill switch must reach the monitor directly ----------------
+    # -- cancellation, re-targeted at the new reason codes ------------------
 
-    def test_latched_kill_switch_stops_the_loop_without_qt(self):
-        state = {"active": False}
-        calls = []
+    def test_a_switch_latched_while_the_run_is_in_flight_is_named(self):
+        latched = {"active": False}
 
-        def kill_active():
-            return state["active"]
+        def run(context):
+            # The pre-check passed, so the switch lands mid-run; the runner is
+            # what observes it and comes back cancelled.
+            latched["active"] = True
+            return outcome(status="cancelled")
 
-        def analyze(path, question):
-            calls.append(path)
-            state["active"] = True
-            return json.dumps({"status": "RUNNING", "evidence": "still going"})
-
-        self.build(temp_capture, analyze, kill_active=kill_active)
-        self.assertEqual(len(calls), 1)
+        self.monitor(run, kill_active=lambda: latched["active"]).start()
+        self.wait_for_done()
+        self.assertTrue(latched["active"])
         record = self.ledger.get_delegation(self.task_id)
         self.assertEqual(record["status"], "cancelled")
-        self.assertEqual(record["error"], "MONITORING_CANCELLED_BY_KILL_SWITCH")
+        self.assertEqual(record["error"], qm.KILL_SWITCH_CANCELLED)
         self.assertIn("Kill switch", record["last_observation"])
+        self.assertEqual(self.released, ["released"])
 
-    def test_kill_switch_latched_before_start_prevents_the_first_capture(self):
-        def capture():
-            raise AssertionError("the monitor must not capture after the kill switch")
+    def test_a_switch_latched_before_start_prevents_the_run_entirely(self):
+        def never(*_context):
+            raise AssertionError("a latched kill switch must not spawn a run")
 
-        def analyze(*_args):
-            raise AssertionError("the monitor must not analyze after the kill switch")
-
-        released = []
-        self.build(capture, analyze,
-                   kill_active=lambda: True,
-                   release_guard=lambda: released.append(True))
+        self.monitor(never, kill_active=lambda: True).start()
+        self.wait_for_done()
         record = self.ledger.get_delegation(self.task_id)
         self.assertEqual(record["status"], "cancelled")
-        self.assertEqual(record["error"], "MONITORING_CANCELLED_BY_KILL_SWITCH")
-        self.assertEqual(released, [True])
+        self.assertEqual(record["error"], qm.KILL_SWITCH_CANCELLED)
+        self.assertEqual(self.released, ["released"])
 
-    def test_kill_switch_latched_during_a_failed_observation_is_distinguishable(self):
-        state = {"active": False}
-
-        def capture():
-            state["active"] = True
-            raise RuntimeError("capture refused")
-
-        self.build(capture, lambda *_: json.dumps(
-            {"status": "RUNNING", "evidence": "x"}),
-            kill_active=lambda: state["active"])
-        record = self.ledger.get_delegation(self.task_id)
-        self.assertEqual(record["status"], "cancelled")
-        self.assertEqual(record["error"], "MONITORING_CANCELLED_BY_KILL_SWITCH")
-
-    def test_stop_event_keeps_its_own_reason_code_when_both_are_set(self):
+    def test_stop_wins_over_the_kill_switch_for_the_reason_code(self):
         self.stop.set()
-        self.build(temp_capture, lambda *_: "", kill_active=lambda: True)
+
+        def never(*_context):
+            raise AssertionError("a set stop_event must not spawn a run")
+
+        self.monitor(never, kill_active=lambda: True).start()
+        self.wait_for_done()
         record = self.ledger.get_delegation(self.task_id)
         self.assertEqual(record["status"], "cancelled")
-        self.assertEqual(record["error"], "MONITORING_CANCELLED_QODER_MAY_CONTINUE")
+        self.assertEqual(record["error"], qm.STOP_CANCELLED)
 
-    def test_absent_kill_probe_is_a_no_op(self):
-        self.build(temp_capture, lambda *_: json.dumps(
-            {"status": "DONE", "evidence": "parser tests passed"}))
-        self.assertEqual(self.ledger.get_delegation(self.task_id)["status"],
-                         "completed")
+    def test_stop_set_during_the_run_keeps_its_own_reason_code(self):
+        run = BlockedRun()
+        monitor = self.monitor(run, kill_active=lambda: False)
+        monitor.start()
+        self.assertTrue(run.entered.wait(5))
+        monitor.stop()
+        self.wait_for_done()
+        self.assertEqual(
+            self.ledger.get_delegation(self.task_id)["error"],
+            qm.STOP_CANCELLED)
 
-    def test_unreadable_kill_probe_stops_spending(self):
+    def test_an_unreadable_kill_probe_stops_spending(self):
         def kill_active():
             raise RuntimeError("probe unavailable")
 
-        self.build(temp_capture, lambda *_: json.dumps(
-            {"status": "RUNNING", "evidence": "still going"}),
-            kill_active=kill_active)
+        def never(*_context):
+            raise AssertionError("an unreadable probe counts as latched")
+
+        self.monitor(never, kill_active=kill_active).start()
+        self.wait_for_done()
         record = self.ledger.get_delegation(self.task_id)
         self.assertEqual(record["status"], "cancelled")
-        self.assertEqual(record["error"], "MONITORING_CANCELLED_BY_KILL_SWITCH")
+        self.assertEqual(record["error"], qm.KILL_SWITCH_CANCELLED)
 
-    def test_malformed_output_counts_as_failure_and_finishes_unobserved(self):
-        self.run_monitor(["not json", "not json", "not json"])
-        record = self.ledger.get_delegation(self.task_id)
-        self.assertEqual(record["status"], "unobserved")
-        self.assertEqual(record["error"], "MONITOR_UNAVAILABLE")
-
-    def test_capture_failures_finish_unobserved(self):
-        self.run_monitor([], capture_error=RuntimeError("capture failed"))
-        record = self.ledger.get_delegation(self.task_id)
-        self.assertEqual(record["status"], "unobserved")
-        self.assertEqual(record["error"], "MONITOR_UNAVAILABLE")
-
-    def test_analysis_failure_followed_by_success_finishes_completed(self):
-        self.run_monitor([
-            RuntimeError("vision unavailable"),
-            json.dumps({"status": "DONE", "evidence": "tests passed"}),
-        ])
-        self.assertEqual(self.ledger.get_delegation(self.task_id)["status"],
-                         "completed")
-
-    def test_cancellation_marks_cancelled_and_releases_guard(self):
-        released = []
-        self.stop.set()
-        monitor = qm.QoderMonitor(
-            self.ledger, self.task_id, "tests", self.stop,
-            lambda: (_ for _ in ()).throw(AssertionError("must not capture")),
-            lambda *_: (_ for _ in ()).throw(AssertionError("must not analyze")),
-            self.progress.append, release_guard=lambda: released.append(True),
-            wait=self.clock.wait, monotonic=self.clock.monotonic)
-        monitor.start()
-        monitor.join(timeout=2)
-        record = self.ledger.get_delegation(self.task_id)
-        self.assertEqual(record["status"], "cancelled")
-        self.assertEqual(record["error"], "MONITORING_CANCELLED_QODER_MAY_CONTINUE")
-        self.assertEqual(released, [True])
-
-    def test_cancellation_after_an_observation_marks_cancelled(self):
-        def capture():
-            handle, name = tempfile.mkstemp(suffix=".png")
-            os.close(handle)
-            path = Path(name)
-            self.paths.append(path)
-            return str(path)
-
-        def analyze(path, question):
-            self.stop.set()
-            return json.dumps({"status": "RUNNING", "evidence": "still going"})
-
-        monitor = qm.QoderMonitor(
-            self.ledger, self.task_id, "Run parser tests", self.stop,
-            capture, analyze, self.progress.append,
-            wait=self.clock.wait, monotonic=self.clock.monotonic)
-        monitor.start()
-        monitor.join(timeout=2)
-        self.assertFalse(monitor.is_alive())
-        record = self.ledger.get_delegation(self.task_id)
-        self.assertEqual(record["status"], "cancelled")
-        self.assertEqual(record["error"], "MONITORING_CANCELLED_QODER_MAY_CONTINUE")
-        self.assertTrue(all(not path.exists() for path in self.paths))
-
-    def test_cancellation_wins_over_failure_threshold(self):
-        calls = []
-
-        def capture():
-            handle, name = tempfile.mkstemp(suffix=".png")
-            os.close(handle)
-            path = Path(name)
-            self.paths.append(path)
-            return str(path)
-
-        def analyze(path, question):
-            calls.append(None)
-            if len(calls) == qm.MAX_CONSECUTIVE_FAILURES:
-                self.stop.set()
-            raise RuntimeError("vision unavailable")
-
-        monitor = qm.QoderMonitor(
-            self.ledger, self.task_id, "Run parser tests", self.stop,
-            capture, analyze, self.progress.append,
-            wait=self.clock.wait, monotonic=self.clock.monotonic)
-        monitor.start()
-        monitor.join(timeout=2)
-        self.assertFalse(monitor.is_alive())
-        self.assertEqual(len(calls), qm.MAX_CONSECUTIVE_FAILURES)
-        record = self.ledger.get_delegation(self.task_id)
-        self.assertEqual(record["status"], "cancelled")
-        self.assertEqual(record["error"], "MONITORING_CANCELLED_QODER_MAY_CONTINUE")
-        self.assertTrue(all(not path.exists() for path in self.paths))
-
-    def test_cancellation_during_first_failure_marks_cancelled(self):
-        def capture():
-            handle, name = tempfile.mkstemp(suffix=".png")
-            os.close(handle)
-            path = Path(name)
-            self.paths.append(path)
-            return str(path)
-
-        with mock.patch.object(qm, "MAX_CONSECUTIVE_FAILURES", 1):
-            def analyze(path, question):
-                self.stop.set()
-                raise RuntimeError("vision unavailable")
-
-            monitor = qm.QoderMonitor(
-                self.ledger, self.task_id, "Run parser tests", self.stop,
-                capture, analyze, self.progress.append,
-                wait=self.clock.wait, monotonic=self.clock.monotonic)
-            monitor.start()
-            monitor.join(timeout=2)
-        record = self.ledger.get_delegation(self.task_id)
-        self.assertEqual(record["status"], "cancelled")
-        self.assertEqual(record["error"], "MONITORING_CANCELLED_QODER_MAY_CONTINUE")
-
-    def test_capture_refusal_is_an_observation_miss_not_a_paid_call(self):
-        import qoder_delegate as qd
-        analyzed = []
-
-        def capture():
-            raise qd.DelegateError(
-                "Kestrel could not be hidden for the Qoder capture; "
-                "skipping this observation")
-
-        def analyze(path, question):
-            analyzed.append(path)
-            return json.dumps({"status": "DONE", "evidence": "tests passed"})
-
-        self.build(capture, analyze)
-        self.assertEqual(analyzed, [])
-        record = self.ledger.get_delegation(self.task_id)
-        self.assertEqual(record["status"], "unobserved")
-        self.assertEqual(record["error"], "MONITOR_UNAVAILABLE")
-        self.assertNotIn("hidden", record["last_observation"])
+    def test_absent_kill_probe_is_a_no_op(self):
+        run = RecordingRun()
+        self.monitor(run, kill_active=None).start()
+        self.wait_for_done()
         self.assertEqual(
-            [line for line in self.progress if "Observation unavailable" in line],
-            ["Qoder: Observation unavailable (1/3).",
-             "Qoder: Observation unavailable (2/3)."])
+            self.ledger.get_delegation(self.task_id)["status"], "completed")
 
-    def test_weak_evidence_does_not_inflate_the_failure_counter(self):
-        # F4: continuing after weak evidence is intended, so that branch must not
-        # spend the consecutive-failure budget. Before the fix the weak DONE left
-        # failures=1 and two later misses tripped MONITOR_UNAVAILABLE early.
-        responses = iter([
-            json.dumps({"status": "DONE", "evidence": "still editing files"}),
-            RuntimeError("vision unavailable"),
-            RuntimeError("vision unavailable"),
-            json.dumps({"status": "DONE", "evidence": "tests passed"}),
-        ])
+    def test_the_run_receives_the_monitors_wrapped_probe(self):
+        # The runner polls the monitor's wrapper, so an unreadable probe reads as
+        # latched inside the run too. The pre-check would end the run first, so
+        # the wrapper is exercised directly here.
+        monitor = self.monitor(RecordingRun(), kill_active=lambda: False)
+        self.assertFalse(monitor._kill_switch_is_active())
 
-        def analyze(path, question):
-            value = next(responses)
-            if isinstance(value, Exception):
-                raise value
-            return value
+        def boom():
+            raise RuntimeError("probe unavailable")
 
-        def capture():
-            return temp_capture()
+        monitor.kill_active = boom
+        self.assertTrue(monitor._kill_switch_is_active())
 
-        self.build(capture, analyze)
-        self.assertEqual(self.ledger.get_delegation(self.task_id)["status"],
-                         "completed")
-        with self.assertRaises(StopIteration):
-            next(responses)
-        self.assertEqual(
-            [line for line in self.progress if "Observation unavailable" in line],
-            ["Qoder: Observation unavailable (1/3).",
-             "Qoder: Observation unavailable (2/3)."])
-
-    def test_duration_limit_marks_unobserved(self):
-        with mock.patch.object(qm, "MAX_DURATION_SECONDS", 1), \
-                mock.patch.object(qm, "POLL_INTERVAL_SECONDS", 2):
-            monitor = qm.QoderMonitor(
-                self.ledger, self.task_id, "tests", self.stop,
-                lambda: (_ for _ in ()).throw(AssertionError("limit first")),
-                lambda *_: "", self.progress.append,
-                wait=self.clock.wait, monotonic=self.clock.monotonic)
-            monitor.start()
-            monitor.join(timeout=2)
-        record = self.ledger.get_delegation(self.task_id)
-        self.assertEqual(record["status"], "unobserved")
-        self.assertEqual(record["error"], "MONITOR_LIMIT_REACHED")
-
-    def test_observation_limit_marks_unobserved(self):
-        with mock.patch.object(qm, "MAX_OBSERVATIONS", 1):
-            self.run_monitor([
-                json.dumps({"status": "RUNNING", "evidence": "working"}),
-            ])
-        record = self.ledger.get_delegation(self.task_id)
-        self.assertEqual(record["status"], "unobserved")
-        self.assertEqual(record["error"], "MONITOR_LIMIT_REACHED")
-
-    # -- guard, callbacks, redaction, bounds -------------------------------
-
-    def test_guard_released_once_on_terminal_completion(self):
-        released = []
-        def capture():
-            handle, name = tempfile.mkstemp(suffix=".png")
-            os.close(handle)
-            path = Path(name)
-            self.paths.append(path)
-            return str(path)
-
-        def analyze(path, question):
-            return json.dumps({"status": "DONE", "evidence": "tests passed"})
-
-        monitor = qm.QoderMonitor(
-            self.ledger, self.task_id, "Run parser tests", self.stop,
-            capture, analyze, self.progress.append,
-            release_guard=lambda: released.append(True),
-            wait=self.clock.wait, monotonic=self.clock.monotonic)
-        monitor.start()
-        monitor.join(timeout=2)
-        self.assertEqual(released, [True])
-        self.assertEqual(self.ledger.get_delegation(self.task_id)["status"],
-                         "completed")
-
-    def test_progress_callback_failure_does_not_kill_the_loop(self):
-        def progress(line):
-            raise RuntimeError("ui gone")
-        self.run_monitor([
-            json.dumps({"status": "RUNNING", "evidence": "still going"}),
-            json.dumps({"status": "DONE", "evidence": "tests passed"}),
-        ], progress=progress)
-        self.assertEqual(self.ledger.get_delegation(self.task_id)["status"],
-                         "completed")
+    # -- redaction and progress robustness ---------------------------------
 
     def test_progress_and_ledger_observation_are_redacted_and_bounded(self):
         secret = "sk-" + "a" * 24
-        self.run_monitor([
-            json.dumps({"status": "RUNNING", "evidence": secret + " " + "x" * 700}),
-            json.dumps({"status": "DONE", "evidence": "tests passed"}),
-        ])
+        run = RecordingRun(result=outcome(
+            diff_stat=secret + " " + "x" * 700, status="completed"))
+        self.monitor(run).start()
+        self.wait_for_done()
         stored = self.ledger.get_delegation(self.task_id)["last_observation"]
         self.assertLessEqual(len(stored), qm.MAX_OBSERVATION_CHARS)
         self.assertNotIn(secret, stored)
         self.assertTrue(all(secret not in line for line in self.progress))
-        self.assertTrue(all(len(line) <= qm.MAX_OBSERVATION_CHARS + 8
+        self.assertTrue(all(len(line) <= qm.MAX_OBSERVATION_CHARS + len("Qoder: ")
                             for line in self.progress))
 
+    def test_progress_callback_failure_does_not_strand_the_guard(self):
+        def progress(line):
+            raise RuntimeError("ui gone")
 
-class QoderMonitorHelperTests(unittest.TestCase):
+        run = RecordingRun()
+        self.monitor(run, progress=progress).start()
+        self.wait_for_done()
+        self.assertEqual(self.released, ["released"])
+        self.assertEqual(
+            self.ledger.get_delegation(self.task_id)["status"], "completed")
+
+    def test_a_running_beat_the_ledger_refuses_does_not_stop_the_verdict(self):
+        calls = []
+        original = self.ledger.update_delegation
+
+        def refuse(task_id, status, observation, error=None):
+            calls.append(status)
+            raise ValueError("refused")
+
+        self.addCleanup(setattr, self.ledger, "update_delegation", original)
+        with _replace_method(self.ledger, "update_delegation", refuse):
+            run = RecordingRun()
+            self.monitor(run).start()
+            self.wait_for_done()
+        self.assertEqual(calls, ["running"])
+        self.assertEqual(
+            self.ledger.get_delegation(self.task_id)["status"], "completed")
+
+    def test_join_and_is_alive_report_the_thread(self):
+        run = BlockedRun()
+        monitor = self.monitor(run)
+        monitor.start()
+        self.assertTrue(run.entered.wait(5))
+        self.assertTrue(monitor.is_alive())
+        monitor.join(timeout=0.05)
+        self.assertTrue(monitor.is_alive())
+        monitor.stop()
+        monitor.join(timeout=5)
+        self.assertFalse(monitor.is_alive())
+
+
+class SupervisorHelperTests(unittest.TestCase):
+    def test_the_context_is_a_frozen_value_object(self):
+        import dataclasses
+        context = qm.SupervisorContext(
+            stop_event=threading.Event(), kill_active=lambda: False,
+            report=lambda text: None, timeout=qm.MAX_DURATION_SECONDS)
+        self.assertTrue(dataclasses.is_dataclass(context))
+        self.assertEqual(
+            [field.name for field in dataclasses.fields(context)],
+            ["stop_event", "kill_active", "report", "timeout"])
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            context.timeout = 1
+
+    def test_failure_code_precedence(self):
+        auth = qr.RunOutcome(status="failed", changed_files=(),
+                             failure_reason=qr.NOT_AUTHENTICATED)
+        empty = qr.RunOutcome(status="failed", changed_files=())
+        broken = qr.RunOutcome(status="failed", changed_files=("a.py",),
+                               verify_exit=3)
+        quiet = qr.RunOutcome(status="failed", changed_files=("a.py",),
+                              verify_exit=0)
+        self.assertEqual(qm._failure_code(auth), qd_cli_unauthenticated())
+        self.assertEqual(qm._failure_code(empty), "NOTHING_CHANGED")
+        self.assertEqual(qm._failure_code(broken), "VERIFY_FAILED")
+        self.assertIsNone(qm._failure_code(quiet))
+
+    def test_the_kept_constants_survive(self):
+        self.assertEqual(qm.MAX_DURATION_SECONDS, 1800)
+        self.assertEqual(qm.MAX_OBSERVATION_CHARS, 500)
+        self.assertEqual(qm.KILL_POLL_SECONDS, 1.0)
+        self.assertEqual(qm.MONITOR_ERROR, "MONITOR_UNAVAILABLE")
+        self.assertEqual(qm.SPAWN_ERROR_CODE, qr.SPAWN_FAILED)
+        self.assertEqual(qm.STOP_CANCELLED,
+                         "MONITORING_CANCELLED_QODER_MAY_CONTINUE")
+        self.assertEqual(qm.KILL_SWITCH_CANCELLED,
+                         "MONITORING_CANCELLED_BY_KILL_SWITCH")
+
+    def test_the_capture_and_vision_surface_is_gone(self):
+        for name in ("POLL_INTERVAL_SECONDS", "MAX_OBSERVATIONS",
+                     "MAX_CONSECUTIVE_FAILURES", "parse_observation",
+                     "_goal_terms", "_done_evidence_is_valid",
+                     "_failed_evidence_is_valid", "_is_negated",
+                     "_SUCCESS_MARKERS", "_FAILURE_SIGNAL_RE",
+                     "_NEGATION_WORDS", "_STOP_WORDS", "_CLAUSE_BREAK_RE"):
+            self.assertFalse(hasattr(qm, name), name)
+        parameters = list(
+            inspect.signature(qm.QoderMonitor.__init__).parameters)
+        for name in ("capture", "analyze", "wait"):
+            self.assertNotIn(name, parameters)
+        self.assertEqual(parameters, [
+            "self", "ledger", "task_id", "goal", "stop_event", "run",
+            "progress", "release_guard", "kill_active", "monotonic"])
+
     def test_redact_text_masks_common_secret_shapes(self):
         for secret in ("sk-" + "b" * 24, "ghp_" + "c" * 30,
                        "AIza" + "d" * 34, "e" * 40):
@@ -503,60 +542,9 @@ class QoderMonitorHelperTests(unittest.TestCase):
         self.assertEqual(len(qm.bounded_observation(long_text)),
                          qm.MAX_OBSERVATION_CHARS)
 
-    def test_parse_observation_accepts_documented_shape_only(self):
-        parsed = qm.parse_observation(
-            '{"status": "RUNNING", "evidence": "still working"}')
-        self.assertEqual(parsed, {"status": "RUNNING", "evidence": "still working"})
-        for raw in (
-                "not json",
-                "ERROR: vision failed",
-                '{"status": "DONE"}',
-                '{"status": "MAYBE", "evidence": "x"}',
-                '{"status": "DONE", "evidence": 1}',
-                '{"status": "DONE", "evidence": "x", "extra": "y"}',
-                '["DONE", "x"]'):
-            with self.assertRaises(ValueError):
-                qm.parse_observation(raw)
 
-    def test_done_evidence_requires_marker_or_every_goal_term(self):
-        goal = "Run parser tests"
-        self.assertFalse(qm._done_evidence_is_valid(goal, "still editing files"))
-        self.assertFalse(qm._done_evidence_is_valid(goal, ""))
-        self.assertTrue(qm._done_evidence_is_valid(goal, "all tests passed"))
-        self.assertTrue(qm._done_evidence_is_valid(goal, "build successful"))
-        self.assertTrue(qm._done_evidence_is_valid(
-            goal, "parser tests run finished and green"))
-
-    def test_failed_evidence_requires_explicit_failure_signal(self):
-        for evidence in (
-                '"AssertionError: parser broke"',
-                "AssertionError: parser broke",
-                "tests failed",
-                "build failure",
-                "error: ENOENT no such file",
-                "exception: bad config",
-                "Traceback (most recent call last): ...",
-                "3 failures in parser tests"):
-            self.assertTrue(qm._failed_evidence_is_valid(evidence), evidence)
-
-    def test_failed_evidence_rejects_negated_success_and_mere_quotes(self):
-        for evidence in (
-                "",
-                "   ",
-                "all tests passed, no exception raised",
-                "no errors reported",
-                "no error",
-                "without error",
-                "0 failures",
-                "zero failures",
-                "no failures observed",
-                'Qoder said "done"',
-                "maybe broken"):
-            self.assertFalse(qm._failed_evidence_is_valid(evidence), evidence)
-        self.assertTrue(qm._failed_evidence_is_valid(
-            "no error in setup but tests failed"))
-        self.assertTrue(qm._failed_evidence_is_valid(
-            "no exception was expected; failure occurred"))
+for _name in ("fresh_ledger", "wait_for_done", "wait_for"):
+    setattr(SupervisorTests, _name, globals()[_name])
 
 
 if __name__ == "__main__":

@@ -31,6 +31,10 @@ import tool_registry
 
 MAX_PROMPT_TOKENS = 7800  # chars / 4 estimate, with headroom over the measured baseline
 
+root = Path(__file__).resolve().parent.parent
+
+MANUAL_BASELINE_CHARS = 40_865   # measured 2026-12-02, skills/core_tools/SKILL.md
+
 
 def write_skill(root, name, description, body):
     directory = Path(root) / name
@@ -360,6 +364,30 @@ class SkillIntegrationTests(unittest.TestCase):
 
             agent.reload_skills()
             self.assertNotIn("local:temp-skill", agent.get_skill_catalog())
+
+
+class ManualNoGrowthTests(unittest.TestCase):
+    def test_core_tools_manual_does_not_grow(self):
+        text = (Path(root) / "skills" / "core_tools" / "SKILL.md").read_text(
+            encoding="utf-8")
+        self.assertLessEqual(
+            len(text), MANUAL_BASELINE_CHARS,
+            f"manual is {len(text)} chars; baseline {MANUAL_BASELINE_CHARS}")
+
+    def test_deleted_tool_is_not_advertised(self):
+        manual = agent.load_skill_tool("core_tools")
+        self.assertNotIn("delegate_to_qoder", manual)
+        self.assertNotIn("Ctrl+L", manual)
+        self.assertNotIn("take a screenshot of Qoder", manual)
+
+    def test_headless_contract_is_documented(self):
+        manual = agent.load_skill_tool("core_tools")
+        self.assertIn("delegate_task", manual)
+        self.assertIn("verify_cmd", manual)
+        self.assertIn("bypass_permissions", manual)
+
+    def test_the_second_qoder_manual_is_gone(self):
+        self.assertFalse((Path(root) / "skills" / "qoder_delegate").exists())
 
 
 class StremioSkillContentTests(unittest.TestCase):

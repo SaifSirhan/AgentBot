@@ -19,8 +19,6 @@ from tool_registry import call_action
 # (a file read, a screen dump) would be re-sent on every remaining step.
 MAX_TOOL_MESSAGE_CHARS = 6000
 
-DELEGATE_TO_QODER = "delegate_to_qoder"
-
 _ACTION_LINE = re.compile(r"^Action: (?P<tool>[a-z][a-z0-9_]*)\((?P<input>.*)\) -> Result: (?P<result>.*)$",
                           re.DOTALL)
 _DONE_LINE = "Done: "
@@ -36,17 +34,6 @@ def _string_input_schema(description: str) -> dict:
         "required": ["input"],
         "additionalProperties": False,
     }
-
-
-_DELEGATE_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "prompt": {"type": "string", "description": "What to build"},
-        "goal": {"type": "string", "description": "What proves it is done"},
-    },
-    "required": ["prompt"],
-    "additionalProperties": False,
-}
 
 
 def _strict(schema: dict) -> dict:
@@ -85,9 +72,7 @@ def build_specs(names: Iterable[str], registry: Any = None,
     specs = []
     for name in sorted(set(names or ())):
         spec = registry.get(name) if registry is not None else None
-        if name == DELEGATE_TO_QODER:
-            parameters, description = _DELEGATE_SCHEMA, None
-        elif spec is not None and getattr(spec, "input_schema", None):
+        if spec is not None and getattr(spec, "input_schema", None):
             parameters, description = _strict(spec.input_schema), spec.description
         else:
             parameters, description = None, None
@@ -156,11 +141,7 @@ def actions_from_tool_calls(message: dict, *, valid_names: Iterable[str],
             errors.append(f"ERROR: {name} got {type(args).__name__} arguments.")
             continue
 
-        if name == DELEGATE_TO_QODER:
-            actions.append({"tool": name,
-                            "input": str(args.get("prompt", "")),
-                            "goal": str(args.get("goal", ""))})
-        elif name in envelopes:
+        if name in envelopes:
             if alias_action and not str(args.get("action") or "").strip():
                 # The retired name already chose the action; arguments cannot
                 # override it, which is the same precedence the dispatcher uses.

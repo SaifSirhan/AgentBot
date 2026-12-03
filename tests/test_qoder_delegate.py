@@ -1,13 +1,19 @@
-"""Unit tests for guarded Qoder delegation.
+"""Unit tests for the headless Qoder delegation contract.
 
-No real screen capture, mouse movement, keyboard input, or clipboard access
-occurs.
-Run: python -m pytest tests/test_qoder_delegate.py -v
+Slice 4 retired the IDE route, so there is no screen capture, mouse movement,
+keyboard input or clipboard access left in this path to fake. What is tested
+here is the tool surface: the ``delegate_task`` input contract, the delegation
+guard, the registration/routing facts, and the plumbing that carries
+``verify_cmd`` to ``qoder_runner``. ``qr.run_task`` is patched wherever the run
+closure is driven, so ``qodercli`` is never spawned.
+Run: python -m unittest tests.test_qoder_delegate -v
 Or:  python tests/test_qoder_delegate.py
 """
+import inspect
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -18,323 +24,72 @@ os.environ.setdefault(
     "AGENTBOT_MOOD_FILE",
     os.path.join(tempfile.gettempdir(), "agentbot_test_mood.json"))
 
+import agent
+import autonomous_loop as autonomous_engine
 import qoder_delegate as qd
+import qoder_monitor as qm
+import qoder_runner as qr
+import task_ledger
+from tool_registry import InputValidationError
 
-PROMPT = "Build a todo app with SQLite"
-GOAL = "Server running"
-WINDOW = qd.QoderWindow(
-    hwnd=123, title="project - Qoder IDE", process="Qoder IDE.exe",
-    left=0, top=0, width=1200, height=800)
-
-
-class FakeClipboard:
-    def __init__(self, initial="previous clipboard"):
-        self.value = initial
-        self.copies = []
-        self.fail_first_copy = False
-        self.fail_restore = False
-
-    def paste(self):
-        return self.value
-
-    def copy(self, text):
-        if self.fail_first_copy and not self.copies:
-            raise RuntimeError("clipboard is locked")
-        if self.fail_restore and self.copies:
-            raise RuntimeError("clipboard restore failed")
-        self.copies.append(text)
-        self.value = text
+root = Path(__file__).resolve().parent.parent
+PIN = "340ff99d1c7b4e0a9f6e2d5c8b1a0f3e6d9c2b5a"
+CLI_PATH = "C:/test/qodercli.exe"
 
 
-class FakeKeyboard:
-    def __init__(self):
-        self.events = []
-        self.fail_on = None
-        self.on_hotkey = None
+class TaskDelegationGuardTests(unittest.TestCase):
+    """The surviving half of the old ``QoderDelegateTests`` safety coverage.
 
-    def hotkey(self, *keys):
-        self.events.append(("hotkey", keys))
-        if self.on_hotkey is not None:
-            self.on_hotkey(keys)
-        if self.fail_on == "hotkey":
-            raise RuntimeError("keyboard unavailable")
+    Step 6 deleted the IDE route, so every case that drove
+    ``qd.delegate_to_qoder`` — window discovery, focus retries, clipboard
+    save/restore, keyboard hotkeys, the ``mss`` crop — deleted with it: there is
+    no keystroke or pixel left to mis-order. What that class existed to prove and
+    what still exists is the *single-active-delegation* refusal, so it is
+    retargeted here onto the surviving guard instead of being dropped.
+    """
 
-    def press(self, key):
-        self.events.append(("press", key))
-        if self.fail_on == "press":
-            raise RuntimeError("keyboard unavailable")
-
-
-class FakeOS:
-    def __init__(self):
-        self.foreground = WINDOW.hwnd
-        self.kill = False
-        self.activate_works = True
-        self.calls = []
-
-    def ensure_kill_switch(self):
-        self.calls.append(("ensure",))
-
-    def kill_switch_active(self):
-        return self.kill
-
-    def foreground_window(self):
-        self.calls.append(("foreground",))
-        return self.foreground
-
-    def activate_window(self, hwnd, maximize=False):
-        self.calls.append(("activate", hwnd))
-        if self.activate_works:
-            self.foreground = hwnd
-            return True
-        return False
-
-
-class QoderDelegateTests(unittest.TestCase):
     def setUp(self):
-        self.os = FakeOS()
-        self.clipboard = FakeClipboard()
-        self.keyboard = FakeKeyboard()
+        self.addCleanup(self._clear_guard)
+        self._clear_guard()
 
-    def run_delegate(self, **overrides):
-        options = dict(
-            os_module=self.os,
-            find_windows=lambda: [WINDOW],
-            clipboard=self.clipboard,
-            keyboard=self.keyboard,
-            sleep=lambda seconds: None,
-        )
-        options.update(overrides)
-        return qd.delegate_to_qoder(PROMPT, GOAL, **options)
-
-    # ------------------------------------------------------------------
-    # Success path
-    # ------------------------------------------------------------------
-    def test_success_returns_exact_message_and_submits_prompt(self):
-        result = self.run_delegate()
-        self.assertEqual(result, qd.SUCCESS_MESSAGE)
-        self.assertEqual(self.clipboard.copies, [PROMPT, "previous clipboard"])
-        self.assertEqual(
-            self.keyboard.events,
-            [
-                ("hotkey", ("ctrl", "l")),
-                ("hotkey", ("ctrl", "v")),
-                ("press", "enter"),
-            ],
-        )
-
-    def test_multiline_prompt_is_preserved_and_goal_is_not_pasted(self):
-        prompt = "Build a server\nwith SQLite\nand a health endpoint"
-        result = qd.delegate_to_qoder(
-            prompt, "Build successful",
-            os_module=self.os, find_windows=lambda: [WINDOW],
-            clipboard=self.clipboard, keyboard=self.keyboard,
-            sleep=lambda _: None)
-        self.assertEqual(result, qd.SUCCESS_MESSAGE)
-        self.assertEqual(self.clipboard.copies[0], prompt)
-        self.assertNotIn("Build successful", self.clipboard.copies)
-
-    # ------------------------------------------------------------------
-    # Validation and discovery
-    # ------------------------------------------------------------------
-    def test_prompt_and_goal_validation(self):
-        with self.assertRaisesRegex(qd.DelegateError, "needs a prompt"):
-            qd._validate("   ", GOAL)
-        with self.assertRaisesRegex(qd.DelegateError, "prompt is too long"):
-            qd._validate("x" * (qd.MAX_PROMPT_CHARS + 1), GOAL)
-        with self.assertRaisesRegex(qd.DelegateError, "goal is too long"):
-            qd._validate("prompt", "g" * (qd.MAX_GOAL_CHARS + 1))
-        with self.assertRaisesRegex(qd.DelegateError, "NUL"):
-            qd._validate("prompt\x00", GOAL)
-        with self.assertRaisesRegex(qd.DelegateError, "goal must be a string"):
-            qd._validate("prompt", 5)
-        self.assertEqual(qd._validate("prompt", ""),
-                         ("prompt", qd.DEFAULT_GOAL))
-        self.assertEqual(qd._validate("prompt", None),
-                         ("prompt", qd.DEFAULT_GOAL))
-
-    def test_raw_tool_keeps_the_legacy_4000_prompt_and_500_goal_limits(self):
-        result = qd.delegate_to_qoder(
-            "x" * (qd.MAX_PROMPT_CHARS + 1), GOAL, os_module=self.os,
-            find_windows=lambda: [WINDOW], clipboard=self.clipboard,
-            keyboard=self.keyboard, sleep=lambda _: None)
-        self.assertTrue(result.startswith("ERROR: prompt is too long"), result)
-
-        result = qd.delegate_to_qoder(
-            PROMPT, "g" * (qd.MAX_GOAL_CHARS + 1), os_module=self.os,
-            find_windows=lambda: [WINDOW], clipboard=self.clipboard,
-            keyboard=self.keyboard, sleep=lambda _: None)
-        self.assertTrue(result.startswith("ERROR: goal is too long"), result)
-
-        self.assertEqual(self.clipboard.copies, [])
-        self.assertEqual(self.keyboard.events, [])
-
-    def test_task_validation_allows_more_than_the_raw_prompt_limit(self):
-        prompt = "x" * 5_000
-        self.assertEqual(qd.MAX_PROMPT_CHARS, 4_000)
-        self.assertEqual(qd.MAX_GOAL_CHARS, 500)
-        self.assertEqual(qd.TASK_MAX_PROMPT_CHARS, 6_000)
-        self.assertEqual(qd.TASK_MAX_GOAL_CHARS, 4_000)
-        result = qd.delegate_to_qoder(
-            prompt, GOAL, os_module=self.os, find_windows=lambda: [WINDOW],
-            clipboard=self.clipboard, keyboard=self.keyboard,
-            sleep=lambda _: None)
-        self.assertTrue(result.startswith("ERROR: prompt is too long"), result)
-        self.assertEqual(qd._validate_task_prompt(prompt, "goal"), (prompt, "goal"))
-
-    def test_invalid_prompt_never_touches_clipboard_or_keyboard(self):
-        result = qd.delegate_to_qoder(
-            "   ", GOAL, os_module=self.os,
-            find_windows=lambda: [WINDOW], clipboard=self.clipboard,
-            keyboard=self.keyboard, sleep=lambda _: None)
-        self.assertTrue(result.startswith("ERROR:"))
-        self.assertEqual(self.clipboard.copies, [])
-        self.assertEqual(self.keyboard.events, [])
-
-    def test_no_verified_qoder_window_aborts_without_input(self):
-        result = self.run_delegate(find_windows=lambda: [])
-        self.assertTrue(result.startswith("ERROR: no verified Qoder IDE"))
-        self.assertEqual(self.clipboard.copies, [])
-        self.assertEqual(self.keyboard.events, [])
-
-    def test_find_windows_requires_the_qoder_process(self):
-        class FakeNative:
-            def __init__(self, title, hwnd, width, height):
-                self.title = title
-                self._hWnd = hwnd
-                self.left = 0
-                self.top = 0
-                self.width = width
-                self.height = height
-
-        fake_gw = mock.Mock()
-        fake_gw.getAllWindows.return_value = [
-            FakeNative("AgentBot - Qoder", 10, 800, 600),
-            FakeNative("Qoder docs - Chrome", 11, 1200, 900),
-            FakeNative("Qoder", 12, 400, 300),
-        ]
-        processes = {10: "Qoder.exe", 11: "chrome.exe", 12: "Qoder.exe"}
-        with mock.patch.object(qd, "_load_pygetwindow", return_value=fake_gw), \
-                mock.patch.object(qd, "_window_pid", side_effect=lambda h: h), \
-                mock.patch.object(qd, "_process_name",
-                                  side_effect=lambda pid: processes[pid]):
-            windows = qd.find_qoder_windows()
-
-        self.assertEqual([window.hwnd for window in windows], [10, 12])
-
-    def test_explicit_qoder_ide_window_wins_over_plain_qoder(self):
-        class FakeNative:
-            def __init__(self, title, hwnd, width, height):
-                self.title = title
-                self._hWnd = hwnd
-                self.left = 0
-                self.top = 0
-                self.width = width
-                self.height = height
-
-        fake_gw = mock.Mock()
-        fake_gw.getAllWindows.return_value = [
-            FakeNative("Qoder", 10, 1600, 1000),
-            FakeNative("project - Qoder IDE", 11, 800, 600),
-        ]
-        processes = {10: "Qoder.exe", 11: "Qoder IDE.exe"}
-        with mock.patch.object(qd, "_load_pygetwindow", return_value=fake_gw), \
-                mock.patch.object(qd, "_window_pid", side_effect=lambda h: h), \
-                mock.patch.object(qd, "_process_name",
-                                  side_effect=lambda pid: processes[pid]):
-            windows = qd.find_qoder_windows()
-
-        self.assertEqual([window.hwnd for window in windows], [11, 10])
-
-    # ------------------------------------------------------------------
-    # Safety gates
-    # ------------------------------------------------------------------
-    def test_focus_retries_after_transient_foreground_error(self):
-        state = {"calls": 0}
-
-        def foreground():
-            state["calls"] += 1
-            if state["calls"] == 1:
-                raise RuntimeError("transient foreground query failure")
-            return WINDOW.hwnd
-
-        self.os.foreground_window = foreground
-        result = self.run_delegate()
-        self.assertEqual(result, qd.SUCCESS_MESSAGE)
-
-    def test_focus_failure_aborts_before_clipboard_or_keyboard(self):
-        self.os.foreground = 999
-        self.os.activate_works = False
-        result = self.run_delegate()
-        self.assertIn("could not bring Qoder IDE to the foreground", result)
-        self.assertEqual(self.clipboard.copies, [])
-        self.assertEqual(self.keyboard.events, [])
-
-    def test_kill_switch_blocks_before_any_input(self):
-        self.os.kill = True
-        result = self.run_delegate()
-        self.assertTrue(result.startswith("ABORTED: kill switch"))
-        self.assertEqual(self.clipboard.copies, [])
-        self.assertEqual(self.keyboard.events, [])
-
-    def test_kill_switch_after_chat_hotkey_stops_before_paste(self):
-        def latch(_keys):
-            self.os.kill = True
-
-        self.keyboard.on_hotkey = latch
-        result = self.run_delegate()
-        self.assertTrue(result.startswith("ABORTED: kill switch"))
-        self.assertEqual(
-            self.keyboard.events, [("hotkey", ("ctrl", "l"))])
-        self.assertEqual(self.clipboard.value, "previous clipboard")
-
-    def test_focus_loss_after_paste_reports_unsent_prompt(self):
-        def move_focus(keys):
-            if keys == ("ctrl", "v"):
-                self.os.foreground = 999
-
-        self.keyboard.on_hotkey = move_focus
-        result = self.run_delegate()
-        self.assertIn("was not sent", result)
-        self.assertEqual(
-            self.keyboard.events,
-            [("hotkey", ("ctrl", "l")), ("hotkey", ("ctrl", "v"))])
-        self.assertEqual(self.clipboard.value, "previous clipboard")
-
-    def test_clipboard_copy_failure_stops_before_keyboard(self):
-        self.clipboard.fail_first_copy = True
-        result = self.run_delegate()
-        self.assertTrue(result.startswith(
-            "ERROR: could not copy the prompt"))
-        self.assertEqual(self.keyboard.events, [])
-
-    def test_clipboard_restore_failure_does_not_mask_success(self):
-        self.clipboard.fail_restore = True
-        result = self.run_delegate()
-        self.assertEqual(result, qd.SUCCESS_MESSAGE)
-        self.assertEqual(self.clipboard.copies, [PROMPT])
-
-    def test_keyboard_failure_is_reported_and_clipboard_restored(self):
-        self.keyboard.fail_on = "hotkey"
-        result = self.run_delegate()
-        self.assertTrue(result.startswith("ERROR: keyboard input failed"))
-        self.assertEqual(self.clipboard.value, "previous clipboard")
+    @staticmethod
+    def _clear_guard():
+        with qd._task_guard_lock:
+            qd._task_delegation_active = False
+            qd._task_guard_generation += 1
 
     def test_second_delegation_is_refused_while_one_is_running(self):
-        self.assertTrue(qd._delegate_lock.acquire(blocking=False))
-        try:
-            result = self.run_delegate()
-        finally:
-            qd._delegate_lock.release()
-        self.assertIn("already running", result)
-        self.assertEqual(self.clipboard.copies, [])
-        self.assertEqual(self.keyboard.events, [])
+        # Was: while the guard was held, ``delegate_to_qoder`` returned an
+        # "already running" string before touching the clipboard or keyboard.
+        # Headless, the guard is claimed by ``begin_task_delegation``, which
+        # raises rather than returning, and there is no clipboard/keyboard to
+        # stay clean. The refusal itself is the surviving property.
+        release = qd.begin_task_delegation()
+        with self.assertRaisesRegex(qd.DelegateError, "already active"):
+            qd.begin_task_delegation()
+        self.assertTrue(qd._task_delegation_is_active())
+        release()
+
+    def test_delegation_can_be_claimed_again_after_release(self):
+        release = qd.begin_task_delegation()
+        release()
+        self.assertFalse(qd._task_delegation_is_active())
+        again = qd.begin_task_delegation()
+        self.addCleanup(again)
+        self.assertTrue(qd._task_delegation_is_active())
 
 
-class QoderToolRegistrationTests(unittest.TestCase):
+class DelegateTaskRegistrationTests(unittest.TestCase):
+    """Registration, routing and manual-surface facts for ``delegate_task``.
+
+    Retargeted from ``QoderToolRegistrationTests``, which asserted the same
+    properties for ``delegate_to_qoder``. The ``prompt``/``goal`` aliasing cases
+    retired with the raw two-argument signature: ``delegate_task`` takes one
+    object, and object-input preservation is owned by
+    ``tests/test_task_tools.QoderDelegationToolTests``.
+    """
+
     def setUp(self):
-        import agent
-        self.agent = agent
         agent._clear_turn_route()
         self.addCleanup(agent._clear_turn_route)
         patcher = mock.patch.object(agent, "note_tool_result")
@@ -342,90 +97,251 @@ class QoderToolRegistrationTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_tool_is_registered_and_not_group_safe(self):
-        agent = self.agent
-        self.assertIn("delegate_to_qoder", agent.VALID_TOOLS)
-        self.assertNotIn("delegate_to_qoder", agent.SAFE_GROUP_TOOLS)
-        self.assertIn("delegate_to_qoder", agent.TOOL_DESCRIPTIONS)
-        manual = agent.load_skill_tool("core_tools")
-        self.assertEqual(manual.count("delegate_to_qoder(prompt, goal)"), 1)
-
-    def test_execute_tool_dispatches_prompt_and_goal(self):
-        with mock.patch.object(self.agent, "delegate_to_qoder",
-                               return_value="DELEGATED") as delegate:
-            result = self.agent.execute_tool({
-                "tool": "delegate_to_qoder",
-                "input": "a todo app",
-                "goal": "Server running",
-            })
-        self.assertEqual(result, "DELEGATED")
-        delegate.assert_called_once_with("a todo app", "Server running")
-
-    def test_execute_tool_accepts_prompt_key(self):
-        with mock.patch.object(self.agent, "delegate_to_qoder",
-                               return_value="DELEGATED") as delegate:
-            result = self.agent.execute_tool({
-                "tool": "delegate_to_qoder",
-                "prompt": "a todo app",
-                "goal": "Server running",
-            })
-        self.assertEqual(result, "DELEGATED")
-        delegate.assert_called_once_with("a todo app", "Server running")
-
-    def test_group_mode_blocks_delegation(self):
-        with mock.patch.object(self.agent, "GROUP_MODE", True):
-            result = self.agent.execute_tool({
-                "tool": "delegate_to_qoder",
-                "input": "a todo app",
-                "goal": "Server running",
-            })
-        self.assertIn("disabled in group chats", result)
-
-    def test_parse_action_preserves_the_goal(self):
-        action, error = self.agent.parse_action(
-            '{"tool":"delegate_to_qoder","input":"Build X",'
-            '"goal":"Server running"}')
-        self.assertIsNone(error)
-        self.assertEqual(action["goal"], "Server running")
-
-    def test_parse_action_accepts_prompt_key(self):
-        action, error = self.agent.parse_action(
-            '{"tool":"delegate_to_qoder","prompt":"Build X",'
-            '"goal":"Server running"}')
-        self.assertIsNone(error)
-        self.assertEqual(action["input"], "Build X")
-        self.assertEqual(action["goal"], "Server running")
-
-    def test_queued_delegate_action_aliases_prompt(self):
-        plan = (
-            '{"tool":"chat","input":"hi"}\n'
-            '{"tool":"delegate_to_qoder","prompt":"Build X","goal":"G"}')
-        action, error = self.agent.parse_action(plan)
-        self.assertIsNone(error)
-        queued = action["_queued_actions"][0]
-        self.assertEqual(queued["input"], "Build X")
-        self.assertEqual(queued["goal"], "G")
-
-    def test_autonomous_spec_exposes_prompt_and_goal(self):
-        spec = self.agent._autonomous_tool_spec("delegate_to_qoder")
-        self.assertIn('"prompt"', spec)
-        self.assertIn('"goal"', spec)
+        self.assertIn("delegate_task", agent.VALID_TOOLS)
+        self.assertNotIn("delegate_task", agent.SAFE_GROUP_TOOLS)
+        self.assertIn("delegate_task", agent.TOOL_DESCRIPTIONS)
+        self.assertIn("delegate_task", agent.OBJECT_INPUT_TOOLS)
 
     def test_router_selects_the_delegate_for_a_server_request(self):
-        _, selected = self.agent._route_prompt(
+        _, selected = agent._route_prompt(
             "build a complex website with a localhost server")
-        self.assertIn("delegate_to_qoder",
-                      {tool.name for tool in selected})
+        self.assertIn("delegate_task", {tool.name for tool in selected})
 
-    def test_skill_is_discovered_and_loadable(self):
+    def test_autonomous_spec_advertises_the_object_contract(self):
+        # The old case asserted '"prompt"' and '"goal"' in the spec text. The
+        # surviving contract names task_title/goal/verify_cmd, and the spec is
+        # rendered from the ToolSchema, so an assertion on "prompt" could only
+        # ever be an assertion on the deleted signature.
+        spec = agent._autonomous_tool_spec("delegate_task")
+        self.assertIn("delegate", spec.lower())
+        self.assertNotIn("delegate_to_qoder", spec)
+
+    def test_the_standalone_delegate_skill_is_not_discovered(self):
         skill_ids = {
             skill.skill_id
-            for skill in self.agent.get_skill_manager().list_skills()
+            for skill in agent.get_skill_manager().list_skills()
         }
-        self.assertIn("local:qoder_delegate", skill_ids)
-        content = self.agent.load_skill_tool("qoder_delegate")
-        self.assertIn("delegate_to_qoder(prompt, goal)", content)
-        self.assertIn("Ctrl+L", content)
-        self.assertIn("Do not try to write the code yourself", content)
+        self.assertNotIn("local:qoder_delegate", skill_ids)
+        # skills/qoder_delegate/SKILL.md is deleted by Task 9: it was a second
+        # manual documenting the removed Ctrl+L/Ctrl+V keystroke route, so
+        # leaving it would advertise a tool that no longer exists. Discovery is
+        # filesystem-driven, so its absence from the catalog is the proof.
+
+
+class DelegateTaskToolSpecTests(unittest.TestCase):
+    def test_verify_cmd_is_optional(self):
+        spec = agent.TOOL_REGISTRY.get("delegate_task")
+        props = spec.input_schema["properties"]
+        self.assertEqual(
+            set(props), {"task_title", "goal", "verify_cmd"})
+        self.assertEqual(spec.input_schema["required"], ["task_title", "goal"])
+        self.assertFalse(spec.input_schema["additionalProperties"])
+        self.assertEqual(props["goal"]["maxLength"], task_ledger.MAX_GOAL_CHARS)
+        self.assertEqual(props["verify_cmd"]["maxLength"],
+                         task_ledger.MAX_VERIFY_CMD_CHARS)
+        self.assertEqual(spec.effect_class, "system_control")
+        self.assertEqual(spec.timeout, 90)
+
+    def test_rejects_an_unknown_key(self):
+        spec = agent.TOOL_REGISTRY.get("delegate_task")
+        with self.assertRaises(InputValidationError):
+            spec.validate({"task_title": "x", "goal": "y", "mode": "fast"})
+
+    def test_rejects_an_overlong_verify_cmd(self):
+        spec = agent.TOOL_REGISTRY.get("delegate_task")
+        with self.assertRaises(InputValidationError):
+            spec.validate({"task_title": "x", "goal": "y",
+                           "verify_cmd": "z" * 501})
+
+
+class DelegateTaskDispatchTests(unittest.TestCase):
+    def test_handler_input_accepts_three_keys(self):
+        with mock.patch.object(agent, "_current_task_ledger") as ledger, \
+                mock.patch.object(agent, "_current_qoder_runtime",
+                                  return_value=None):
+            ledger.return_value = None
+            result = agent.delegate_task(
+                {"task_title": "Fix", "goal": "tests pass",
+                 "verify_cmd": "python -m unittest"})
+        self.assertEqual(result, "ERROR: Task ledger is unavailable.")
+
+    def test_handler_rejects_a_fourth_key(self):
+        self.assertEqual(
+            agent.delegate_task({"task_title": "a", "goal": "b",
+                                 "extra": "c"}),
+            "ERROR: delegate_task input must contain task_title, goal and an "
+            "optional verify_cmd.")
+
+    def test_handler_rejects_an_overlong_verify_cmd(self):
+        self.assertIn("verify_cmd", agent.delegate_task(
+            {"task_title": "a", "goal": "b", "verify_cmd": "z" * 600}))
+
+
+class VerifyCmdPlumbingTests(unittest.TestCase):
+    """The command must reach the runner, not just the approval card.
+
+    ``qoder_runner.decide_status`` answers ``unobserved`` for every non-empty
+    diff while ``verify_cmd`` is absent, so R1's ``completed`` row is
+    unreachable until ``delegate_task`` actually hands the command to
+    ``qr.run_task``. That makes this the one assertion the plumbing cannot be
+    trusted without. ``qr.run_task`` is patched, so no ``qodercli`` process is
+    ever spawned, and the monitor is a recorder that starts no thread.
+    """
+
+    class Recorder:
+        """Stands in for QoderMonitor with its exact signature."""
+
+        def __init__(self, ledger, task_id, goal, stop_event, run, progress,
+                     release_guard=None, *, kill_active=None, monotonic=None):
+            self.run = run
+            self.goal = goal
+            self.stop_event = stop_event
+            self.kill_active = kill_active
+            self.release_guard = release_guard
+            self.started = False
+
+        def start(self):
+            self.started = True
+
+    class Context:
+        """The SupervisorContext shape the monitor hands the run closure."""
+
+        def __init__(self, timeout):
+            self.stop_event = threading.Event()
+            self.kill_active = lambda: False
+            self.timeout = timeout
+            self.reports = []
+
+        def report(self, text):
+            self.reports.append(text)
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.ledger = task_ledger.TaskLedger(
+            Path(temporary.name) / "task_ledger.json")
+        self.task = self.ledger.add_task("Fix parser")
+        self.ledger.activate_task(self.task["id"])
+        self.approvals = []
+        self.monitors = []
+        agent._clear_turn_route()
+        agent._set_task_runtime(self.ledger, lambda: None)
+        self.addCleanup(agent._clear_turn_route)
+        self.addCleanup(agent._clear_task_runtime)
+        self.addCleanup(agent._clear_qoder_runtime)
+        self.addCleanup(self._clear_guard)
+        self._clear_guard()
+
+        class Runtime:
+            def request_approval(runtime, payload, timeout=60):
+                self.approvals.append((payload, timeout))
+                return True
+
+            def report_progress(runtime, text):
+                pass
+
+            def register_monitor(runtime, monitor):
+                self.monitors.append(monitor)
+
+        # `self` inside these methods is the outer test instance: the methods
+        # bind their first parameter as `runtime`, so the closure wins.
+        agent._set_qoder_runtime(Runtime())
+        for name, value in (("GROUP_MODE", False),
+                            ("note_tool_result", mock.Mock())):
+            patcher = mock.patch.object(agent, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def _clear_guard():
+        with qd._task_guard_lock:
+            qd._task_delegation_active = False
+            qd._task_guard_generation += 1
+
+    def _delegate(self, input_value):
+        target = qd.DelegationTarget(
+            workspace=Path("C:/workspace"), base_commit=PIN, cli_path=CLI_PATH)
+        context = self.Context(qm.MAX_DURATION_SECONDS)
+        with mock.patch.object(qd, "preflight_workspace",
+                               return_value=Path("C:/workspace")), \
+                mock.patch.object(qd, "preflight_delegation",
+                                  return_value=target), \
+                mock.patch.object(qd, "workspace_base_commit",
+                                  return_value=PIN), \
+                mock.patch.object(qm, "QoderMonitor", self.Recorder), \
+                mock.patch.object(qr, "run_task",
+                                  return_value="stubbed run") as run_task:
+            result = agent.delegate_task(input_value)
+            self.assertEqual(len(self.monitors), 1, result)
+            recorder = self.monitors[0]
+            # The recorder never starts the thread that would own the guard, so
+            # the test releases it.
+            self.addCleanup(recorder.release_guard)
+            recorder.run(context)
+        return result, dict(run_task.call_args.kwargs), context
+
+    def test_verify_cmd_reaches_the_runner_kwargs(self):
+        _result, kwargs, _context = self._delegate(
+            {"task_title": "Fix parser", "goal": "Run parser tests",
+             "verify_cmd": "python -m unittest"})
+        self.assertIn("verify_cmd", kwargs)
+        self.assertEqual(kwargs["verify_cmd"], "python -m unittest")
+
+    def test_the_prompt_asks_for_the_verification_it_will_run(self):
+        _result, kwargs, _context = self._delegate(
+            {"task_title": "Fix parser", "goal": "Run parser tests",
+             "verify_cmd": "python -m unittest"})
+        self.assertIn(
+            "Run this to prove the work and report its output: "
+            "python -m unittest", kwargs["task"])
+
+    def test_the_stream_reports_progress_to_the_monitor(self):
+        # Behavior, not identity: `context.report` is a bound method, so each
+        # attribute access makes a new object and `is` could never hold. What
+        # matters is that the sink handed to the runner is the monitor's own
+        # report, i.e. a stream line lands in the monitor's beat list.
+        _result, kwargs, context = self._delegate(
+            {"task_title": "Fix parser", "goal": "Run parser tests",
+             "verify_cmd": "python -m unittest"})
+        sink = kwargs["on_event"]
+        self.assertTrue(callable(sink))
+        sink("assistant turn")
+        self.assertEqual(context.reports, ["assistant turn"])
+
+    def test_an_omitted_verify_cmd_still_reaches_the_runner_as_none(self):
+        _result, kwargs, _context = self._delegate(
+            {"task_title": "Fix parser", "goal": "Run parser tests"})
+        self.assertIsNone(kwargs["verify_cmd"])
+        self.assertNotIn("Run this to prove", kwargs["task"])
+
+
+class DeletionSweepTests(unittest.TestCase):
+    def test_tool_is_gone_everywhere(self):
+        for module in ("agent", "prompt_catalog", "native_tools",
+                       "autonomous_loop", "goal_verification",
+                       "qoder_delegate"):
+            source = Path(root, f"{module}.py").read_text(encoding="utf-8")
+            self.assertNotIn("delegate_to_qoder", source, module)
+
+    def test_registry_has_no_delegate(self):
+        self.assertIsNone(agent.TOOL_REGISTRY.get("delegate_to_qoder"))
+        self.assertNotIn("delegate_to_qoder", agent.VALID_TOOLS)
+
+    def test_submission_and_capture_apis_are_gone(self):
+        for name in ("submit_task_prompt", "capture_workspace_window",
+                     "delegate_to_qoder", "resolve_qoder_executable",
+                     "find_qoder_windows", "find_workspace_window",
+                     "open_workspace_window"):
+            self.assertFalse(hasattr(qd, name), name)
+
+    def test_no_module_imports_mss_for_delegation(self):
+        source = Path(root, "qoder_delegate.py").read_text(encoding="utf-8")
+        self.assertNotIn("mss", source)
+
+    def test_autonomous_loop_no_longer_defaults_to_the_deleted_tool(self):
+        defaults = inspect.signature(
+            autonomous_engine.AutonomousLoop.__init__).parameters
+        self.assertIsNone(defaults["delegation_tool"].default)
 
 
 if __name__ == "__main__":
