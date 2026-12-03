@@ -223,10 +223,60 @@ GROUP_MODE = False
 # sends as the user — is blocked. Groups get information-only tools.
 # load_skill is read-only and lets groups read the core_tools manual.
 SAFE_GROUP_TOOLS = {
-    "chat", "search_web", "weather", "air_quality", "news",
-    "show_last_result", "read_and_summarize",
+    "chat", "web", "weather", "air_quality", "news",
+    "show_last_result",
     "generate_image", "list_reminders", "list_brains", "load_skill",
 }
+
+# The actions of a partly-safe cluster a group may call. `web` is one name for
+# eleven acts, and only two of them are information: naming the cluster in the
+# set above must not carry `browse`, `recipe` or `open` into a turn where no user
+# approved browser control. A tool with no entry here is allowed whole.
+GROUP_SAFE_ACTIONS = {"web": frozenset({"search", "summarize"})}
+
+
+def _group_call_allowed(name, payload=None):
+    """Whether a group turn may run this call.
+
+    Both group gates ask the same question, so the answer lives in one place: an
+    action-aware dispatcher and an action-blind authorizer would disagree, and a
+    granted cluster name would be the gap between them. `name` is taken raw
+    because a retired spelling carries its action in ALIASES, and the group
+    permission is written against that action.
+    """
+    tool, action = call_action(name, payload)
+    if tool not in SAFE_GROUP_TOOLS:
+        return False
+    allowed = GROUP_SAFE_ACTIONS.get(tool)
+    return allowed is None or action in allowed
+
+
+def _group_safe_names():
+    """The group allowlist as spellings a model can copy.
+
+    A restricted cluster is listed by its permitted actions, because the bare
+    name would advertise a call the very next gate refuses.
+    """
+    spelled = []
+    for name in sorted(SAFE_GROUP_TOOLS):
+        allowed = GROUP_SAFE_ACTIONS.get(name)
+        if allowed is None:
+            spelled.append(name)
+        else:
+            spelled.extend(f"{name}[{action}]" for action in sorted(allowed))
+    return ", ".join(spelled)
+
+
+def _group_refusal(name, payload=None):
+    """The text every group gate returns for one refused call."""
+    tool, action = call_action(name, payload)
+    if tool in GROUP_SAFE_ACTIONS and action:
+        # The action is why this call was refused, so it is the action the model
+        # has to see in order to swap it for a permitted one.
+        tool = f"{tool}[{action}]"
+    return (f"ERROR: Tool '{tool}' is disabled in group chats. "
+            f"You can only use: {_group_safe_names()}. "
+            "If the user wants PC control, tell them to DM the bot directly.")
 
 KNOWN_WEB_APPS = {
     "youtube": "https://youtube.com",
@@ -1318,20 +1368,30 @@ def _router_tool_description(name):
 
 
 def _closest_tool_name(name):
-    """Resolve a misspelling to the canonical catalog name, or None."""
-    candidates = sorted(_available_tool_names() - {"chat", "done"})
+    """Resolve a misspelling to the canonical catalog name, or None.
+
+    Retired spellings join the matching pool because they are what a model
+    reaches for from memory, and a typo is only near a name of similar length:
+    against a collapsed cluster the short surviving name is unreachable, so the
+    match would land on an unrelated live tool and spend the turn on the wrong
+    capability. Whatever is found is resolved through ALIASES, so the suggestion
+    names the tool the refreshed catalog actually shows.
+    """
+    advertised = {n for n in _available_tool_names() if n not in ("chat", "done")}
+    retired = {n for n in ALIASES if n not in ("chat", "done")}
+    candidates = sorted(advertised | retired)
     folded = name.lower()
     for candidate in candidates:
         if candidate.lower() == folded:
-            return candidate
+            return _canonical_tool(candidate)
     tokens = tuple(sorted(part for part in folded.split("_") if part))
     reordered = [candidate for candidate in candidates
                  if tuple(sorted(candidate.split("_"))) == tokens]
     if reordered:
-        return max(reordered, key=lambda candidate: difflib.SequenceMatcher(
-            None, folded, candidate).ratio())
+        return _canonical_tool(max(reordered, key=lambda candidate: difflib.SequenceMatcher(
+            None, folded, candidate).ratio()))
     matches = difflib.get_close_matches(folded, candidates, n=1, cutoff=0.6)
-    return matches[0] if matches else None
+    return _canonical_tool(matches[0]) if matches else None
 
 
 def _canonical_tool(name):
@@ -1344,7 +1404,8 @@ def _canonical_tool(name):
 
 def _grant_requested_tool(name):
     """Add one valid tool to the current turn allowlist. Fail closed."""
-    name = _canonical_tool(str(name).strip())
+    requested = str(name).strip()
+    name = _canonical_tool(requested)
     if name in ("chat", "done"):
         return False, f"Cannot add unknown tool '{name}'."
     if name not in VALID_TOOLS:
@@ -1359,8 +1420,12 @@ def _grant_requested_tool(name):
                       f"'{suggested}'? I have granted it.")
     if name == copilot_tool.SCREEN_COPILOT_TOOL and not _copilot_available():
         return False, _SCREEN_COPILOT_UNAVAILABLE
-    if GROUP_MODE and name not in SAFE_GROUP_TOOLS:
-        return False, f"Tool '{name}' is blocked in group chats."
+    if GROUP_MODE and not _group_call_allowed(requested):
+        # The gate sees the spelling the model wrote, not the canonical name: a
+        # retired member of a restricted cluster resolves to the cluster, which
+        # is allowlisted, so checking only the name would grant `web[browse]` in
+        # a turn where `browse_web` was refused outright.
+        return False, _group_refusal(requested)
     loop = getattr(_ROUTED, "autonomous_loop", None)
     allowed = getattr(_ROUTED, "allowed", None)
     if loop is not None and allowed is None:
@@ -1475,7 +1540,7 @@ def _build_plan_prompt(user_request, context, correction=None, native=False):
             "\n=== GROUP MODE ACTIVE ===\n"
             f'You are in a group chat. You can use load_skill("local:core_tools") '
             f"to read the manual, but you are restricted to the following safe "
-            f"tools: {', '.join(sorted(SAFE_GROUP_TOOLS))}.\n\n"
+            f"tools: {_group_safe_names()}.\n\n"
             "BLOCKED in groups:\n"
             "- rag_search (the user's personal indexed documents)\n"
             "- files (any action), run_command\n"
@@ -1483,7 +1548,8 @@ def _build_plan_prompt(user_request, context, correction=None, native=False):
             "- remember, forget (personal memory writes)\n"
             "- telegram_user_send, telegram_user_delete, telegram_user_edit\n"
             "- describe_image, send_image_telegram\n"
-            "- browse_web (browser control is disabled in groups)\n"
+            "- web[browse] and every other web action but search/summarize "
+            "(browser control is disabled in groups)\n"
             "- execute_python, inspect_docx (local code and file access)\n"
             "- click_coordinates, type_text, get_pixel_color, save_macro, play_macro (OS control)\n"
             "- All system tools (volume, media, lock, shutdown)\n\n"
@@ -5399,7 +5465,7 @@ NEVER say a song is queued, paused, or playing unless you have successfully run 
 
 NEVER name the tools you have or lack. If you cannot see an image, say so — never describe colors or layout from its source code.
 
-NEVER explain your tool availability to the user. Do not say "I don't have search_web this turn". If a user asks a casual question, just answer it using your internal knowledge. If you genuinely cannot do a task, say "I can't do that right now" and move on. Do NOT generate meta-commentary about your internal logs, verification steps, or tool lists."""
+NEVER explain your tool availability to the user. Do not say "I don't have web[search] this turn". If a user asks a casual question, just answer it using your internal knowledge. If you genuinely cannot do a task, say "I can't do that right now" and move on. Do NOT generate meta-commentary about your internal logs, verification steps, or tool lists."""
 
 # ---------------------------
 # TOOL REGISTRY
@@ -5440,7 +5506,7 @@ VALID_TOOLS = {
     "skill_manage", "load_skill", "browse_web", "sprite_control",
     "musicapp_control",
     "kali_task", "kali_scope",
-    "screen", "files",
+    "screen", "files", "web",
 }
 
 
@@ -6047,6 +6113,87 @@ def system_tool(inp):
                 f'Example: {{"action": "' + action + '", "input": "' + hint + '"}')
     handler = _live_tool_func(globals()[handler_name])
     return handler(text) if takes_text else handler()
+
+
+def crawl_managed_tool(input_str):
+    """Crawl a URL with the managed crawler. Format: 'url|mode'.
+
+    A cluster resolves an action to a module-level name, and this branch lived
+    inside the dispatcher. The split moves here unchanged: `crawl_managed` the
+    module takes a url and a mode, so it cannot itself be a one-argument handler.
+    """
+    parts = (input_str or "").split("|", 1)
+    url = parts[0].strip()
+    mode = parts[1].strip() if len(parts) > 1 else "markdown"
+    if not url:
+        return "ERROR: crawl_managed needs a URL."
+    import crawl_managed as cm
+    return cm.crawl_managed(url, mode)
+
+
+def run_recipe_tool(input_str):
+    """Run a saved browser recipe by name. Was an inline dispatcher branch."""
+    from recipes import run_recipe
+    return run_recipe((input_str or "").strip())
+
+
+WEB_ACTIONS = {
+    # action: (handler name, minimum input length, what the input must hold).
+    # All eleven take text, so the files shape carries over, and every handler
+    # keeps its own parsing: `crawl` still reads 'url|max_pages' and `browse`
+    # still refuses a task with no site.
+    "search": ("search_web", 1, "a query"),
+    "summarize": ("read_and_summarize", 1, "a URL"),
+    "fetch": ("web_fetch", 1, "a URL"),
+    "map": ("map_site", 1, "a URL"),
+    "crawl": ("crawl_site", 1, "'url|max_pages'"),
+    "managed_crawl": ("crawl_managed_tool", 1, "'url|mode'"),
+    "research": ("deep_research", 1, "a topic"),
+    "open": ("open_website", 1, "a URL or a site name"),
+    "google_open": ("google_search_and_open", 1, "a query"),
+    "browse": ("browse_web", 1, "'https://site | task'"),
+    "recipe": ("run_recipe_tool", 1, "a saved recipe name"),
+}
+
+WEB_ACTION_EFFECTS = {
+    # The six that only come back with text. `managed_crawl` renders the page in
+    # someone else's browser and reports it, so it is still an observation.
+    "search": "read_only",
+    "summarize": "read_only",
+    "fetch": "read_only",
+    "map": "read_only",
+    "crawl": "read_only",
+    "managed_crawl": "read_only",
+    # `deep_research` writes a .md report to Downloads, which is a mutation the
+    # verifier can replay against the goal.
+    "research": "write",
+    # Each of these drives the browser the user is looking at.
+    "open": "system_control",
+    "google_open": "system_control",
+    "browse": "system_control",
+    "recipe": "system_control",
+}
+
+
+def web_tool(inp):
+    """Search, read, crawl, or drive the browser, with one action.
+
+    Input: {"action": one of the web actions, "input": the argument text}. The
+    resolved action picks the handler and its own validation, so `managed_crawl`
+    still splits 'url|mode' and `recipe` still strips the name it looks up.
+    """
+    data = inp if isinstance(inp, dict) else {"input": inp}
+    action = str(data.get("action", "")).strip().lower()
+    if action not in WEB_ACTIONS:
+        return ("ERROR: unknown web action %r. Use one of: %s."
+                % (action, ", ".join(sorted(WEB_ACTIONS))))
+    handler_name, min_length, hint = WEB_ACTIONS[action]
+    text = _cluster_input_text(data)
+    if len(text.strip()) < min_length:
+        return (f"ERROR: web '{action}' needs {hint} in its input. "
+                f'Example: {{"action": "' + action + '", "input": "' + hint + '"}')
+    handler = _live_tool_func(globals()[handler_name])
+    return handler(text)
 
 
 def click_coordinates(input_str):
@@ -6770,12 +6917,32 @@ def _build_tool_registry():
             polling_actions=SYSTEM_POLLING_ACTIONS,
         ),
         ToolSpec(
-            name="search_web",
-            description="Search the live web; returns real result URLs.",
-            input_schema=_input_string(min_length=1),
-            effect_class="read_only",
-            timeout=45,
-            func=search_web,
+            name="web",
+            description=(
+                "Work the web with one action: search = a query, summarize = "
+                "read and shorten a URL, fetch = a URL as Markdown, map = a "
+                "site's URLs, crawl = 'url|max_pages', managed_crawl = "
+                "'url|mode', research = a topic, saving a .md report, open = a "
+                "URL or site name, google_open = search and open the top "
+                "result, browse = 'https://site | task', recipe = a saved "
+                "browser recipe."),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": sorted(WEB_ACTIONS)},
+                    "input": {"type": "string"},
+                },
+                "required": ["action"],
+                "additionalProperties": False,
+            },
+            effect_class="system_control",
+            # `research` searches, reads several sources and synthesizes a
+            # report, which the manual already describes as taking minutes, so
+            # the cluster cannot declare less than its slowest action needs.
+            timeout=180,
+            func=web_tool,
+            action_effects=dict(WEB_ACTION_EFFECTS),
         ),
         ToolSpec(
             name="files",
@@ -7136,7 +7303,7 @@ def _live_tool_func(func):
 # Tools whose input is a structured envelope rather than a "a|b" string.
 OBJECT_INPUT_TOOLS = frozenset({
     "edit_docx_safe", "sprite_control", "musicapp_control", "kali_task",
-    "screen_copilot", "screen", "files", "system", "delegate_task",
+    "screen_copilot", "screen", "files", "system", "web", "delegate_task",
 })
 
 
@@ -7149,10 +7316,8 @@ def _execute_tool_impl(action):
     goal = action.get('goal', '')
     if not _tool_allowed(tool):
         return f"ERROR: {_not_allowed_error(tool)}"
-    if GROUP_MODE and tool not in SAFE_GROUP_TOOLS:
-        return (f"ERROR: Tool '{tool}' is disabled in group chats. "
-                f"You can only use: {', '.join(sorted(SAFE_GROUP_TOOLS))}. "
-                f"If the user wants PC control, tell them to DM the bot directly.")
+    if GROUP_MODE and not _group_call_allowed(raw_tool, action):
+        return _group_refusal(raw_tool, action)
 
     spec = TOOL_REGISTRY.get(tool)
     if spec is not None:
@@ -7176,8 +7341,6 @@ def _execute_tool_impl(action):
                 f"{type(inp).__name__}.")
 
     if tool == 'chat':                     return f"AI: {inp}"
-    elif tool == 'google_search_and_open': return google_search_and_open(inp)
-    elif tool == 'read_and_summarize':     return read_and_summarize(inp)
     elif tool == 'edit_document':
         parts = inp.split("|", 1)
         if len(parts) < 2:
@@ -7207,26 +7370,12 @@ def _execute_tool_impl(action):
     elif tool == 'set_word_language':
         import office_control
         return office_control.set_word_language(inp.strip() or "en-US")
-    elif tool == 'crawl_site':             return crawl_site(inp)
-    elif tool == 'map_site':               return map_site(inp)
-    elif tool == 'web_fetch':              return web_fetch(inp)
     elif tool == 'click_coordinates':      return click_coordinates(inp)
     elif tool == 'type_text':              return type_text(inp)
     elif tool == 'get_pixel_color':        return get_pixel_color(inp)
     elif tool == 'delegate_to_qoder':      return delegate_to_qoder(inp, goal)
     elif tool == 'save_macro':             return save_macro(inp)
     elif tool == 'play_macro':             return play_macro(inp, action.get("variables"))
-    elif tool == 'crawl_managed':
-        parts = inp.split("|", 1)
-        url = parts[0].strip()
-        mode = parts[1].strip() if len(parts) > 1 else "markdown"
-        if not url:
-            return "ERROR: crawl_managed needs a URL."
-        import crawl_managed as cm
-        return cm.crawl_managed(url, mode)
-    elif tool == 'run_recipe':
-        from recipes import run_recipe
-        return run_recipe(inp.strip())
     elif tool == 'post_to_social':
         parts = inp.split("|", 2)
         act = parts[0].strip().lower()
@@ -7245,12 +7394,9 @@ def _execute_tool_impl(action):
             parts.append("")
         return skill_manage(parts[0], parts[1], parts[2])
     elif tool == 'load_skill':             return load_skill_tool(inp)
-    elif tool == 'browse_web':             return browse_web(inp)
     elif tool == 'run_command':            return run_command(inp)
     elif tool == 'execute_python':         return execute_python(inp)
-    elif tool == 'search_web':             return search_web(inp)
     elif tool == 'show_last_result':       return show_last_result()
-    elif tool == 'open_website':           return open_website(inp)
     elif tool == 'youtube_search':         return youtube_search(inp)
     elif tool == 'get_video_links':        return get_video_links(inp)
     elif tool == 'play_on_youtube':        return play_on_youtube(inp)
@@ -7297,7 +7443,6 @@ def _execute_tool_impl(action):
     elif tool == 'rag_index':              return index_documents(inp)
     elif tool == 'search_group_chat':      return search_group_chat(inp)
     elif tool == 'grep_group_chat':        return grep_group_chat(inp)
-    elif tool == 'deep_research':          return deep_research(inp)
     elif tool == 'hardware_scan':          return hardware_scan()
     elif tool == 'recommend_models':       return recommend_models()
     elif tool == 'scan_file':              return security_tools.scan_file(inp)
@@ -7406,8 +7551,13 @@ _TASK_SNAPSHOT_PREFIX = "System: Autonomous task snapshot: "
 
 
 def _explicit_autonomous_tools(goal):
-    return prompt_router.explicitly_requested_tool_names(
-        goal, _available_tool_names() - autonomous_engine.CONTROL_TOOLS - {"chat"})
+    # The matcher runs over the names a turn advertises, and a collapsed spelling
+    # is no longer one of them. A goal that still names `deep_research` names a
+    # requirement with an action attached, so the retired spelling is kept as
+    # written and the verifier resolves it (see goal_verification.verify).
+    catalog = set(_available_tool_names()) | set(ALIASES)
+    catalog -= autonomous_engine.CONTROL_TOOLS | {"chat"}
+    return prompt_router.explicitly_requested_tool_names(goal, catalog)
 
 
 def _is_task_continuation(text):
@@ -7748,7 +7898,7 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
             def authorize(tool, args):
                 if not isinstance(args, dict):
                     return False
-                if GROUP_MODE and tool not in SAFE_GROUP_TOOLS:
+                if GROUP_MODE and not _group_call_allowed(tool, args):
                     return False
                 if tool == "scratchpad_write":
                     return (set(args) == {"key", "text"}
@@ -8280,7 +8430,7 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
                 next_input = (
                     f"USER IS PUSHING BACK: '{user_input}'.\n"
                     f"Your previous answer is being challenged. DO NOT DEFEND IT.\n"
-                    f"Call a tool (search_web) to recheck the facts, "
+                    f"Call a tool (web[search]) to recheck the facts, "
                     f"then correct yourself if the new results differ.\n"
                     f"First line of your reply must be the correction — no apology "
                     f"preamble, no 'I'm not sure where you got that idea', no "

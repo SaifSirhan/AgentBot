@@ -95,7 +95,14 @@ class RequestToolTests(unittest.TestCase):
                 ({"tool": "request_tool", "input": "read_file"}, None),
                 ({"tool": "chat", "input": "ok"}, None),
             ])
-        self.assertIn("blocked in group chats", "\n".join(step_log))
+        # The grant gate shares the dispatch refusal, so the retired spelling is
+        # gone from the message and the surviving cluster name is what the model
+        # can act on. `web` is spelled by action because the name alone would
+        # advertise a call the next gate refuses.
+        log = "\n".join(step_log)
+        self.assertIn("Tool 'files' is disabled in group chats", log)
+        self.assertNotIn("'read_file'", log)
+        self.assertIn("web[search], web[summarize]", log)
 
     def test_misspelled_tool_is_granted_with_the_canonical_name(self):
         agent._ROUTED.allowed = {"chat", "done"}
@@ -104,13 +111,15 @@ class RequestToolTests(unittest.TestCase):
         self.assertEqual(
             message,
             "ERROR: Tool 'web_search' not found. "
-            "Did you mean 'search_web'? I have granted it.")
+            "Did you mean 'web'? I have granted it.")
+        self.assertTrue(agent._tool_allowed("web"))
+        # The retired spelling is reachable through the cluster, the typo is not.
         self.assertTrue(agent._tool_allowed("search_web"))
         self.assertFalse(agent._tool_allowed("web_search"))
 
     def test_typo_and_module_names_map_to_real_catalog_names(self):
         for requested, canonical in (("type_txt", "type_text"),
-                                     ("serach_web", "search_web"),
+                                     ("serach_web", "web"),
                                      ("weather_news", "weather")):
             with self.subTest(requested=requested):
                 agent._clear_turn_route()
@@ -125,7 +134,10 @@ class RequestToolTests(unittest.TestCase):
             agent._ROUTED.allowed = {"chat", "done"}
             ok, message = agent._grant_requested_tool("execute_pythn")
         self.assertFalse(ok, message)
-        self.assertIn("blocked in group chats", message)
+        # The nested grant carries the canonical name into the shared refusal, so
+        # the typo is only named by the did-you-mean clause.
+        self.assertIn("Did you mean 'execute_python'?", message)
+        self.assertIn("Tool 'execute_python' is disabled in group chats", message)
         self.assertNotIn("I have granted it", message)
         self.assertFalse(agent._tool_allowed("execute_python"))
 
@@ -135,17 +147,17 @@ class RequestToolTests(unittest.TestCase):
             ({"tool": "chat", "input": "ok"}, None),
         ])
         log = "\n".join(step_log)
-        self.assertIn("Did you mean 'search_web'? I have granted it.", log)
-        self.assertIn("search_web", observed["allowed"])
+        self.assertIn("Did you mean 'web'? I have granted it.", log)
+        self.assertIn("web", observed["allowed"])
         self.assertNotIn("web_search", observed["allowed"])
-        self.assertIn("- search_web:", observed["prompt"])
+        self.assertIn("- web:", observed["prompt"])
 
     def test_misspelled_grant_updates_the_autonomous_catalog(self):
         agent._ROUTED.allowed = {"chat", "done"}
         agent._ROUTED.autonomous_loop = SimpleNamespace(tools={})
         ok, message = agent._grant_requested_tool("web_search")
         self.assertTrue(ok, message)
-        self.assertIn("search_web", agent._ROUTED.autonomous_loop.tools)
+        self.assertIn("web", agent._ROUTED.autonomous_loop.tools)
         self.assertNotIn("web_search", agent._ROUTED.autonomous_loop.tools)
 
     def test_granted_tool_is_then_parseable(self):

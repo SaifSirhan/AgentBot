@@ -78,6 +78,20 @@ ALIASES = {
     "sleep_pc": ("system", "sleep"),
     "shutdown_pc": ("system", "shutdown"),
     "restart_pc": ("system", "restart"),
+    # The `web` cluster (roadmap Phase 1 step 6). Only `search_web` was ever
+    # registered, so the other ten names gain their first schema here, along with
+    # a per-action effect class and batch verdict.
+    "search_web": ("web", "search"),
+    "read_and_summarize": ("web", "summarize"),
+    "web_fetch": ("web", "fetch"),
+    "map_site": ("web", "map"),
+    "crawl_site": ("web", "crawl"),
+    "crawl_managed": ("web", "managed_crawl"),
+    "deep_research": ("web", "research"),
+    "open_website": ("web", "open"),
+    "google_search_and_open": ("web", "google_open"),
+    "browse_web": ("web", "browse"),
+    "run_recipe": ("web", "recipe"),
 }
 
 

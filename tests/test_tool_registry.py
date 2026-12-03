@@ -297,13 +297,13 @@ class ResolveAliasTargetTests(unittest.TestCase):
 
 
 class AgentRegistryIntegrationTests(unittest.TestCase):
-    # The registry holds what a model can be shown. The five retired `files`
+    # The registry holds what a model can be shown. The retired `files` and `web`
     # names are dispatchable aliases, not declarations, so they are absent here
     # and represented by the one cluster that answers them.
     CORE_TOOLS = {
         "execute_python",
         "system",
-        "search_web",
+        "web",
         "files",
         "click_coordinates",
         "type_text",

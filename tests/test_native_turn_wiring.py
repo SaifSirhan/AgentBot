@@ -115,7 +115,10 @@ class GetValidActionNativeTests(unittest.TestCase):
                                return_value=(_tool_call_message(), None)), \
              mock.patch.object(agent, "ask_ai_for_plan") as text_path:
             action, error = self.drive("what's the news")
-        self.assertEqual(action, {"tool": "search_web", "input": "news"})
+        # The model echoed a retired spelling; the cluster and its action are
+        # what survive into the executed call.
+        self.assertEqual(action, {"tool": "web",
+                                  "input": {"action": "search", "input": "news"}})
         self.assertIsNone(error)
         text_path.assert_not_called()
 
@@ -138,7 +141,7 @@ class GetValidActionNativeTests(unittest.TestCase):
         self.assertEqual(action["tool"], "search_web")
 
     def test_parallel_native_calls_become_a_batch_list(self):
-        agent._ROUTED.allowed = {"search_web", "web_fetch", "chat", "done"}
+        agent._ROUTED.allowed = {"web", "chat", "done"}
         message = {"role": "assistant", "content": "", "tool_calls": [
             {"id": "c0", "type": "function", "function": {
                 "name": "search_web", "arguments": '{"input": "a"}'}},
@@ -150,8 +153,10 @@ class GetValidActionNativeTests(unittest.TestCase):
             action, error = self.drive("search the web")
         self.assertIsNone(error)
         self.assertIsInstance(action, list)
-        self.assertEqual([a["tool"] for a in action],
-                         ["search_web", "web_fetch"])
+        # Both retired spellings arrive as one granted cluster carrying its own
+        # action, which is what lets the batch runner gate them separately.
+        self.assertEqual([a["tool"] for a in action], ["web", "web"])
+        self.assertEqual([a["input"]["action"] for a in action], ["search", "fetch"])
 
     def test_a_name_outside_this_turns_allowlist_is_not_executed(self):
         """deepseek-flash echoes names we never advertised. Rejecting is not

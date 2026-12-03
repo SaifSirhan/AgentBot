@@ -155,7 +155,7 @@ class SkillIntegrationTests(unittest.TestCase):
 
     def test_core_tools_manual_holds_the_full_catalog(self):
         manual = agent.load_skill_tool("core_tools")
-        for anchor in ("browse_web(input)", "execute_python(input)",
+        for anchor in ('web(action="browse"', "execute_python(input)",
                        "NEVER CLAIM AN ACTION YOU DID NOT TAKE", "10. EXAMPLES"):
             self.assertIn(anchor, manual)
 

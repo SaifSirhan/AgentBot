@@ -146,7 +146,10 @@ class AutonomousTaskIntegrationTests(unittest.TestCase):
     def test_initial_catalog_preserves_both_explicit_tools(self):
         self.run_task("Use search_web and execute_python to research UM", [
             action("search_web", "UM"), action("execute_python", "print(1)"), "DONE"])
-        self.assertTrue({"search_web", "execute_python"} <= self.catalogs()[0].keys())
+        # The goal names a retired spelling; the catalog that answers it is the
+        # cluster, and the requirement is still met (see test_scratchpad_controls
+        # _are_local_and_notes_are_not_work, which runs the same goal whole).
+        self.assertTrue({"web", "execute_python"} <= self.catalogs()[0].keys())
         self.search.assert_called_once_with("UM")
         self.python.assert_called_once_with("print(1)")
 
@@ -173,10 +176,11 @@ class AutonomousTaskIntegrationTests(unittest.TestCase):
         self.assertTrue(granted, detail)
         # The prompt advertises the cluster and never the retired spelling.
         self.assertIn("- screen:", prompt)
-        self.assertIn("- search_web:", prompt)
+        self.assertIn("- web:", prompt)
+        self.assertNotIn("- search_web:", prompt)
         self.assertNotIn("- screenshot_background:", prompt)
         self.assertIn("screen", self.catalogs()[0])
-        self.assertIn("search_web", self.catalogs()[-1])
+        self.assertIn("web", self.catalogs()[-1])
         self.screen.assert_called_once_with("")
         self.assertIn(SUCCESS, "\n".join(log))
         self.assertEqual(self.a._ROUTED.__dict__, {})
@@ -417,7 +421,10 @@ class AutonomousTaskIntegrationTests(unittest.TestCase):
             with mock.patch.object(self.a, "GROUP_MODE", True):
                 ok, reason = self.a._grant_requested_tool("execute_python")
                 self.assertFalse(ok)
-                self.assertIn("blocked", reason)
+                # Every group gate answers with one message, so the grant refusal
+                # shares the execution refusal's wording rather than inventing a
+                # second phrasing for the same rule.
+                self.assertIn("disabled in group chats", reason)
                 reasons.append(reason)
             return "DONE"
         self.run_task("check battery health", [blocked, "DONE"])

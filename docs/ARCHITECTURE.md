@@ -33,7 +33,8 @@ returns an error the caller can see.
 
 DeepSeek V4 Flash has explicit **thinking-mode control**: reasoning is disabled
 for normal tool-calling turns (so a small `max_tokens` budget isn't consumed by
-reasoning tokens), while `deep_research` uses a high-effort thinking path.
+reasoning tokens), while `web[research]` (the `deep_research` handler,
+`agent.py:4049`) uses a high-effort thinking path.
 
 ## Native tool calling
 
@@ -92,7 +93,7 @@ remaining use of it.
                      +---------------------------+
                      |   tool dispatch           |
                      |  files / screen /         |
-                     |  search_web / rag /       |
+                     |  web / rag /              |
                      |  scheduler / system / ... |
                      +-------------+-------------+
                                    |

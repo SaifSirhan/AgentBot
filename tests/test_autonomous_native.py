@@ -16,12 +16,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import agent  # noqa: E402
 
 MESSAGES = [
-    {"role": "system", "content": "TOOLS: [{\"name\": \"search_web\"}]"},
+    {"role": "system", "content": "TOOLS: [{\"name\": \"web\"}]"},
     {"role": "user", "content": "You are at step 1. Your goal is x."},
 ]
 
 
-def _call(name="search_web", arguments='{"input": "q"}', call_id="c0"):
+def _call(name="web", arguments='{"action": "search", "input": "q"}', call_id="c0"):
     return {"id": call_id, "type": "function",
             "function": {"name": name, "arguments": arguments}}
 
@@ -29,8 +29,21 @@ def _call(name="search_web", arguments='{"input": "q"}', call_id="c0"):
 class AutonomousNativeAdapterTests(unittest.TestCase):
     def setUp(self):
         agent._clear_turn_route()
-        agent._ROUTED.allowed = {"search_web", "web_fetch", "chat", "done"}
         self.addCleanup(agent._clear_turn_route)
+        # The turn's allowlist is the catalog the router granted, which after the
+        # collapse is the cluster name. A fixture holding only retired spellings
+        # proves the adapter accepts an echo of a name production never advertised.
+        agent._ROUTED.allowed = {"web", "chat", "done"}
+
+    def _no_paid_fallback(self):
+        """These legs assert the native shape, so a fallback is the bug.
+
+        Left unmocked, `ask_llm_direct` is the real provider: a native turn that
+        gets rejected silently spends a paid call instead of failing the test.
+        """
+        return mock.patch.object(
+            agent, "ask_llm_direct",
+            side_effect=AssertionError("fell back to the paid text protocol"))
 
     def test_one_tool_call_becomes_a_single_action_object(self):
         message = {"role": "assistant", "content": "", "tool_calls": [_call()]}
@@ -39,31 +52,46 @@ class AutonomousNativeAdapterTests(unittest.TestCase):
              mock.patch.object(agent, "ask_llm_direct") as text_path:
             reply = agent._autonomous_llm(MESSAGES)
         self.assertEqual(json.loads(reply),
-                         {"tool": "search_web", "args": {"input": "q"}})
+                         {"tool": "web", "args": {"action": "search", "input": "q"}})
+        text_path.assert_not_called()
+
+    def test_a_retired_name_becomes_the_cluster_and_keeps_its_action(self):
+        """The provider can echo an old name from an earlier transcript, and the
+        alias must resolve to the cluster the allowlist actually holds."""
+        message = {"role": "assistant", "content": "",
+                   "tool_calls": [_call("search_web", '{"input": "q"}')]}
+        with mock.patch.object(agent, "_call_deepseek_native",
+                               return_value=(message, None)), \
+             mock.patch.object(agent, "ask_llm_direct") as text_path:
+            reply = agent._autonomous_llm(MESSAGES)
+        self.assertEqual(json.loads(reply),
+                         {"tool": "web", "args": {"action": "search", "input": "q"}})
         text_path.assert_not_called()
 
     def test_parallel_calls_become_the_batch_list_the_loop_accepts(self):
         message = {"role": "assistant", "content": "", "tool_calls": [
-            _call("search_web", '{"input": "a"}', "c0"),
-            _call("web_fetch", '{"input": "https://x"}', "c1"),
+            _call("web", '{"action": "search", "input": "a"}', "c0"),
+            _call("web", '{"action": "fetch", "input": "https://x"}', "c1"),
         ]}
         with mock.patch.object(agent, "_call_deepseek_native",
-                               return_value=(message, None)):
+                               return_value=(message, None)), self._no_paid_fallback():
             reply = agent._autonomous_llm(MESSAGES)
         parsed = json.loads(reply)
         self.assertIsInstance(parsed, list)
-        self.assertEqual([item["tool"] for item in parsed],
-                         ["search_web", "web_fetch"])
+        self.assertEqual([item["args"]["action"] for item in parsed],
+                         ["search", "fetch"])
+        self.assertEqual([item["tool"] for item in parsed], ["web", "web"])
         self.assertTrue(all(set(item) == {"tool", "args"} for item in parsed))
 
     def test_args_are_the_dict_the_authorizer_expects(self):
         message = {"role": "assistant", "content": "",
                    "tool_calls": [_call("search_web", '{"input": "q"}')]}
         with mock.patch.object(agent, "_call_deepseek_native",
-                               return_value=(message, None)):
+                               return_value=(message, None)), self._no_paid_fallback():
             parsed = json.loads(agent._autonomous_llm(MESSAGES))
         self.assertIsInstance(parsed["args"], dict)
-        self.assertEqual(set(parsed["args"]), {"input"})
+        self.assertEqual(set(parsed["args"]), {"action", "input"})
+        self.assertEqual(parsed["args"]["action"], "search")
 
     def test_plain_text_done_is_returned_as_done(self):
         message = {"role": "assistant", "content": "DONE", "tool_calls": []}
@@ -94,11 +122,11 @@ class AutonomousNativeAdapterTests(unittest.TestCase):
 
     def test_finish_alongside_other_calls_still_finishes(self):
         message = {"role": "assistant", "content": "", "tool_calls": [
-            _call("search_web", '{"input": "q"}', "c0"),
+            _call("web", '{"action": "search", "input": "q"}', "c0"),
             _call("finish", "{}", "c1"),
         ]}
         with mock.patch.object(agent, "_call_deepseek_native",
-                               return_value=(message, None)):
+                               return_value=(message, None)), self._no_paid_fallback():
             self.assertEqual(agent._autonomous_llm(MESSAGES), "DONE")
 
     def test_advertised_tools_are_this_turns_allowlist_plus_request_tool(self):
@@ -111,14 +139,36 @@ class AutonomousNativeAdapterTests(unittest.TestCase):
 
         with mock.patch.object(agent, "_call_deepseek_native", side_effect=capture):
             agent._autonomous_llm(MESSAGES)
-        self.assertEqual(seen["tools"],
-                         ["finish", "request_tool", "search_web", "web_fetch"])
+        self.assertEqual(seen["tools"], ["finish", "request_tool", "web"])
         self.assertNotIn("chat", seen["tools"])
         self.assertNotIn("done", seen["tools"])
         # The loop's own messages survive the hop, so its scratchpad and grant
         # notes are not flattened away.
         self.assertEqual(seen["messages"][0]["role"], "system")
         self.assertIn("step 1", seen["messages"][1]["content"])
+
+    def test_an_advertised_cluster_is_offered_by_its_actions(self):
+        """The registry schema is the whole choice menu for a collapsed cluster.
+
+        `build_specs` falls back to a bare `input` string for a tool with no
+        registry entry, so if the cluster ever lost its spec the model would be
+        handed a web tool that cannot name an action and the dispatcher would
+        reject every call it makes.
+        """
+        seen = {}
+
+        def capture(messages, tools, *a, **k):
+            seen["web"] = next(t for t in tools
+                               if t["function"]["name"] == "web")
+            return ({"role": "assistant", "content": "DONE", "tool_calls": []}, None)
+
+        with mock.patch.object(agent, "_call_deepseek_native", side_effect=capture):
+            agent._autonomous_llm(MESSAGES)
+        parameters = seen["web"]["function"]["parameters"]
+        self.assertEqual(sorted(parameters["properties"]["action"]["enum"]),
+                         sorted(agent.WEB_ACTIONS))
+        self.assertIn("action", parameters["required"])
+        self.assertIs(parameters["additionalProperties"], False)
 
     def test_transport_failure_falls_back_to_the_text_protocol(self):
         with mock.patch.object(agent, "_call_deepseek_native",
@@ -134,7 +184,7 @@ class AutonomousNativeAdapterTests(unittest.TestCase):
     def test_a_name_outside_the_allowlist_is_not_turned_into_an_action(self):
         """The engine's own authorize() is the backstop, but the adapter should
         not hand it a call for a tool that was never advertised."""
-        agent._ROUTED.allowed = {"search_web", "chat", "done"}
+        agent._ROUTED.allowed = {"rag_search", "chat", "done"}
         message = {"role": "assistant", "content": "",
                    "tool_calls": [_call("execute_python", '{"input": "1"}')]}
         with mock.patch.object(agent, "_call_deepseek_native",

@@ -28,14 +28,20 @@ MAX_PROMPT_TOKENS = 7800
 
 
 class BrowserToolIntegrationTests(unittest.TestCase):
-    def test_registry_has_one_browse_web_entry(self):
+    def test_browse_is_advertised_once_through_the_web_cluster(self):
+        # The collapse leaves `browse_web` dispatchable but unadvertised, so the
+        # cluster is the only name the prompt and the manual can offer. Counting
+        # the cluster's browse line, not the old name, is what proves the manual
+        # did not keep both spellings.
         self.assertIn("browse_web", agent.VALID_TOOLS)
-        self.assertIn("browse_web", agent.TOOL_DESCRIPTIONS)
+        self.assertIn(", web,", agent.TOOL_DESCRIPTIONS)
+        self.assertNotIn("browse_web", agent.TOOL_DESCRIPTIONS)
         manual = agent.load_skill_tool("core_tools")
-        self.assertEqual(manual.count("browse_web(input)"), 1)
+        self.assertNotIn("browse_web", manual)
+        self.assertEqual(manual.count('web(action="browse"'), 1)
 
         i_load = manual.index("load_skill(input)")
-        i_browse = manual.index("browse_web(input)")
+        i_browse = manual.index('web(action="browse"')
         i_examples = manual.index("10. EXAMPLES")
         self.assertLess(i_load, i_browse)
         self.assertLess(i_browse, i_examples)
@@ -52,10 +58,17 @@ class BrowserToolIntegrationTests(unittest.TestCase):
         with mock.patch.object(agent, "GROUP_MODE", True):
             prompt = agent._build_plan_prompt("hello", "")
             self.assertIn(
-                "browse_web (browser control is disabled in groups)", prompt)
-            blocked = agent.execute_tool(
+                "web[browse] and every other web action but search/summarize "
+                "(browser control is disabled in groups)", prompt)
+            refusal = "'web[browse]' is disabled in group chats"
+            retired = agent.execute_tool(
                 {"tool": "browse_web", "input": "https://example.com | do it"})
-            self.assertIn("disabled in group chats", blocked)
+            self.assertIn(refusal, retired)
+            cluster = agent.execute_tool(
+                {"tool": "web",
+                 "input": {"action": "browse",
+                           "input": "https://example.com | do it"}})
+            self.assertIn(refusal, cluster)
 
     def test_usage_errors(self):
         self.assertIn("format", agent.browse_web("https://example.com"))

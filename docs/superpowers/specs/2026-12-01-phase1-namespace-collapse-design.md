@@ -1353,6 +1353,235 @@ calls, needs approval), so nothing here measures whether the model *chooses* `sy
 machine: legs 6 and 7 stub `Popen` deliberately, so the shutdown path is proven by the recorded command line, not
 by an actual shutdown.
 
+### 9.10 Step 6, first cluster landed: `web` (2026-12-03)
+
+**What shipped.** One registry row, `web`, whose `action` enum has eleven values, replaces eleven advertised
+names: `search_web`, `read_and_summarize`, `web_fetch`, `map_site`, `crawl_site`, `crawl_managed`,
+`deep_research`, `open_website`, `google_search_and_open`, `browse_web`, `run_recipe`. All eleven remain
+dispatchable and now resolve through `tool_registry.ALIASES` (`:84-94`) to `("web", <action>)`, so an old
+spelling runs the same handler and is permitted or refused by the same rule; none of them is advertised any
+more — `web` is the only one of the twelve in `_PROMPT_TOOL_NAMES`, the manual's `browse_web(input)` anchor
+is now `web(action="browse"`, and `assertNotIn` covers the prompt and the manual for all eleven.
+`WEB_ACTIONS` (agent.py:6140) keeps each handler's own input grammar (`crawl` still reads `url|max_pages`,
+`browse` still refuses a task with no site) and `WEB_ACTION_EFFECTS` (:6158) declares the per-action class the
+verifier, the batch runner and the group gate read. `web_tool` (:6178) is the thin dispatcher; the eleven
+handlers are untouched.
+
+**Payload: −2,262 chars in every scenario, attributed name by name.** `docs/reports/tool-payload-2026-12-03-post-web.json`
+against the committed `docs/reports/tool-payload-2026-12-03.json`: default **94 → 84 tools, 29,505 → 27,243
+chars (7,377.0 → 6,811.0 est)**, group_chat the same figures, autonomous_loop **98 → 88, 30,719 → 28,457
+(7,680.0 → 7,115.0)**. The diff has exactly three parts and no others: **11 names removed carrying 2,987
+chars**, **1 name added (`web`, 725 chars — the third-heaviest row in the catalog, because its schema carries
+the eleven-value enum)**, and **an empty list of changed-length names in common**, which is what proves the
+−2,262 is this cluster alone and not the trim, the cap or the rename drifting. Provenance of the baseline was
+checked rather than assumed: the committed report is stamped `commit: 4ad3fd9`, so `tools_payload.py` was
+re-run in a detached `bc35f49` worktree and all three scenarios came back **identical name-by-name and
+char-by-char** (94 / 29,505, 98 / 30,719), i.e. nothing between `4ad3fd9` and `bc35f49` moved the payload. The
+report file is named by date, so that worktree run overwrote `docs/reports/tool-payload-2026-12-03.json` in
+the working copy; the committed file was restored and this run was stored under a `-post-web` suffix instead.
+
+**The static prompt grew 166 chars while the payload shrank 2,262, and both numbers are kept.** The two
+carriers are different renderings: the payload counts `json.dumps(spec)` per tool, the static plan prompt
+counts one prose line per advertised name plus its schema. `scratch/prompt_no_blocks.py` on the final tree
+measures **15,898 chars (3,974.5 est) with both volatile blocks live, of which `[LEARNED LESSONS]` is 478,
+and 15,420 (3,855.0) bare** (`scratch/prompt_step6_numbers.txt`, re-measured after the keyword trim and
+unchanged, since a keyword row reaches no prompt string); the same probe in the `bc35f49` worktree reads
+**15,254 (3,813.5) bare** (`scratch/prompt_head_numbers_bc35f49.txt`, which also shows why only the bare
+column is comparable: that tree's lessons block measures **0 chars**), so the
+collapse costs **+166 bare chars (+41.5 est)**. A line-level diff accounts for all 166 with nothing left
+over: **−503** for the eleven retired catalog lines, **+668** for the single `web` line, **+1** for the
+CORE_RULES example that now says `"I don't have web[search] this turn"` instead of
+`"I don't have search_web this turn"`. The relevant ceiling is **6,100 est tokens**, not the 4,100 in the
+older notes — §14 item 12 raised it — and it is asserted by `tests/test_kali_routing.py:80`, leaving
+**2,125.5 est** of headroom after this cluster. The nine clusters still to come will each add their own line,
+which is the cost §8's build order accepts; what the collapse buys is the catalog, and here it is 13.6× larger
+in the other direction.
+
+**Two rule-group carriers left the catalog and no goal lost a rule group.** `prompt_catalog.build_tools`
+(prompt_catalog.py:231-255) derives a tool's `rule_groups` from `FILE_TOOLS`/`OS_TOOLS` membership, and `web`
+was put in neither, so collapsing removes two carriers: `deep_research` from `FILE_TOOLS` (the "python" group)
+and `open_website` from `OS_TOOLS` (the "os" group). The other nine retired names carried no group — measured as
+`catalog ∩ set` in both trees: **13 → 12** `FILE_TOOLS` carriers and **19 → 18** `OS_TOOLS` carriers, each losing
+exactly that one entry (`screen_copilot` is in `OS_TOOLS` but absent from both counts because the copilot gate
+was off, which is why the two trees agree on its absence too). Whether a real turn loses rules is a property of
+`agent._route_prompt` (agent.py:1317-1341) rather than of the sets, so it was measured, not argued: nine web-shaped goals
+(`scratch/probe_web_rule_groups.py` → `scratch/rulegroups_{head,step6}.txt`) plus six narrow ones
+(`scratch/probe_web_group_carriers.py` → `scratch/groups_{head,step6}.txt`) give **15 goals whose loaded
+`pr.RULES` keys are identical** between `bc35f49` and this tree. The mechanism is that every goal which pulls
+`os` or `python` also selects a surviving member of that set (`files`, `system`, `screen`, `execute_python`),
+and `_classify_unmatched_intents` (agent.py:1311-1313, passed as `classify_intents` at :1327) adds the "python"
+group on docx/word/xlsx/pptx/pdf/python/script keywords independently of any tool.
+No pin was added for this, because there is no behaviour to pin: the two dropped names were redundant carriers,
+and if a later cluster's tool *is* the sole carrier of a group, this is the probe to copy.
+
+**The keyword row is metadata, and the first draft of it overreached.** `prompt_catalog.EXTRA_KEYWORDS["web"]`
+feeds only `Tool(keywords=…)` (prompt_catalog.py:255), and `build_dynamic_prompt` never reads that field: its
+own docstring is the rule — *"Keyword-based tool selection starved turns of tools the model could use… the full
+catalog travels on every turn"* — and `tests/test_prompt_router.py:45`
+(`test_every_request_exposes_every_available_tool`) pins it. Nothing about a turn's tool set depends on this
+row, which is exactly what made it easy to write carelessly. The first draft had **27 words, 11 of which were
+never any member's keyword or name part** (`campaign`, `copy`, `e-commerce`, `landing`, `launch`, `online`,
+`product`, `promo`, `sum`, `summary`, `watch`) while **six tokens the retired names really did carry were
+missing** (`and`, `deep`, `managed`, `map`, `run`, `summarize` — the last five reach a row through `build_tools`'
+name split). Measured both ways in the two trees (`scratch/webtokens_head.txt`, `scratch/webtokens_step6.txt` for the draft;
+`scratch/probe_web_tokens.py` re-run as `scratch/webtokens_head_b.txt` and `scratch/webtokens_step6b.txt` for the
+final row): HEAD's eleven members union to **22 tokens**, and the row is now that union **minus the stopword
+`and` = 21**, verified from those two files rather than from the assertion.
+`test_the_keywords_route_the_words_the_members_used` asserts both halves — the five name-part tokens present,
+the eleven invented words absent. Dropping `and` is the one deliberate divergence from parity, and it is a
+reducing one: at HEAD it matched because two names happened to contain it, whereas on a merged row it would
+pull a 725-char, eleven-action catalog into any request containing the word.
+
+**Group safety became action-aware, which is the finding this cluster had to fix.** `SAFE_GROUP_TOOLS`
+(agent.py:225) already listed `web`, so before this change a group member could ask for browser control by
+naming the cluster: the set was keyed on names and the eleven acts were separate names. `GROUP_SAFE_ACTIONS`
+(:235) is the new rule — `{"web": frozenset({"search", "summarize"})}` — read by `_group_call_allowed` (:238),
+and **all three group gates call that one function**: execution (:7319), the autonomous authorizer (:7901) and
+the grant path `_grant_requested_tool` (:1423). The grant path is where the HIGH finding lived. It used to
+test the *canonical* name, and the canonical name of `browse_web` is `web`, which is allowlisted — so a group
+turn could grant browser control through the retired spelling while the dispatcher refused the same call.
+The gate now tests the **raw spelling** the model wrote (:1423), and the refusal text is built from it
+(:1428), so `browse_web` and `web[browse]` answer with the same sentence naming the same act. Four legs pin
+it (`WebGuardTests`): grant refused for both spellings, the refusal names `web[browse]` not the old name, a
+permitted action still grants, and `_tool_allowed("web")` is not widened by a refused grant.
+
+**The refusal wording is now one string, and three test legs were repointed to it.** `_group_refusal` (:270)
+replaces the grant path's old `f"Tool '{name}' is blocked in group chats."` with the dispatch path's
+longer message, which also lists what a group *may* call — spelled by action (`web[search], web[summarize]`)
+because the bare cluster name would advertise a call the next gate refuses. That is a real behaviour change
+made deliberately (one rule, one message), and it broke three assertions that had matched the old wording:
+`tests/test_request_tool.py` `test_group_mode_cannot_request_an_unsafe_tool` and
+`test_blocked_suggestion_does_not_claim_a_grant`, plus
+`test_autonomous_task_integration.py`'s group-reason leg. Each now asserts the shared sentence *and* gained an
+assertion it did not have (the retired name is absent from the refusal; the did-you-mean clause still names
+the canonical tool; the suggestion leg pins that no grant is claimed). Nothing was loosened to a substring the
+old code also satisfied.
+
+**One group gate turned out to be unreachable, and that is recorded rather than faked.** I wrote a leg
+asserting the authorizer refuses `web[browse]`; it failed with `AssertionError: 'web[browse]' not found in ''`
+and a probe showed why: `/task …` in group mode never reaches the authorizer, because
+`_run_autonomous_goal` returns *"Autonomous tasks are blocked in group chats"* at :7823-7825 before any step.
+The leg was deleted — it asserted a path that cannot execute — and the reachability fact pinned in its place
+by `test_autonomous_tasks_are_blocked_whole_in_a_group`, which runs the real call with `GROUP_MODE` patched.
+`HEAD` had the same unreachable check (`bc35f49:agent.py:7751`, then a name-only
+`tool not in SAFE_GROUP_TOOLS` test), so the authorizer's group check is defence-in-depth for a caller that does
+not exist yet, not a live rule; §5.3's "three consumers" wording should be read that way.
+
+**Evidence: two rows carried, one deliberate widening, three gaps kept as gaps.** Only two web actions need an
+explicit `DOMAIN_ACTION_EVIDENCE` row — `("web", "recipe")` and `("web", "research")`, both aliases of the
+retired names' existing `TOOL_EVIDENCE` rows (verification_adapter.py:271-272), so the collapse grants nothing
+new there. The six read actions fall through `tool_is_read_only` (:87-104), which now resolves the payload's
+action against the registry's per-action class. **The widening, disclosed:** measured in the `bc35f49`
+worktree, `_actions_for("read_and_summarize", …)` returned `frozenset()` there and returns
+`frozenset({"read"})` here — and the retired spelling gained it too, because both now reach the same row. The
+cause is registry membership, not a new rule: only `search_web` of the twelve web names was registered at
+`HEAD` (25 rows, `read_and_summarize` absent), so the old name fell through to `LEGACY_READ_ONLY_TOOLS` and
+was not in it. A truthful "Done - I read the page and summarised it." was rejected before this commit and is
+accepted now. **Kept as gaps on purpose:** `open`, `google_open` and `browse` all measured `frozenset()` at
+`HEAD` under their own names and still measure `frozenset()` as cluster actions, so an "I opened the site"
+claim is refused exactly as it was — parity, not regression, asserted as parity in smoke leg 6. The widening is
+guarded by a negative control rather than by trust: smoke leg 5b patches `verification_adapter.tool_is_read_only`
+to return False and shows the same sentence rejected again, which is the proof that the acceptance rests on
+real read evidence and not on the tool name. §14 item 18 records the three ∅ actions as web's own evidence
+debt, the same class as item 15's four `system` actions, for a separate ruling.
+
+**Registry counters.** `tool_registry.ALIASES` **31 → 42** (the eleven web names; the leg pins the number and
+that the only bare, non-domain alias left is `remember_fact`), `agent.VALID_TOOLS` **126**, `ToolSpec(` sites in
+agent.py **25 → 25** (§9.9's figure — the cluster's row replaces `search_web`'s rather than adding one), and the
+audit population grew by exactly one advertised name: `audit_tools.audit_wiring_all` returns **126 rows**, of
+which **118 are OK and 8 UNVERIFIED** when run cold. The eight are not eight findings: `crawl_managed` and
+`run_recipe` read UNVERIFIED only because their handlers import their module inside the call, so with
+`crawl_managed` and `recipes` imported the same audit is **120 OK / 6 UNVERIFIED** and the remaining six
+(`edit_document`, `inspect_docx`, `post_to_social`, `rag_search`, `read_word_doc`, `set_word_language`) are the
+documents/social/rag ones this cluster does not touch. `web` itself is OK, and no web name — cluster or retired
+— is in either UNVERIFIED set. `tests/test_web_cluster.py:921` loads the two lazy modules before asserting,
+because a leg that passes on an import left behind by an earlier class in the same process proves nothing.
+
+**Tests: one new module, ten retargeted, nothing deleted.** New `tests/test_web_cluster.py` — 8 classes,
+**92 legs**: `WebRegistrationTests` 10, `WebAliasTests` 14, `WebBatchTests` 9, `WebGroupModeTests` 21,
+`WebGuardTests` 9, `WebVerificationTests` 9, `WebCatalogTests` 15, `WebManualContractTests` 5. Retargeted, each
+repointed to the carrier that now answers: `test_autonomous_native.py` (**13 → 15 legs**, fixtures' `TOOLS`
+header, `_call` payload, and five expectations moved from the retired name to `{"tool": "web", "args":
+{"action": …}}`; the batch leg now asserts `["web", "web"]` with `["search", "fetch"]`, and two new legs prove
+a retired name keeps its action through resolution and that the advertised schema enumerates `WEB_ACTIONS`),
+`test_browser_integration.py` (the `browse_web` registry leg renamed to assert the cluster is advertised once
+and the old name nowhere, plus both spellings refused with the same sentence), `test_web_tools.py`,
+`test_tool_registry.py` (31 → 42, `search_web` → `web` in the advertised set), `test_skills_integration.py`,
+`test_prompt_router.py`, `test_hud_core.py` (the pet's reading-pose key: `read_and_summarize` →
+`web[summarize]`, which is why `_PET_READ_CALLS` gained `("web", "summarize")`), `test_native_turn_wiring.py`,
+`test_request_tool.py` and `test_autonomous_task_integration.py` (both as described above). Per-module leg
+counts in the eleven pre-existing modules are **unchanged except `test_autonomous_native`'s +2**, and
+`goal_verification.py`'s required-tool comparison now resolves both sides through the alias table
+(`_is_path_call` :134, `_requirement_met` :139) so a goal written as `deep_research` is met by a `web[research]` call, while an
+action-named requirement still cannot be satisfied by a different action of the same cluster.
+
+**Gate run on the touched suites.** Twelve modules in one process: **`Ran 545 tests … FAILED (failures=1)`**
+(`scratch/web_touched_suites2.txt`, and the same again after the keyword trim in
+`scratch/web_touched_suites3.txt`, so the trim moved no leg and no verdict). The one failure is
+`test_real_python_creates_docx_and_host_inspects_its_contents`, and it is **pre-existing**: the same twelve
+modules minus the new file, run in the detached `bc35f49` worktree, report **`Ran 451 tests … FAILED
+(failures=1)`** with **the identical test name** and the same cause (`The existing Python sandbox profile has no
+ACL state; refusing to reuse it.`). 545 − 451 = 94 = the 92 new legs plus `test_autonomous_native`'s 2, so no
+leg left the suite. The first run of this pair (`scratch/web_touched_suites.txt`) was **red in three**, and the
+two extra names were the `test_request_tool` wording assertions above — they were failing against my own new
+message, not against untouched code, and were fixed by repointing the assertion rather than by restoring the
+old string.
+
+**Full-tree sweep: 116 modules, 2,625 tests, and no new failure name.**
+`scratch/sweep_full_step6_web_final.txt` (one subprocess per module, the standing runner) discovers **118
+modules**, runs **116** — the two exclusions are §9.1's recorded hangs, `test_execute_python` and
+`test_python_sandbox` — and reports **2,625 tests, 112 green, 4 red, 0 `NO_RESULT`**. It is the *second* sweep
+of this cluster: the first (`scratch/sweep_full_step6_web.txt`) was taken **before** the keyword trim, so its
+rows measured a tree that no longer exists, and its totals were 115 rows / 2,598 tests / 5 red. Diffed row by
+row, the two sweeps agree on **every (count, verdict) tuple they share** — 115 modules, zero differences — and
+the only change is `tests.test_skills_integration`, which printed `Ran ? -> NO RESULT` in the first and
+`Ran 27 tests in …s -> OK` inside the second (same `[88/116]` slot in both), which is exactly the 2,598 → 2,625
+gap. That first run's fifth red was therefore the runner's marker for a non-zero exit that printed no
+`OK`/`FAILED` summary; four solo replays of that module all passed — twice in the runner's exact subprocess form
+(27 tests, 2.109 s and 2.025 s), once verbose (`scratch/solo_skills_integration.txt`, 27 in 2.507 s) and once
+back-to-back after `test_skill_manager`, the module that touches the same skills directory (20 OK, then 27 OK) —
+and the re-run retires the marker rather than my arguing it away. The discarded per-module output is still why
+its cause stays unknown.
+Against the last sweep recorded before step 6 opened (`scratch/sweep_full_lessons_cap.txt`: 117 discovered /
+115 run / 2,531 tests / 111 green / 4 red) the module set gained only `test_web_cluster` (92 legs) and the only
+module whose count moved is `test_autonomous_native` (**13 → 15**), so **2,531 + 92 + 2 = 2,625** with **no module
+changing verdict**; against §14 item 15's `scratch/sweep_full_selfevidence.txt` (114 / 2,522) the same total
+reconciles as 2,522 + 92 + 4 (item 16's live-gate module) + 3 (item 13's `files` legs) + 2 (item 10's cap legs) + 2
+= 2,625. Four reds remain, all of them the pre-existing sandboxed-Python receipt family, and the comparison is by
+test name against a clean baseline rather than by verdict: the same four modules were run solo in the detached
+`bc35f49` worktree (`scratch/head_rednames_step6.txt`) and in this tree (`scratch/step6_rednames.txt`),
+normalised in `scratch/step6_redname_compare.txt`, and all four agree on **count and verdict** (38 → 38, 7 → 7,
+11 → 11, 37 → 37; `FAILED (failures=1)`, `(failures=2)`, `(errors=2)`, `(failures=9, errors=1)` on both sides)
+with **15 failing names on each side, 0 names new to this cluster and 0 names fixed by it**.
+
+**GUI smoke: seven legs, live dispatch, model boundary counted.** `tests/gui_web_cluster_smoke.py`, offscreen
+Qt `AgentWindow`, `scratch/gui_web_step6.txt`, exit 0, **`OK: 7 web-cluster legs, two stubbed page summaries,
+no provider spend.`** Re-run after the keyword trim as `scratch/gui_web_step6b.txt`: every stdout line is
+`diff`-identical, and the only difference in the two captures is where the single `[alias] search_web -> web`
+line lands, because that diagnostic goes to stderr (agent.py:1401) while the leg output goes to stdout and a
+`2>&1` capture interleaves them by buffer flush, not by cause. The legs are: `web[frobnicate]` refused by the envelope before any handler runs, with the
+enum echoed back (measured text, not the "unknown action" wording I first asserted — the schema answers first);
+live `web[search]` returning real results, `_actions_for == {"read"}`, claim accepted; the retired `search_web`
+arriving on the step line as `search_web[search](…)` and accepted; live `web[fetch]` with pair parity against
+`web_fetch`; `web[summarize]` accepted with the claim *"Done - I read the page and summarised it."* and both
+spellings measuring `{"read"}`; 5b's negative control; `web[open]` with `_open_in_new_tab` stubbed and the URL
+recorded once, asserted as **rejected** to document the ∅ parity against `open_website` and `browse_web`; and
+`web[browse]` with `browser_agent.load_settings` forced to `enabled=False` and `run_task_sync` stubbed to raise,
+so the refusal is the real one and the executor is provably never called. The stubbed planner is counted, not
+assumed: the run asserts exactly **2** model calls and checks both prompts, because leg 5b legitimately
+re-summarizes after its claim is rejected.
+
+**Deliberately not changed.** The eleven handlers, their timeouts and their docstrings (only the dispatcher's
+registry description and the manual teach the new shape); `LEGACY_READ_ONLY_TOOLS`, which still names
+`search_web` and is now unreachable for it because `call_action` resolves the alias before the fallback is
+consulted; the `crawl_managed`/`recipes` lazy imports that make the auditor answer UNVERIFIED in a cold
+process; and the raw `browse_web` function, which stays a callable for the GUI's `/browse` path.
+
+**Not verified.** Unchanged from §9.7/§9.9: the §3.2 selection eval has not been re-run (paid provider calls,
+needs approval), so nothing here measures whether the model *chooses* `web[fetch]` over `web[summarize]` for a
+real request — the smoke stubs the planner, and §14 item 19 records that the eval suite's fixtures still name
+retired spellings. No browser act reached the machine: leg 7 forces the disabled path deliberately.
+
 ## 10. Risks and mitigations
 
 | Risk | Mitigation |
@@ -1839,6 +2068,47 @@ commit or push without a new explicit ask.
     (`scratch/sweep_full_livegate.txt`) — +1 module and +4 tests over §15's item-15 sweep, from the new gate
     module alone, with the same four reds. A sweep no longer needs a quiet desktop.
 
+17. **Three paid provider calls were spent by `tests/test_autonomous_native.py` before the guard existed**
+    (found while collapsing `web`, 2026-12-03 — disclosed, not hidden). Three legs in that module asserted the
+    native tool-call shape but left `agent._autonomous_native_reply` un-stubbed, so when the collapse changed
+    what the native path returns, each leg fell through to the text protocol and asked the provider a real
+    question. The tell is the one §9.9 already records for this transport: a leg that should take 1.5-2.0 s
+    taking 8-9 s. Fixed by a four-line helper, `_no_paid_fallback` (`tests/test_autonomous_native.py:38`), which
+    patches `agent.ask_llm_direct` to raise `AssertionError("fell back to the paid text protocol")` and is now
+    entered by all three shape legs — so the fallback *is* the failure, and a future collapse cannot spend money
+    silently from this module. **What it does not cover:** the guard is per-leg, not module-wide, so a new leg
+    that forgets it still costs; the honest version would be a `setUp` patch on the whole class, which was not
+    done here because two legs legitimately exercise `ask_llm_direct`'s parsing. Left open as a test-hygiene
+    debt rather than claimed solved.
+18. **Three `web` actions can prove nothing, and this cluster did not change that** — opened by §9.10, 2026-12-03.
+    Measured in a detached `bc35f49` worktree and again on the final tree: `_actions_for` returns `frozenset()`
+    for `open`, `google_open` and `browse` under both spellings, so a truthful "I opened youtube.com for you" is
+    rejected as unprovable exactly as it was before the collapse. This is item 15's class of defect on a new
+    domain, and the same objection applies to fixing it silently: `("web", "open") → {start}` would let any
+    successful open vouch for every `start` claim in the turn, including `system[beep]`'s. **Needs the same
+    ruling as item 15, per-action opt-in, before step 6's remaining clusters can be trusted to say what they
+    did.** The deliberate opposite case is `summarize`, which *did* widen (∅ → `{read}`, §9.10) because it came
+    through registry membership rather than a new row — recorded so the two directions are not confused: one is
+    a side effect of registering a tool that was never registered, the other would be a new grant.
+19. **The selection eval's web fixtures still name retired spellings, and they only score correctly because the
+    alias layer survives** (read from `evals.py` + both suites, 2026-12-03). In each of
+    `evals_suites/selection_v1.json` (60 cases) and `selection_v2.json` (61), **7 cases name a retired web tool
+    as `expected_tool`** (`web_search`, `web_fetch`, `web_open_website`, `web_google_and_open`, `web_browse`,
+    `web_crawl`, `web_map`) **and 11 more forbid one**. Nothing is mis-graded today, and that is verified rather
+    than assumed: `evals.py:193-204` runs every fixture name and every model reply through
+    `tool_registry.call_action`, so the `web_search` case is graded as the pair `("web", "search")` and a model
+    answering `web[search]` passes — 27 of 60 v1 expectations and 15 of 61 v2 resolve to an action this way, and
+    measured across both suites there are **zero cases whose expectation is a bare cluster with no action**, so no
+    case silently accepts any action of the tool it names. **The debt is the dependency, not the number.**
+    `_case_passed` bars a forbidden entry that resolves to *no* action at the whole-tool level (`evals.py:442-443`)
+    and matches an expected pair by name first (`:444`), so the moment a retired name stops resolving — if §7's
+    alias rows are ever dropped, which is the only reason to drop them — those 7 expectations become
+    unsatisfiable (loud: every run reports them as `wrong_tool`) while those 11 forbiddens become **no-ops
+    (silent: a case that meant to bar `web[search]` bars a name no call can carry)**. Retargeting the fixtures to
+    `web` + `expected_action` removes the dependency. Held, with the §3.2 re-run, because both are fixture edits
+    and the re-run spends provider calls: §8's "one cluster per commit" does not get an eval run per cluster
+    without approval.
+
 ## 15. Where this step's evidence lives
 
 Nothing needed to reproduce a number by hand: `scratch/baseline_4a7fa32.txt` +
@@ -2056,3 +2326,63 @@ content, and needs a no-op `_migrate_legacy_rules` because that function writes.
   the last payload dump `docs/reports/tool-payload-2026-12-03.json` at **94 declarations / 29,505 chars**
   (98 / 30,719 autonomous) for commit `4ad3fd9` — that report predates HEAD, and no dump was re-taken because
   this commit changes no spec text.
+
+**Step 6's first cluster (`web`) adds:** `scratch/sweep_full_step6_web_final.txt` (the authoritative **118
+discovered / 116 run / 2,625 tests / 112 green / 4 red / 0 `NO_RESULT`** sweep of the final tree, one subprocess
+per module) and `scratch/sweep_full_step6_web.txt` (the same sweep taken before the keyword trim: 115 rows,
+2,598 tests, 5 red — kept because §9.10's reconciliation of the two is the difference of their
+`[88/116] tests.test_skills_integration` lines) plus `scratch/sweep_full_step6_web.txt.parsed.json` (the first
+run's rows as (count, verdict) tuples). Red names:
+`scratch/step6_rednames.txt` (this tree, the four sandboxed-Python modules run solo),
+`scratch/head_rednames_step6.txt` (the same four run solo in the detached `bc35f49` worktree), and
+`scratch/step6_redname_compare.txt` (the normalised pair: 15 names on each side, 0 new, 0 fixed). The fifth
+red line's replay evidence is `scratch/solo_skills_integration.txt` (27 tests in 2.507 s, verbose).
+The twelve-module gate is `scratch/web_touched_suites.txt` (545, failures=3 — the two wording legs §9.10 records
+as my own), `scratch/web_touched_suites2.txt` (545, failures=1) and `scratch/web_touched_suites3.txt`
+(the same 545 / failures=1 after the keyword trim); its baseline is `scratch/web_touched_baseline.txt`
+(**451, failures=1**, the same twelve modules minus the new file, run in the worktree). Prompt numbers are in
+`scratch/prompt_step6_numbers.txt` (15,898 / 478 / 15,420) and `scratch/prompt_head_numbers_bc35f49.txt`
+(15,254 / 0 / 15,254), both from `scratch/prompt_no_blocks.py`, which also dumps the rendered prompt to
+`scratch/prompt_step6_final.txt` (this tree) and `scratch/prompt_head_bare_bc35f49.txt` (`bc35f49`).
+Payload: the committed `docs/reports/tool-payload-2026-12-03-post-web.json` against the committed
+`docs/reports/tool-payload-2026-12-03.json`, differenced by `scratch/probe_payload_diff.py` (the three-part
+attribution: 2,987 removed, 725 added, empty changed-length list) and `scratch/probe_payload_provenance.py`
+(the `4ad3fd9`-stamped baseline versus the worktree re-run: identical in all three scenarios), with the raw
+worktree dump kept as `scratch/payload_head.json` and the older scenario-total helper `scratch/payload_totals.py`.
+Behaviour facts quoted in §9.10 came from these probes: `scratch/probe_web_cluster_facts.py` (ALIASES /
+VALID_TOOLS / `ToolSpec(` sites / the eleven effect classes / per-action evidence for cluster and retired
+spellings / `GROUP_SAFE_ACTIONS` / advertised-set membership), `scratch/probe_registry_head.py` (HEAD had 25
+registry rows and `search_web` was the only web name among them), `scratch/probe_web_evidence_head.py` (HEAD's
+`_actions_for` for each of the eleven retired names, which is the source of both the `read_and_summarize`
+widening and the three ∅ actions), and the two audit probes — **whose names are inverted and should be read as
+such**: `scratch/probe_audit_nocold.py` is the *cold* process (126 rows, 118 OK, 8 UNVERIFIED) and
+`scratch/probe_audit_cold.py` is the one that pre-imports `crawl_managed` and `recipes` (120 OK / 6 UNVERIFIED,
+plus the `web` row and the retired-name list). Rule groups: `scratch/probe_web_rule_groups.py` →
+`scratch/rulegroups_head.txt` + `scratch/rulegroups_step6.txt` (nine web-shaped goals) and
+`scratch/probe_web_group_carriers.py` → `scratch/groups_head.txt` + `scratch/groups_step6.txt` (the
+`catalog ∩ set` carrier tables and six narrow goals). Keyword parity: `scratch/webtokens_head.txt` (HEAD's
+union, 22) and `scratch/webtokens_step6.txt` (the row **as first drafted**, 27) were inline heredocs and have no
+script behind them, so the comparison is re-runnable only through `scratch/probe_web_tokens.py`, saved as a file
+for this record and run as `scratch/webtokens_head_b.txt` + `scratch/webtokens_step6b.txt` (**22 vs 21**, the row
+**as committed**). The probe's first version passed `agent.VALID_TOOLS` straight to `prompt_catalog.build_tools`
+and died with `TypeError: unhashable type: 'set'` — the same `lru_cache` trap §14 item 13's `probe_catalog_ab.py`
+records, so the fix is `frozenset(agent.VALID_TOOLS)`, not a different probe. Smoke:
+`tests/gui_web_cluster_smoke.py` run as `scratch/gui_web_step6.txt` and re-run post-trim as
+`scratch/gui_web_step6b.txt`.
+**Reproducibility caveat:** eleven of the captures listed above were produced by running a probe or suite
+*inside* `C:/Users/USER/AgentBot_head`, a detached `bc35f49` worktree created for the comparison —
+`prompt_head_numbers_bc35f49.txt`, `prompt_head_bare_bc35f49.txt`, `payload_head.json`,
+`web_touched_baseline.txt`, `head_rednames_step6.txt`, `rulegroups_head.txt`, `groups_head.txt`,
+`webtokens_head.txt`, `webtokens_head_b.txt`, `registry_head.txt` (25 rows, `search_web` the only registered web
+name, `action_effects` empty) and `evidence_head.txt` (HEAD's `_actions_for` for all eleven names: `read` for
+the six read acts, `run` for `run_recipe`, `create`+`save` for `deep_research`, and `[]` for
+`read_and_summarize`, `open_website`, `google_search_and_open`, `browse_web`). That worktree is deleted once the
+prompt dump, the payload numbers and the baseline red names are copied out, so re-running any "HEAD measures X"
+claim needs `git worktree add ../AgentBot_head bc35f49` first, and `scratch/probe_payload_provenance.py`
+hard-codes that path. The last two (`registry_head.txt`, `evidence_head.txt`) were re-run for this record, and
+because each imports `agent` the store was hashed before and after them with
+`%TEMP%\kestrel_probe\hashstore.py` (`scratch/store_before_headprobes.txt`,
+`scratch/store_after_headprobes.txt`): **20 files, sizes and hashes identical**, i.e. the probes were read-only.
+§14 item 17's three paid provider calls are evidenced by the module itself: the legs that spent them are now
+guarded by `tests/test_autonomous_native.py:38` (`_no_paid_fallback`), and the 8-9 s vs 1.5-2.0 s tell that found
+them is a `-v` timing line, so the spend is deliberately not reproducible from this tree — the guard is.

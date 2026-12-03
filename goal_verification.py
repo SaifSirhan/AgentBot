@@ -38,6 +38,10 @@ _PATH_TOOLS = {
     "write_file", "edit_document", "edit_docx_safe", "create_document",
     "save_document", "export_document", "convert_document", "deep_research",
 }
+# A cluster records its own name and carries the acting verb inside the payload,
+# so `_PATH_TOOLS` alone cannot see `web[research]`. Only the actions whose
+# retired name was a path tool appear here; the collapse adds no new evidence.
+_PATH_ACTIONS = {("web", "research"), ("files", "write")}
 _PATH_KEYS = {"path", "filepath", "filename", "output", "output_path", "output_file",
               "destination", "dest", "target"}
 _POLICY = """Audit whether the immutable original goal is demonstrably complete.
@@ -125,6 +129,26 @@ def _python_paths(code: str) -> list[str]:
 
     visit(tree)
     return paths
+
+
+def _is_path_call(tool: str, args) -> bool:
+    """Whether one recorded call is a tool that writes a document."""
+    return tool in _PATH_TOOLS or call_action(tool, args) in _PATH_ACTIONS
+
+
+def _requirement_met(required: tuple, performed: set) -> bool:
+    """Whether a tool the goal named is among the calls that actually succeeded.
+
+    Both sides resolve through the alias table, so a goal that says
+    `deep_research` is satisfied by the `web[research]` call the collapsed
+    catalog teaches. A requirement that names an action still cannot be met by a
+    different action of the same cluster, which is what the name-only comparison
+    guaranteed while every action had its own name.
+    """
+    tool, action = required
+    if action is None:
+        return any(done[0] == tool for done in performed)
+    return required in performed
 
 
 def _tool_paths(tool: str, args: dict) -> list[str]:
@@ -477,13 +501,18 @@ class AutonomousGoalVerifier:
             if _successful(record):
                 successful.append(record)
         self._check_cancelled()
-        missing = self._required_tools - {record.tool for record in successful}
-        if missing:
-            return Verification(False, "Missing successful required tools: " + ", ".join(sorted(missing)))
+        if self._required_tools:
+            performed = {call_action(record.tool, record.arguments)
+                         for record in successful}
+            missing = [name for name in self._required_tools
+                       if not _requirement_met(call_action(name), performed)]
+            if missing:
+                return Verification(False, "Missing successful required tools: " + ", ".join(sorted(missing)))
         if not has_substantive_success(history) or not successful:
             return Verification(False, "No successful substantive task action; controls are not evidence.")
         if self._needs_docx and not any(
-            record.tool in _PATH_TOOLS or record.tool == "execute_python"
+            _is_path_call(record.tool, record.arguments)
+            or record.tool == "execute_python"
             for record in successful
         ):
             return Verification(False, "No successful document-writing tool action.")

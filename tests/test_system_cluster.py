@@ -259,7 +259,9 @@ class SystemAliasTests(unittest.TestCase):
         bare = {name for name, target in tool_registry.ALIASES.items()
                 if isinstance(target, str)}
         self.assertEqual(bare, {"remember_fact"})
-        self.assertEqual(len(tool_registry.ALIASES), 31)
+        # Every cluster collapse adds its retired spellings here: 31 through the
+        # `system` cluster, plus the eleven web names.
+        self.assertEqual(len(tool_registry.ALIASES), 42)
 
     def test_an_old_name_runs_the_same_handler_as_the_cluster(self):
         seen = []

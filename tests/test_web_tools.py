@@ -213,9 +213,11 @@ class RegistryTests(unittest.TestCase):
     def test_web_fetch_replaces_fetch_clean(self):
         self.assertIn("web_fetch", agent.VALID_TOOLS)
         self.assertNotIn("fetch_clean", agent.VALID_TOOLS)
-        self.assertIn("web_fetch", agent.TOOL_DESCRIPTIONS)
+        # `web_fetch` is now a dispatchable action, not a prompt tool, so the
+        # cluster is what the model is shown and the manual teaches.
+        self.assertNotIn("web_fetch", agent.TOOL_DESCRIPTIONS)
         manual = agent.load_skill_tool("core_tools")
-        self.assertEqual(manual.count("web_fetch(input)"), 1)
+        self.assertEqual(manual.count('web(action="fetch"'), 1)
         self.assertNotIn("fetch_clean(input)", manual)
 
     def test_execute_tool_dispatches(self):

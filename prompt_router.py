@@ -22,7 +22,8 @@ RULES = {
     ),
     "research": (
         "Research: gather evidence from multiple sources before answering; "
-        "use search_web for live results and cite real URLs."
+        "use web[search] for live results and web[summarize] to read a URL, "
+        "and cite real URLs."
     ),
     "weather": (
         "Weather: use the weather tool for live conditions, temperature, rain, "

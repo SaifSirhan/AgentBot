@@ -11,11 +11,10 @@ FILE_TOOLS = frozenset({
     "files", "execute_python", "edit_document", "inspect_docx",
     "edit_docx_safe", "read_word_doc", "set_word_language", "scan_file",
     "quarantine_file", "list_quarantine", "watch_folder", "stop_watching",
-    "deep_research",
 })
 
 OS_TOOLS = frozenset({
-    "system", "open_website", "list_windows", "focus_window",
+    "system", "list_windows", "focus_window",
     "close_window", "screen", "click_coordinates", "type_text",
     "get_pixel_color", "uia_click", "uia_type",
     "screen_copilot", "save_macro", "play_macro",
@@ -39,9 +38,14 @@ MUSIC_TOOLS = frozenset({
 SECURITY_TOOLS = frozenset({"kali_task", "kali_scope"})
 
 DESCRIPTIONS = {
-    "search_web": "Search the live web and return titles, URLs, and summaries.",
-    "read_and_summarize": "Fetch a URL and summarize it.",
-    "google_search_and_open": "Google search and open the top result.",
+    "web": (
+        "Work the web with one action: search = a query, summarize = read and "
+        "shorten a URL, fetch = a URL as Markdown, map = a site's URLs, crawl = "
+        "'url|max_pages', managed_crawl = 'url|mode', research = a topic saved "
+        "as a .md report, open = a URL or site name, google_open = search and "
+        "open the top result, browse = 'https://site | task', recipe = a saved "
+        "browser recipe. Input: {\"action\": one of those, \"input\": the "
+        "argument}."),
     "youtube_search": "Search YouTube and open the top result.",
     "get_video_links": "YouTube result links without opening them.",
     "play_on_youtube": "Play a song on YouTube Music.",
@@ -85,7 +89,6 @@ DESCRIPTIONS = {
         "'play|pause|next|prev|stop', notify, beep. Input: "
         '{"action": status|battery|time|open_app|lock|sleep|shutdown|restart|'
         'volume|media|notify|beep, "input": the argument}.'),
-    "open_website": "Open a URL, or search and open a name.",
     "list_windows": "List open windows.",
     "focus_window": "Focus a window by partial title.",
     "close_window": "Close a window by partial title.",
@@ -128,7 +131,6 @@ DESCRIPTIONS = {
     "scan_file": "Hash and scan a file for malware indicators.",
     "scan_process": "Inspect a running process.",
     "quarantine_file": "Move a suspicious file to quarantine.",
-    "browse_web": "Run a restricted, allowlisted browser task.",
     "load_skill": "Read a skill's full manual or a tool input format.",
     "sprite_control": (
         "Move the desktop pet: fly to a point, fly around, pop in or out, "
@@ -156,7 +158,9 @@ EXTRA_KEYWORDS = {
                "beep", "toast", "open", "app", "launch", "application",
                "docker", "terminal", "server", "code", "lock", "sleep",
                "shutdown", "restart", "reboot"),
-    "open_website": ("open", "website", "site", "url", "browser"),
+    "web": ("browse", "browser", "crawl", "deep", "fetch", "google", "look",
+            "managed", "map", "open", "read", "recipe", "research", "run",
+            "search", "site", "summarize", "up", "url", "web", "website"),
     "screen": ("screen", "screenshot", "capture", "desktop", "look", "vision",
                "window", "ocr", "read", "elements", "automation", "tree"),
     "click_coordinates": ("click", "desktop", "screen"),
@@ -172,7 +176,6 @@ EXTRA_KEYWORDS = {
                           "app", "localhost", "server", "complex", "manager"),
     "play_macro": ("macro", "play", "movie", "film", "episode", "stremio"),
     "save_macro": ("macro", "save", "record"),
-    "search_web": ("search", "web", "google", "look", "up"),
     "rag_search": ("search", "documents", "notes", "files", "rag"),
     "weather": ("weather", "forecast", "temperature"),
     "air_quality": ("aqi", "air", "quality", "pollution"),

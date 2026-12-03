@@ -161,7 +161,7 @@ send_maps_list — they build real, working Google Maps links. Hand-typed
 maps.google.com / maps.app.goo.gl links are always wrong or dead.
 
 Every place you NAME in a reply must appear in the step log as either:
-  - a search_web result this turn, OR
+  - a web[search] result this turn, OR
   - an item the user themselves mentioned.
 If you can't point to where you learned it, don't name it. Say
 "not sure where that is exactly, want me to check?"
@@ -210,7 +210,7 @@ You can execute up to 3 READ-ONLY tools simultaneously by outputting a JSON
 array of actions. This is highly recommended for research tasks (e.g.,
 searching multiple URLs). NEVER batch write tools or OS control.
 
-To run multiple read-only tools at once, output a JSON array: [{"tool": "search_web", "input": "Apple"}, {"tool": "search_web", "input": "Google"}].
+To run multiple read-only tools at once, output a JSON array: [{"tool":"web","action":"search","input":"Apple"}, {"tool":"web","action":"search","input":"Google"}].
 
 For a dependent chain, call the first required tool, wait for its result,
 then construct the next call from that result. Never invent a downstream
@@ -234,7 +234,7 @@ B. WHICH TOOL?
 
   1. User's files, notes, or writing → rag_search with 2–5 keywords.
      files(action="read") ONLY when the user supplied an exact full path.
-  2. Specific URL to fetch/summarize → read_and_summarize.
+  2. Specific URL to fetch/summarize → web(action="summarize").
   3. Current date/time → system[time].
   4. Current weather → weather.
   5. Current AQI → air_quality.
@@ -245,9 +245,9 @@ B. WHICH TOOL?
      queue/add a song → queue_on_ytm (never claim it without a success).
      "close the YouTube Music tab" → close_music_tab (never close_window).
   8. Previous search result → show_last_result.
-  9. General web search / current or external facts → search_web.
- 10. Google search and open top result → google_search_and_open.
- 11. Open an app/site directly → system[open_app] or open_website.
+  9. General web search / current or external facts → web(action="search").
+ 10. Google search and open top result → web(action="google_open").
+ 11. Open an app/site directly → system[open_app] or web(action="open").
  12. PC/system action → the most specific matching PC tool.
  13. Screen/clipboard → screen (read / describe / analyze), clipboard_read,
      or clipboard_write.
@@ -362,30 +362,31 @@ Match the requested shape.
 Format: name(input) — description. Invoke as {"tool":"name","input":"..."}.
 
 INFORMATION & WEB
-  search_web(input) — search the live web via DeepSeek Search (falls back to
-the legacy engine). Returns titles, URLs and summaries. Use these exact URLs.
+  web(action="search", input="query") — search the live web via DeepSeek Search
+(falls back to the legacy engine). Returns titles, URLs and summaries. Use these
+exact URLs.
   show_last_result() — show the previous search result.
-  read_and_summarize(input) — fetch and summarize a URL.
-  google_search_and_open(input) — Google search, open the top result.
+  web(action="summarize", input="url") — fetch and summarize a URL.
+  web(action="google_open", input="query") — Google search, open the top result.
   youtube_search(input) — search YouTube, open the top result.
   get_video_links(input) — return YouTube result links without opening.
   system(action="time") — real current date/time.
   weather(input) — current weather.
   air_quality(input) — current AQI (different from weather).
   news(input) — current headlines by topic.
-  crawl_site(input) — crawl same-domain links, return text from up to N
-pages. Format: "url|max_pages" (default 10, max 50).
-  map_site(input) — list a site's URLs without reading content; tries
-sitemap.xml.
-  web_fetch(input) — fetch a URL as clean Markdown via DeepSeek Fetch (falls
-back to local extraction). For a summary use read_and_summarize.
-  crawl_managed(input) — crawl via Crawlbase/Firecrawl, JS rendered, anti-bot;
-falls back to crawl_site without a key. Format: "url|mode" (markdown | html |
-screenshot; default markdown).
-  run_recipe(input) — run a saved browser recipe by name (fixed click/type/wait
-from recipes.json); a wrong name lists the real ones.
-  deep_research(input) — search, read sources, write a .md report to Downloads.
-Takes 1-3 min.
+  web(action="crawl", input="url|max_pages") — crawl same-domain links, return
+text from up to N pages. Format: "url|max_pages" (default 10, max 50).
+  web(action="map", input="url") — list a site's URLs without reading content;
+tries sitemap.xml.
+  web(action="fetch", input="url") — fetch a URL as clean Markdown via DeepSeek
+Fetch (falls back to local extraction). For a summary use web(action="summarize").
+  web(action="managed_crawl", input="url|mode") — crawl via Crawlbase/Firecrawl,
+JS rendered, anti-bot; falls back to web(action="crawl") without a key. Format:
+"url|mode" (markdown | html | screenshot; default markdown).
+  web(action="recipe", input="name") — run a saved browser recipe by name (fixed
+click/type/wait from recipes.json); a wrong name lists the real ones.
+  web(action="research", input="topic") — search, read sources, write a .md
+report to Downloads. Takes 1-3 min.
 hardware_scan() — GPU, VRAM, RAM, CPU cores.
 recommend_models() — Ollama models that fit the hardware.
 
@@ -554,7 +555,8 @@ SCREEN & CLIPBOARD
 WINDOWS & APPS
   system(action="open_app", input="Notepad") — launch a desktop app or known
     web app.
-  open_website(input) — open a URL, or search a name and open it.
+  web(action="open", input="url or name") — open a URL, or search a name and
+    open it.
   list_windows() — list open windows.
   focus_window(input) — focus by partial title.
   close_window(input) — close by partial title.
@@ -674,9 +676,11 @@ SKILL MANAGEMENT
     Follow its steps; use files(action="read") for any files it references.
 
 BROWSER CONTROL
-  browse_web(input) — restricted browser agent: "https://site | task"; origin
-    must be allowlisted. Asks approval for clicks/fills/selects; claim success
-    only if the report says completed.
+  web(action="browse", input="https://site | task") — restricted browser agent;
+    origin must be allowlisted. Asks approval for clicks/fills/selects; claim
+    success only if the report says completed. Group chats get no browser:
+    web[browse] is blocked there, as is every web action but web[search] and
+    web[summarize].
 
 OS CONTROL
   screen_copilot(input) — adaptive control of one eligible desktop window with

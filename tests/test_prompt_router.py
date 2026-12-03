@@ -441,7 +441,7 @@ class AgentRoutingTests(unittest.TestCase):
                          set(self.agent.VALID_TOOLS) - pc.SECURITY_TOOLS
                          - set(tool_registry.ALIASES))
         self.assertIn("files", allowed)
-        self.assertIn("search_web", allowed)
+        self.assertIn("web", allowed)
         # A retired name stays dispatchable but is not part of the grant set, so
         # a model cannot be told the old spelling exists.
         self.assertNotIn("read_file", allowed)
@@ -459,7 +459,7 @@ class AgentRoutingTests(unittest.TestCase):
     def test_core_rules_ban_tool_meta_commentary(self):
         prompt = self.agent._build_plan_prompt("hello", "")
         self.assertIn("NEVER explain your tool availability to the user.", prompt)
-        self.assertIn('Do not say "I don\'t have search_web this turn".', prompt)
+        self.assertIn('Do not say "I don\'t have web[search] this turn".', prompt)
         self.assertIn("Do NOT generate meta-commentary", prompt)
 
     def test_group_mode_keeps_the_existing_tool_index(self):

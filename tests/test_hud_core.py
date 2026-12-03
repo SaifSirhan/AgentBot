@@ -1962,15 +1962,17 @@ class PetToolPoseTests(unittest.TestCase):
         self.assertEqual(self.pet.pet_state, "thinking")
 
     def test_each_read_tool_swaps_the_pose_to_the_book(self):
-        for tool in ("read_file", "rag_search", "read_and_summarize"):
+        for tool in ("read_file", "rag_search", "read_and_summarize",
+                     "web[summarize]"):
             with self.subTest(tool=tool):
                 self.window._live_steps = []
                 self._report(tool)
                 self.assertEqual(self.pet.pet_state, "reading")
 
     def test_other_tools_keep_the_laptop(self):
-        for tool in ("search_web", "write_file", "patch_file", "open_app",
-                     "system_status", "chat", "find_files", "grep_group_chat"):
+        for tool in ("search_web", "web[fetch]", "web[browse]", "write_file",
+                     "patch_file", "open_app", "system_status", "chat",
+                     "find_files", "grep_group_chat"):
             with self.subTest(tool=tool):
                 self.window._live_steps = []
                 self._report(tool)

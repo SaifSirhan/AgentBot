@@ -264,6 +264,12 @@ DOMAIN_ACTION_EVIDENCE = {
     ("system", "notify"): frozenset({"send", "publish"}),
     ("system", "beep"): frozenset({"start"}),
     ("system", "open_app"): frozenset({"start"}),
+    # The `web` cluster. The six read actions and the four that only drive a
+    # browser need no row: the first fall through `tool_is_read_only` to `read`,
+    # the second prove nothing, exactly as `open_website` and `browse_web` proved
+    # nothing alone. These two are the actions whose own name carried a verb.
+    ("web", "recipe"): TOOL_EVIDENCE["run_recipe"],
+    ("web", "research"): TOOL_EVIDENCE["deep_research"],
 }
 
 
