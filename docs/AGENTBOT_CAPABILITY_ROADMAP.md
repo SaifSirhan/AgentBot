@@ -162,7 +162,7 @@ Suggested groupings, derived from the actual `VALID_TOOLS` set:
 | `media` | `youtube_search`, `play_on_youtube`, `queue_on_ytm`, `close_music_tab`, `stream_media`, `get_video_links`, `musicapp_control`, `video_player` paths | `system_control` |
 | `images` | `generate_image`, `describe_image`, `reply_with_gif`, `send_gif`, `gif_*` | mixed |
 | `security_lab` | `kali_task`, `kali_scope`, `scan_file`, `scan_process`, `quarantine_file`, `list_quarantine`, `hardware_scan`, `recommend_models`, `whitelist` | `system_control`, **keep the existing scope/approval wrapper exactly as-is underneath** |
-| `skills` | `skill_manage`, `load_skill`, `capability_health`, `run_command`, `execute_python`, `clipboard_read/write`, `watch_folder`, `stop_watching`, `watch_system_condition`, `sprite_control`, `post_to_social`, `send_maps_url`, `send_maps_list`, `delegate_to_qoder` | *last group; several stay standalone* |
+| `skills` | `skill_manage`, `load_skill`, `capability_health`, `run_command`, `execute_python`, `clipboard_read/write`, `watch_folder`, `stop_watching`, `watch_system_condition`, `sprite_control`, `post_to_social`, `send_maps_url`, `send_maps_list` | *last group; several stay standalone* |
 
 `chat`, `done`, `request_tool`, `finish`, `show_last_result` stay as-is.
 

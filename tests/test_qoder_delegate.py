@@ -343,6 +343,21 @@ class DeletionSweepTests(unittest.TestCase):
             autonomous_engine.AutonomousLoop.__init__).parameters
         self.assertIsNone(defaults["delegation_tool"].default)
 
+    # Sized narrow, not general, on measurement. The general form (every
+    # backticked name in the roadmap's section 4.1 table must be a declared
+    # tool, an alias or a cluster action) was probed against the tree: 16 rows,
+    # 151 distinct names, 126 resolve, 25 do not. Those 25 are the table's own
+    # vocabulary rather than dead tools -- proposed cluster names (`desktop`,
+    # `web`, `gmail`, `tasks`), effect classes (`read_only`, `system_control`),
+    # notational shorthands (`window_*`, `gif_*`, `clipboard_read/write`), and
+    # two commit SHAs quoted in prose. A general guard would therefore be red on
+    # things this slice does not own; weakening one to dodge them is the same
+    # move the sweep forbids, so this asserts only the claim Slice 4 made false.
+    def test_roadmap_does_not_advertise_the_deleted_tool(self):
+        roadmap = Path(root, "docs/AGENTBOT_CAPABILITY_ROADMAP.md")
+        self.assertTrue(roadmap.is_file(), f"no roadmap to guard: {roadmap}")
+        self.assertNotIn("delegate_to_qoder", roadmap.read_text(encoding="utf-8"))
+
 
 if __name__ == "__main__":
     unittest.main()
