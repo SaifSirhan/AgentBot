@@ -193,7 +193,11 @@ class AutonomousLoop:
         tool_registry=None,
         polling_tools: Collection[str] = (),
         wall_clock_timeout: float = DEFAULT_WALL_CLOCK_TIMEOUT,
-        delegation_tool: str | None = "delegate_to_qoder",
+        # Slice 4 retired the IDE delegation tool. Defaulting this to
+        # `delegate_task` would give /autonomous a new delegation gate, which a
+        # deletion sweep must not do, so the feature is now opt-in: a caller
+        # that wants it passes the tool name (spec OQ16).
+        delegation_tool: str | None = None,
         delegation_probe_tools: Collection[str] = (
             "screenshot_background", "analyze_screenshot"),
         delegation_success_markers: Collection[str] = DELEGATION_SUCCESS_MARKERS,

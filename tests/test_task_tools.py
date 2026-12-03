@@ -597,8 +597,17 @@ class QoderDelegationToolTests(unittest.TestCase):
             "input": {"task_title": title, "goal": goal},
         })
 
+    # Task 6's pin shape: a single-token commit the preflight wrapper establishes.
+    PIN = "340ff99d1c7b4e0a9f6e2d5c8b1a0f3e6d9c2b5a"
+
+    def _target(self, qd):
+        return qd.DelegationTarget(
+            workspace=Path("C:/workspace"), base_commit=self.PIN,
+            cli_path="C:/test/qodercli.exe")
+
     def test_success_starts_one_record_and_monitor_without_completing_task(self):
         import qoder_delegate as qd
+        import qoder_monitor as qm
 
         class FakeMonitor:
             """Stands in for qoder_monitor.QoderMonitor with its exact shape.
@@ -607,16 +616,20 @@ class QoderDelegationToolTests(unittest.TestCase):
             `release_guard` and `kill_active` by keyword. A parameter missing
             here used to raise TypeError inside agent.py's broad handler, which
             degraded the delegation to `unobserved` and left this test failing
-            on a bare IndexError instead of the real defect.
+            on a bare IndexError instead of the real defect. Position 5 is the
+            `run` callable the supervisor thread drives; the old
+            `capture`/`analyze` pair retired with the screenshot watcher.
             """
 
-            def __init__(self, ledger, task_id, goal, stop_event, capture,
-                         analyze, progress, release_guard=None, *,
-                         wait=None, monotonic=None, kill_active=None):
+            def __init__(self, ledger, task_id, goal, stop_event, run,
+                         progress, release_guard=None, *,
+                         kill_active=None, monotonic=None):
                 self.ledger = ledger
                 self.task_id = task_id
                 self.goal = goal
                 self.stop_event = stop_event
+                self.run = run
+                self.progress = progress
                 self.release_guard = release_guard
                 self.kill_active = kill_active
                 self.started = False
@@ -624,22 +637,31 @@ class QoderDelegationToolTests(unittest.TestCase):
             def start(self):
                 self.started = True
 
+        # Retargeted fixture: delegate_task now drives
+        # qd.preflight_delegation (workspace + pin + CLI in one call), not the
+        # IDE-window seams. The create=False probe at agent.py:6074 still calls
+        # preflight_workspace, so its stub stays. workspace_base_commit is the
+        # pre-approval read at agent.py:6097: left real it resolves the
+        # containing repository's HEAD, so it disagrees with the pinned
+        # preflight and the void-the-approval guard at agent.py:6144 fires
+        # inside the fixture. Both reads must return the same pin.
         with mock.patch.object(qd, "preflight_workspace",
                                return_value=Path("C:/workspace")), \
-                mock.patch.object(qd, "open_workspace_window",
-                                  return_value=qd.QoderWindow(
-                                      1, "workspace - Qoder IDE", "Qoder IDE.exe",
-                                      0, 0, 100, 100)), \
-                mock.patch.object(qd, "submit_task_prompt",
-                                  return_value=qd.SUCCESS_MESSAGE), \
+                mock.patch.object(qd, "preflight_delegation",
+                                  return_value=self._target(qd)), \
+                mock.patch.object(qd, "workspace_base_commit",
+                                  return_value=self.PIN), \
                 mock.patch("qoder_monitor.QoderMonitor", FakeMonitor):
             result = self.call()
 
         import inspect
         import os_control
-        import qoder_monitor as qm
 
-        self.assertIn("Monitoring started", result)
+        # The mandated headless wording: the old text promised "Monitoring
+        # started" over a keystroke submission; the run is now a subprocess
+        # under a supervisor thread (dispatch notes, agent.py table row
+        # :6200-6202).
+        self.assertIn("headless Qoder run", result)
         # Fail loudly on the real cause: an unregistered monitor means agent.py
         # swallowed a construction error, not that an assertion downstream is
         # wrong.
@@ -655,7 +677,9 @@ class QoderDelegationToolTests(unittest.TestCase):
             list(inspect.signature(FakeMonitor.__init__).parameters),
             list(inspect.signature(qm.QoderMonitor.__init__).parameters))
         self.assertEqual(len(self.approvals), 1)
-        self.assertEqual(self.approvals[0][1], 60)
+        self.assertEqual(
+            self.approvals[0][1], self.approvals[0][0]["timeout_seconds"])
+        self.assertEqual(self.approvals[0][1], 180)
         # Spec 7.2: a successful return means the prompt was submitted and
         # monitoring is active, so the record is `running` (not `starting`).
         self.assertEqual(self.ledger.get_delegation(self.task["id"])["status"],
@@ -684,33 +708,55 @@ class QoderDelegationToolTests(unittest.TestCase):
             qd._task_delegation_active = False
             qd._task_guard_generation += 1
 
-    def _submission_patches(self, qd, submitted):
+    def _headless_patches(self, qd):
+        """The Task 6 seam set: the probe leg, the pinning wrapper, and the
+        pre-approval base-commit read.
+
+        open_workspace_window/submit_task_prompt are no longer called by
+        delegate_task, so they are gone from the fixtures; preflight_workspace
+        stays because the create=False probe before approval still runs it.
+        workspace_base_commit is the read at agent.py:6097 that the card names
+        its base commit from; unpinned it runs real git against the containing
+        repository, disagrees with the preflight pin, and trips the
+        void-the-approval guard at agent.py:6144. It returns the same PIN the
+        fake preflight pins, so the fixture controls both sides.
+        """
         return (
             mock.patch.object(qd, "preflight_workspace",
                               return_value=Path("C:/workspace")),
-            mock.patch.object(qd, "open_workspace_window",
-                              return_value=qd.QoderWindow(
-                                  1, "workspace - Qoder IDE", "Qoder IDE.exe",
-                                  0, 0, 100, 100)),
-            mock.patch.object(qd, "submit_task_prompt", return_value=submitted),
+            mock.patch.object(qd, "preflight_delegation",
+                              return_value=self._target(qd)),
+            mock.patch.object(qd, "workspace_base_commit",
+                              return_value=self.PIN),
         )
-
-    def _run_with_submission(self, submitted):
-        import qoder_delegate as qd
-        preflight, open_window, submit = self._submission_patches(qd, submitted)
-        with preflight, open_window, submit:
-            return self.call()
 
     def test_submission_error_records_failure_and_releases_guard(self):
         import qoder_delegate as qd
+        import qoder_monitor as qm
         self.addCleanup(self._clear_delegation_guard)
 
-        result = self._run_with_submission("ERROR: clipboard unavailable")
+        # Retargeted to the headless seam. The old IDE route recorded
+        # failed/SUBMIT_FAILED when submit_task_prompt returned an error after
+        # the record had opened; headless "submission" is the spawn, and every
+        # pre-spawn refusal lands before the record. What still has this test's
+        # shape is the post-record setup failure between start_delegation and
+        # the thread hand-off (agent.py:6149-6201), so this drives that: the
+        # running-beat write raises.
+        preflight, pinning, base = self._headless_patches(qd)
+        with preflight, pinning, base, mock.patch.object(
+                self.ledger, "update_delegation",
+                side_effect=RuntimeError("the running beat was refused")):
+            result = self.call()
 
         self.assertTrue(result.startswith("ERROR:"), result)
+        self.assertIn("could not be started", result)
+        self.assertIn("the running beat was refused", result)
         record = self.ledger.get_delegation(self.task["id"])
         self.assertEqual(record["status"], "failed")
-        self.assertEqual(record["error"], "SUBMIT_FAILED")
+        # One name per refusal: SPAWN_ERROR_CODE is qoder_runner.SPAWN_FAILED,
+        # the headless successor of SUBMIT_FAILED (agent.py:6192).
+        self.assertEqual(record["error"], qm.SPAWN_ERROR_CODE)
+        self.assertEqual(record["error"], "QODER_SPAWN_FAILED")
         self.assertFalse(qd._task_delegation_is_active())
         self.assertEqual(self.monitors, [])
         raw = self.path.read_text(encoding="utf-8")
@@ -720,20 +766,33 @@ class QoderDelegationToolTests(unittest.TestCase):
     def test_submission_aborted_records_cancellation_and_releases_guard(self):
         import qoder_delegate as qd
         self.addCleanup(self._clear_delegation_guard)
-        aborted = "ABORTED: kill switch is latched (Ctrl+Alt+Shift+Esc)."
 
-        result = self._run_with_submission(aborted)
+        # Retargeted: post-approval Stop now lands inside preflight_delegation,
+        # which raises _Cancelled before the record opens (the anchor-first
+        # ordering at agent.py:6105-6110). The old
+        # MONITORING_CANCELLED_QODER_MAY_CONTINUE record belongs to a mid-run
+        # stop the monitor observed; a setup cancellation that launched nothing
+        # must not claim a run may continue. The properties this test exists
+        # for — ABORTED prefix and guard release on the cancel path — are
+        # asserted unchanged, plus the absence of a record.
+        preflight, _pinning, base = self._headless_patches(qd)
+        with preflight, base, mock.patch.object(
+                qd, "preflight_delegation",
+                side_effect=qd._Cancelled()):
+            result = self.call()
 
         self.assertTrue(result.startswith("ABORTED"), result)
-        record = self.ledger.get_delegation(self.task["id"])
-        self.assertEqual(record["status"], "cancelled")
-        self.assertEqual(record["error"],
-                         "MONITORING_CANCELLED_QODER_MAY_CONTINUE")
+        self.assertIn("was not launched", result)
+        self.assertEqual(self.ledger.list_delegations(), {})
         self.assertFalse(qd._task_delegation_is_active())
         self.assertEqual(self.monitors, [])
 
-    def test_monitor_start_failure_records_unobserved_and_releases_guard(self):
+    def test_monitor_start_failure_records_failed_and_releases_guard(self):
+        # Renamed from records_unobserved: the headless route cannot leave a
+        # child running when the thread never started, so the honest record is
+        # failed with the spawn reason, not unobserved/MONITOR_UNAVAILABLE.
         import qoder_delegate as qd
+        import qoder_monitor as qm
         self.addCleanup(self._clear_delegation_guard)
 
         class FailingMonitor:
@@ -744,23 +803,27 @@ class QoderDelegationToolTests(unittest.TestCase):
                 self.started = True
                 raise RuntimeError("monitor thread refused to start")
 
-        preflight, open_window, submit = self._submission_patches(
-            qd, qd.SUCCESS_MESSAGE)
-        with preflight, open_window, submit, \
+        preflight, pinning, base = self._headless_patches(qd)
+        with preflight, pinning, base, \
                 mock.patch("qoder_monitor.QoderMonitor", FailingMonitor):
             result = self.call()
 
         self.assertTrue(result.startswith("ERROR:"), result)
-        self.assertIn("prompt was submitted", result)
-        self.assertIn("monitoring could not start", result)
-        self.assertIn("Qoder may still be running", result)
+        # The headless refusal says what the IDE route could not know: no
+        # child exists to still be running, because the CLI is only spawned
+        # from inside the thread that failed to start (agent.py:6179-6201).
+        self.assertIn("could not be started", result)
+        self.assertIn("no Qoder process was created", result)
+        self.assertNotIn("Qoder may still be running", result)
         self.assertIn("monitor thread refused to start", result)
         self.assertEqual(len(self.monitors), 1)
         self.assertTrue(self.monitors[0].started)
         record = self.ledger.get_delegation(self.task["id"])
-        self.assertEqual(record["status"], "unobserved")
-        self.assertEqual(record["error"], "MONITOR_UNAVAILABLE")
-        self.assertIn("Qoder may still be running", record["last_observation"])
+        self.assertEqual(record["status"], "failed")
+        self.assertEqual(record["error"], qm.SPAWN_ERROR_CODE)
+        self.assertNotIn("Qoder may still be running",
+                         record["last_observation"])
+        self.assertIn("headless Qoder run", record["last_observation"])
         self.assertIsNotNone(record["finished_at"])
         self.assertFalse(qd._task_delegation_is_active())
 
@@ -783,7 +846,13 @@ class QoderDelegationToolTests(unittest.TestCase):
         import qoder_delegate as qd
         self.runtime.request_approval = lambda payload, timeout=60: False
         missing = self.path.parent / "missing-agentbot-qoder-workspace"
+        # The pre-approval read is pinned here too: unpinned it fails on the
+        # deliberately-missing workspace and agent.py refuses at agent.py:6098
+        # before the card is ever built, so the denial this test exists for is
+        # never reached.
         with mock.patch.object(qd, "default_workspace", return_value=missing), \
+                mock.patch.object(qd, "workspace_base_commit",
+                                  return_value=self.PIN), \
                 mock.patch.object(qd, "preflight_workspace") as preflight:
             result = self.call()
         self.assertIn("not approved", result)
@@ -791,14 +860,54 @@ class QoderDelegationToolTests(unittest.TestCase):
         self.assertEqual(self.ledger.list_delegations(), {})
         self.assertEqual(self.updates, [])
 
-    def test_active_delegation_guard_blocks_raw_submission(self):
+    def test_active_delegation_guard_blocks_a_second_delegation(self):
+        """Retargeted, not deleted, from ``..._blocks_raw_submission``.
+
+        The old body called ``qd.delegate_to_qoder`` while the Task Master
+        guard was held and asserted the "Task Master" refusal string. That
+        ad-hoc route is gone, so the literal call cannot survive. Its
+        *property* — while a delegation is in flight a second route is refused —
+        is live and load-bearing under Ruling AC (two ``bypass_permissions``
+        runs must never overlap), so it moves onto the surviving route: the
+        process-local guard that ``delegate_task`` claims at
+        ``agent.begin_task_delegation()`` inside the post-approval block.
+        """
         import qoder_delegate as qd
+        import qoder_monitor as qm
+        self.addCleanup(self._clear_delegation_guard)
+
+        class NoThreadMonitor:
+            """Recorder whose start() would raise, so no supervisor thread runs.
+
+            If the guard ever stops firing, this turns a would-be real
+            ``QoderMonitor`` thread into a loud failure instead of a leak.
+            """
+
+            def __init__(self, *args, **kwargs):
+                self.started = False
+
+            def start(self):
+                raise AssertionError("a second Qoder run was started")
+
         release = qd.begin_task_delegation()
-        self.addCleanup(release)
-        result = qd.delegate_to_qoder(
-            "ad hoc", os_module=mock.Mock(), find_windows=lambda: [],
-            clipboard=mock.Mock(), keyboard=mock.Mock(), sleep=lambda _: None)
-        self.assertIn("Task Master", result)
+        preflight, pinning, base = self._headless_patches(qd)
+        with preflight, pinning, base, \
+                mock.patch.object(qm, "QoderMonitor", NoThreadMonitor):
+            result = self.call()
+
+        self.assertTrue(result.startswith("ERROR:"), result)
+        self.assertIn("already active", result)
+        # Refused by the guard, so nothing was rolled back: the ledger holds no
+        # delegation record, no monitor reached the runtime, and the holder's
+        # own release is still the only one that can clear the slot.
+        self.assertEqual(self.ledger.list_delegations(), {})
+        self.assertEqual(self.monitors, [])
+        # The card still went out: Ruling AG keeps the guard *after* approval,
+        # so a refusal here is a refused second run, not a refused request.
+        self.assertEqual(len(self.approvals), 1)
+        self.assertTrue(qd._task_delegation_is_active())
+        release()
+        self.assertFalse(qd._task_delegation_is_active())
 
     def test_group_chat_cannot_delegate(self):
         with mock.patch.object(agent, "GROUP_MODE", True):
@@ -839,7 +948,15 @@ class QoderDelegationToolTests(unittest.TestCase):
         spec = agent.TOOL_REGISTRY.get("delegate_task")
         self.assertIsNotNone(spec)
         self.assertEqual(spec.effect_class, "system_control")
-        self.assertEqual(set(spec.input_schema["properties"]), {"task_title", "goal"})
+        # Task 7 grows the contract to three properties: verify_cmd is declared
+        # (optional) alongside task_title and goal. The test name's "preserved"
+        # refers to the native object-input path below, which is unchanged.
+        self.assertEqual(
+            set(spec.input_schema["properties"]),
+            {"task_title", "goal", "verify_cmd"})
+        self.assertEqual(spec.input_schema["required"], ["task_title", "goal"])
+        self.assertFalse(spec.input_schema["additionalProperties"])
+
         self.assertIn("delegate_task", agent.OBJECT_INPUT_TOOLS)
         import native_tools
         message = {"role": "assistant", "content": "", "tool_calls": [{

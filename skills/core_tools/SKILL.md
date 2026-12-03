@@ -716,27 +716,19 @@ OS CONTROL
   get_pixel_color(input) — hex colour at "x,y".
 
   QODER DELEGATION
-  If the user asks you to build a complex website, app, or run a localhost
-  server, use delegate_to_qoder to send the requirements to Qoder IDE.
-  Do not try to write the code yourself.
-  delegate_to_qoder(prompt, goal) — copies the prompt, focuses the verified
-    Qoder IDE window, opens chat with Ctrl+L, pastes with Ctrl+V, and presses
-    Enter. JSON: {"tool":"delegate_to_qoder","prompt":"<prompt>",
-    "goal":"<goal>"}. Returns exactly "Prompt sent to Qoder IDE. Waiting for
-    completion."
-    Then take a screenshot of Qoder IDE and inspect the terminal/output panel
-    before DONE. If it says "Server running" or "Build successful", the goal is
-    achieved. If it says "Error", read the error and delegate a corrected
-    prompt. Never claim success from the "Prompt sent" message alone.
-
-  TASK MASTER QODER DELEGATION
-  delegate_task(task_title, goal) — delegate the active persistent task to the
-    single AgentBot-qoder-workspace worktree after one inline approval. The task
-    title must match exactly after whitespace normalization. JSON:
-    {"tool":"delegate_task","input":{"task_title":"Fix parser","goal":"Run parser tests"}}.
-    A successful return means the prompt was submitted and monitoring started;
-    it does not mean the Task Master task is complete. list_tasks shows the
-    bounded delegation status. Stop ends monitoring, not Qoder IDE itself.
+  delegate_task(task_title, goal, verify_cmd?) — run the active persistent
+    task headless in the AgentBot-qoder-workspace worktree via qodercli after
+    one inline approval. JSON:
+    {"tool":"delegate_task","input":{"task_title":"Fix parser",
+    "goal":"parser tests pass","verify_cmd":"python -m unittest tests.test_parser"}}.
+    The run gets --permission-mode bypass_permissions: there is no interactive
+    prompt headless, so the approval card is your only veto and you can rewrite
+    the verify command there. Completion is measured, not claimed: a diff
+    against the recorded base commit plus that command's exit code. A run that
+    reports success and changes nothing is failed. Stop kills the process tree.
+    One submission per approval, never retried. A successful return means the
+    run started, not that the Task Master task is done; list_tasks shows the
+    bounded status. Do not try to write the code yourself for a build request.
 
 MACROS
   For repetitive tasks (like opening a specific folder or app), first try

@@ -19,7 +19,7 @@ OS_TOOLS = frozenset({
     "get_pixel_color", "uia_click", "uia_type",
     "screen_copilot", "save_macro", "play_macro",
     "clipboard_read", "clipboard_write", "watch_folder",
-    "stop_watching", "delegate_to_qoder", "delegate_task",
+    "stop_watching", "delegate_task",
 })
 
 # The five tools the Stremio skill actually needs before it can see and click.
@@ -65,7 +65,7 @@ DESCRIPTIONS = {
     "list_tasks": (
         "List persistent tasks, statuses, and bounded Qoder delegation state."),
     "delegate_task": (
-        "Delegate the active persistent task to Qoder IDE with one approval and "
+        "Delegate the active persistent task to Qoder with one approval and "
         "bounded monitoring; does not complete the task."),
     "capability_health": "Read-only capability health and safe next actions.",
     "rag_search": "Search the user's indexed documents by keywords.",
@@ -105,7 +105,6 @@ DESCRIPTIONS = {
     "screen_copilot": (
         "Operate one open desktop window from a natural-language goal; asks for "
         "one inline approval before a bounded adaptive plan."),
-    "delegate_to_qoder": "Send a website/app/server build to Qoder IDE via clipboard + Ctrl+L chat; then inspect the terminal. Input: prompt and goal.",
     "save_macro": "Save a reusable click/type/hotkey macro.",
     "play_macro": "Run a saved macro by name.",
     "watch_system_condition": "Notify once when battery, CPU or RAM crosses a threshold. Input: condition|target_percent|message.",
@@ -172,8 +171,6 @@ EXTRA_KEYWORDS = {
     "screen_copilot": ("screen", "copilot", "window", "application", "app",
                        "control", "operate", "click", "type", "navigate",
                        "desktop"),
-    "delegate_to_qoder": ("qoder", "delegate", "build", "website", "web",
-                          "app", "localhost", "server", "complex", "manager"),
     "play_macro": ("macro", "play", "movie", "film", "episode", "stremio"),
     "save_macro": ("macro", "save", "record"),
     "rag_search": ("search", "documents", "notes", "files", "rag"),

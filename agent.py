@@ -1723,8 +1723,6 @@ def _normalize_action(raw_action):
     tool = action.get('tool')
     if not isinstance(tool, str) or not tool.strip():
         return None
-    if tool == "delegate_to_qoder" and not action.get('input'):
-        action['input'] = action.get('prompt', '')
     action.setdefault('input', '')
     return action
 
@@ -1811,8 +1809,6 @@ def parse_action(plan_text):
             first['tool'] = first.pop('action')
 
         tool = first.get('tool')
-        if tool == "delegate_to_qoder" and not first.get('input'):
-            first['input'] = first.get('prompt', '')
         if tool == "request_tool":
             first.setdefault('input', '')
             return first, None
@@ -1832,8 +1828,6 @@ def parse_action(plan_text):
                         and _action_names_a_tool(a['action'])):
                     a['tool'] = a.pop('action')
                 if a.get('tool') in VALID_TOOLS and _tool_allowed(a.get('tool')):
-                    if a.get('tool') == "delegate_to_qoder" and not a.get('input'):
-                        a['input'] = a.get('prompt', '')
                     a.setdefault('input', '')
                     queued.append(a)
             if queued:
@@ -5484,7 +5478,7 @@ VALID_TOOLS = {
     "screenshot_background", "analyze_screenshot", "click_coordinates",
     "type_text", "get_pixel_color", "uia_dump_tree", "uia_click",
     "uia_type", "save_macro", "play_macro", "screen_copilot",
-    "delegate_to_qoder", "delegate_task",
+    "delegate_task",
     "beep", "done", "set_reminder_at", "list_reminders", "list_brains",
     "close_window", "watch_folder", "stop_watching", "watch_system_condition",
     "gmail_unread", "gmail_read", "gmail_search",
@@ -6217,31 +6211,44 @@ def get_pixel_color(input_str):
         return f"ERROR: OS control unavailable: {exc}"
 
 
-def delegate_to_qoder(input_str, goal=""):
-    """Send a build request to the Qoder IDE and return immediately."""
+def _build_qoder_task_prompt(task_title, goal, workspace, verify_cmd):
+    lines = [f"Task: {task_title}", f"Goal: {goal}",
+             f"Workspace: {Path(workspace).resolve()}", ""]
+    if verify_cmd:
+        lines.append(f"Run this to prove the work and report its output: "
+                     f"{verify_cmd}")
+    lines.append(
+        "Work only inside this workspace. Do not commit, push, merge, rebase, "
+        "reset, clean, or delete it, and do not read credential files. Run the "
+        "relevant tests and report the exact commands and results. Do not "
+        "claim completion without evidence. If blocked, stop and report the "
+        "blocker.")
+    return "\n".join(lines)
+
+
+def _delegation_capture_path():
+    """Prepare and return the R-A raw-stream recording path for one run.
+
+    Resolved at call time, not import, so tests can redirect config.memory_dir().
+    The recording lands under the memory store, never in the delegate workspace:
+    a stray file there would dirty the checkout, and preflight_workspace refuses
+    to delegate from a dirty one, so the capture would break the next
+    delegation. One rotating file overwritten per run bounds disk usage the same
+    way the ledger keeps only the latest run per task. Returns None when the
+    directory cannot be prepared: run_task deliberately raises on an unopenable
+    raw_path, and a diagnostics artifact must not fail a paid run the user
+    already approved.
+    """
     try:
-        import qoder_delegate as _qoder_delegate
-        return _qoder_delegate.delegate_to_qoder(input_str, goal)
-    except Exception as exc:
-        return f"ERROR: Qoder delegation unavailable: {exc}"
+        capture_dir = Path(_cfg.memory_dir()) / "delegations"
+        capture_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    return capture_dir / "latest.stream.jsonl"
 
 
-def _build_qoder_task_prompt(task_title, goal, workspace):
-    return (
-        f"Task: {task_title}\n"
-        f"Goal: {goal}\n"
-        f"Workspace: {Path(workspace).resolve()}\n\n"
-        "Work only inside this workspace. You may edit files and use Bash under "
-        "Qoder IDE's own permission prompts. Use a workspace-local .venv for "
-        "dependency changes. Do not commit, push, merge, rebase, reset, clean, "
-        "run destructive commands, access secrets, read credential files, or "
-        "change anything outside the workspace. Run the relevant tests and report "
-        "the exact commands and results. Do not claim completion without evidence. "
-        "If blocked, stop and report the blocker instead of taking an unsafe action."
-    )
-
-
-def _qoder_approval_payload(task, goal, workspace, previous_unobserved):
+def _qoder_approval_payload(task, goal, workspace, previous_unobserved,
+                            base_commit, verify_cmd):
     warning = (
         "A previous Qoder session may still be running. Approve only after you "
         "have checked and stopped it."
@@ -6254,20 +6261,38 @@ def _qoder_approval_payload(task, goal, workspace, previous_unobserved):
         "goal": goal,
         "workspace": str(Path(workspace).resolve()),
         "branch": "kestrel-qoder",
+        # Item B: the caller reads the workspace HEAD once before the card is
+        # built, so the human sees the anchor the diff will be measured against.
+        # Ruling AD keeps the pinning call inside preflight_delegation, so the
+        # runner's pin stays a separate read; the post-approval guard voids the
+        # approval when the two disagree.
+        "base_commit": base_commit,
+        "verify_cmd": verify_cmd or "",
+        # A mutable inner dict is the only value that can travel back out of the
+        # card: QoderRuntimeBridge.request_approval does a shallow dict(payload)
+        # copy, so a top-level string cannot be edited by the card but one
+        # nested dict can. QoderApprovalCard edits the command through this ref.
+        "verify_cmd_ref": {"verify_cmd": verify_cmd or ""},
         "policy": (
-            "Qoder IDE may edit workspace files and use Bash under its own permission "
-            "prompts. Use a workspace-local .venv for dependency changes. No commits, "
-            "pushes, merges, rebases, destructive commands, secret access, or changes "
-            "outside the workspace."
-        ),
+            "Granted now, for this run only: Qoder runs with your own file "
+            "access and will edit files and run commands in this worktree "
+            "copy without asking again until it finishes, you press Stop, or "
+            "30 minutes pass. Headless mode has no interactive approval step, "
+            "so this card is the only veto."),
+        "powers": (
+            "The delegate may edit files and run commands in "
+            f"{Path(workspace).name} without asking again until it finishes, "
+            "Stop is pressed, or 30 minutes pass."),
         "monitor_limit": "30 minutes",
         "cancellation": (
-            "Stop ends Kestrel monitoring and further Kestrel input; it does not "
-            "guarantee that Qoder IDE or its child processes stop."
-        ),
+            "Stop kills the Qoder process tree through a Windows job object; "
+            "if that mechanism is unavailable it falls back to taskkill."),
         "previous_unobserved": previous_unobserved,
         "warning": warning,
-        "timeout_seconds": 60,
+        # Item C: one source for the veto window, and 60 s was too short to read
+        # the powers line, weigh the command and decide. The bridge waits on this
+        # same value plus its own grace.
+        "timeout_seconds": 180,
     }
 
 
@@ -6276,9 +6301,21 @@ def delegate_task(input_value):
     import threading
     import qoder_delegate as qd
     import qoder_monitor as qm
+    import qoder_runner as qr
 
-    if not isinstance(input_value, dict) or set(input_value) != {"task_title", "goal"}:
-        return "ERROR: delegate_task input must contain exactly task_title and goal."
+    if not isinstance(input_value, dict) or set(input_value) - {
+            "task_title", "goal", "verify_cmd"} or "task_title" not in \
+            input_value or "goal" not in input_value:
+        return ("ERROR: delegate_task input must contain task_title, goal "
+                "and an optional verify_cmd.")
+    verify_cmd = input_value.get("verify_cmd")
+    if verify_cmd is not None and (
+            not isinstance(verify_cmd, str)
+            or len(verify_cmd.strip()) > task_ledger.MAX_VERIFY_CMD_CHARS
+            or "\x00" in verify_cmd):
+        return ("ERROR: delegate_task verify_cmd must be text of at most "
+                f"{task_ledger.MAX_VERIFY_CMD_CHARS} characters with no NUL.")
+    verify_cmd = (verify_cmd or "").strip() or None
     task_title = input_value.get("task_title")
     goal = input_value.get("goal")
     try:
@@ -6323,13 +6360,32 @@ def delegate_task(input_value):
     except (qd.DelegateError, OSError, ValueError) as exc:
         return f"ERROR: {exc}"
 
-    payload = _qoder_approval_payload(task, goal, workspace, previous_unobserved)
+    # Item B: the card is the human's only veto, so it has to name the commit the
+    # diff will be measured against. A failed read refuses rather than degrading
+    # to None — a card that prints "unknown" is not a bargain anyone can vet.
     try:
-        approved = runtime.request_approval(payload, timeout=60)
+        shown_base = qd.workspace_base_commit(workspace)
+    except (qd.DelegateError, OSError, ValueError) as exc:
+        return (f"ERROR: Could not read the Qoder workspace base commit; "
+                f"nothing was submitted: {exc}")
+
+    payload = _qoder_approval_payload(
+        task, goal, workspace, previous_unobserved,
+        base_commit=shown_base, verify_cmd=verify_cmd)
+    try:
+        # Item C: the card's countdown and the bridge's wait are the same bargain,
+        # so they read one number off one dict. The literal this replaces agreed
+        # with the payload only by coincidence.
+        approved = runtime.request_approval(
+            payload, timeout=payload["timeout_seconds"])
     except Exception as exc:
         return f"ERROR: Qoder approval failed: {type(exc).__name__}."
     if not approved:
         return "Qoder delegation was not approved; nothing was submitted."
+    # Read the command back off the mutable inner dict, which is the one shape
+    # that survives the bridge's shallow copy. QoderApprovalCard writes the human's
+    # edit into that same dict, so this is what they approved, not what was proposed.
+    approved_cmd = payload["verify_cmd_ref"]["verify_cmd"] or None
 
     stop_event = _current_stop_event() or threading.Event()
     if stop_event.is_set():
@@ -6339,33 +6395,51 @@ def delegate_task(input_value):
     try:
         release = qd.begin_task_delegation()
         digest = hashlib.sha256(goal.encode("utf-8")).hexdigest()
-        ledger.start_delegation(task_id, str(workspace), digest, len(goal))
-        record_started = True
-        _notify_task_ledger_updated()
         os_module = _os_control_module()
-        workspace = qd.preflight_workspace(
+        # Ruling AD: one call covers all three R5 refusals, and it is the only
+        # place the pinned base commit comes from. This repo's own tree and the
+        # delegate workspace are different checkouts, so a rev-parse here would
+        # record an anchor the effect probe cannot diff against. `env` is left
+        # out on purpose: assert_cli_ready needs the real parent environment, and
+        # qoder_runner.ENV_ALLOWLIST holds empty values, which makes resolve_cli
+        # refuse every delegation with "USERPROFILE is unset".
+        target = qd.preflight_delegation(
             repo_root, workspace, create=True,
             os_module=os_module, stop_event=stop_event)
-        window = qd.open_workspace_window(
-            workspace, os_module=os_module, stop_event=stop_event)
-        prompt = _build_qoder_task_prompt(task["title"], goal, workspace)
-        result = qd.submit_task_prompt(
-            prompt, goal, window,
-            os_module=_os_control_module(),
-            stop_event=stop_event,
-            sleep=time.sleep)
+        # Item B: the displayed base and the pinned base are deliberately two
+        # separate reads. Raising here (not degrading) means a HEAD that moved
+        # while the card was open voids the approval: what the human agreed to is
+        # not the tree about to be diffed. The generic handler below releases the
+        # gate, and the record has not opened yet, so nothing is submitted.
+        if target.base_commit != shown_base:
+            raise qd.DelegateError(
+                f"Qoder workspace HEAD moved while awaiting approval "
+                f"({shown_base} -> {target.base_commit}); nothing was submitted.")
+        # The record opens only once the anchor exists, so no production
+        # delegation is stored with the null base_commit that left R1's
+        # "non-empty diff vs base_commit" rule uncheckable.
+        # Ruling AM: the approved command belongs on the start leg, because it
+        # is fixed at approval time and cannot change mid-run. Storing it here
+        # is what makes a record's verify_exit evidence rather than a claim.
+        ledger.start_delegation(
+            task_id, str(target.workspace), digest, len(goal),
+            target.base_commit, approved_cmd)
+        record_started = True
+        _notify_task_ledger_updated()
     except (qd._Cancelled, qd._Aborted) as exc:
         # Post-approval setup was stopped by the user, so this is a cancellation
-        # with its own reason code rather than a submission failure. The IDE may
-        # or may not already have a window depending on where the abort landed.
+        # with its own reason code rather than a submission failure. Every
+        # refusal in preflight_delegation lands before a child exists, so the
+        # "may already be running" variant only applies if a future setup step
+        # can spawn one.
         may_exist = bool(getattr(exc, "window_may_exist", False))
         reason = ("SETUP_CANCELLED_QODER_MAY_CONTINUE" if may_exist
                   else "SETUP_CANCELLED")
         cause = ("kill switch" if isinstance(exc, qd._Aborted) else "Stop")
         detail = (f"{cause} cancelled Qoder setup after approval; "
-                  "a Qoder IDE window may already be open." if may_exist else
+                  "a Qoder run may already have been launched." if may_exist else
                   f"{cause} cancelled Qoder setup after approval; "
-                  "Qoder IDE was not launched.")
+                  "the Qoder CLI was not launched.")
         if record_started:
             try:
                 ledger.finish_delegation(task_id, "cancelled", detail, reason)
@@ -6379,7 +6453,7 @@ def delegate_task(input_value):
         if record_started:
             try:
                 ledger.finish_delegation(
-                    task_id, "failed", "Qoder workspace preparation or submission failed.",
+                    task_id, "failed", "Qoder workspace preparation failed.",
                     "SUBMIT_FAILED")
             except Exception:
                 pass
@@ -6388,67 +6462,68 @@ def delegate_task(input_value):
         _notify_task_ledger_updated()
         return f"ERROR: Qoder delegation failed: {exc}"
 
-    if result.startswith("ERROR:") or result.startswith("ABORTED:"):
-        cancelled = result.startswith("ABORTED:") or stop_event.is_set()
-        try:
-            ledger.finish_delegation(
-                task_id,
-                "cancelled" if cancelled else "failed",
-                "Monitoring stopped; Qoder may still be running."
-                if cancelled else "Qoder prompt submission failed.",
-                "MONITORING_CANCELLED_QODER_MAY_CONTINUE" if cancelled else "SUBMIT_FAILED")
-        except Exception:
-            pass
-        if release is not None:
-            release()
-        _notify_task_ledger_updated()
-        return result
-
     try:
         ledger.update_delegation(
-            task_id, "running", "Prompt submitted; monitoring active.")
+            task_id, "running", "Run started headless; the Qoder CLI is working.")
         _notify_task_ledger_updated()
+        prompt = _build_qoder_task_prompt(
+            task["title"], goal, target.workspace, approved_cmd)
 
-        def capture():
-            return qd.capture_workspace_window(
-                workspace, os_module=os_module)
-
-        def analyze(path, question):
-            return describe_image(f"{path}|{question}")
+        def run(context):
+            # The monitor's thread is the only caller. Supplying verify_cmd is
+            # what makes qoder_runner.decide_status able to answer `completed`
+            # from the command's own exit code; without it every non-empty diff
+            # came back `unobserved`. Nothing here retries a failed run (R9).
+            # on_event is the runner's stream hook, and without it the monitor
+            # would get no progress beats from the run at all.
+            return qr.run_task(
+                task=prompt, workspace=target.workspace,
+                base_commit=target.base_commit, cli=target.cli_path,
+                verify_cmd=approved_cmd, raw_path=_delegation_capture_path(),
+                stop_event=context.stop_event,
+                kill_active=context.kill_active, on_event=context.report,
+                poll=qm.KILL_POLL_SECONDS, timeout=context.timeout)
 
         # A direct, non-GUI abort path: the Qt chain only reaches the monitor
         # once the queued monitor_started signal has assigned it, so the kill
-        # switch is polled here too. A module without the probe is tolerated.
+        # switch is polled inside the run too. A module without the probe is
+        # tolerated.
         kill_active = getattr(os_module, "kill_switch_active", None)
         monitor = qm.QoderMonitor(
-            ledger, task_id, goal, stop_event, capture, analyze,
+            ledger, task_id, goal, stop_event, run,
             runtime.report_progress, release_guard=release,
             kill_active=kill_active)
         runtime.register_monitor(monitor)
         monitor.start()
+        # The thread owns the guard from here on: it releases it in its finally.
+        release = None
     except Exception as exc:
-        # The prompt was already submitted, so this is unobserved rather than
-        # failed: Qoder may still be working even though Kestrel cannot watch.
+        # Nothing above can leave a child running: the CLI is only spawned from
+        # inside the monitor's thread, which never started. So this is a failure
+        # with the spawn reason, not the old IDE route's "Qoder may still be
+        # running" guess, and it must not poison the next approval card with a
+        # spurious unobserved record.
         if release is not None:
             release()
-        try:
-            ledger.finish_delegation(
-                task_id, "unobserved",
-                "Prompt submitted, but monitoring could not start; "
-                "Qoder may still be running.",
-                "MONITOR_UNAVAILABLE")
-        except Exception:
-            pass
+        if record_started:
+            try:
+                ledger.finish_delegation(
+                    task_id, "failed",
+                    "The delegation was recorded, but the headless Qoder run "
+                    "could not be started.", qm.SPAWN_ERROR_CODE)
+            except Exception:
+                pass
         _notify_task_ledger_updated()
         detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
         if goal in detail:
             detail = detail.replace(goal, "[goal]")
         return (
-            "ERROR: Qoder prompt was submitted, but monitoring could not start; "
-            f"Qoder may still be running. {detail[:200]}")
+            "ERROR: the headless Qoder run could not be started; no Qoder "
+            f"process was created. {detail[:200]}")
     return (
-        f"Delegated task '{task['title']}' to Qoder IDE. "
-        "Monitoring started; the Task Master task remains active.")
+        f"Delegated task '{task['title']}' to a headless Qoder run. "
+        "The run is under way on its own thread; the Task Master task remains "
+        "active.")
 
 
 def save_macro(input_str):
@@ -7121,8 +7196,8 @@ def _build_tool_registry():
         ToolSpec(
             name="delegate_task",
             description=(
-                "Delegate the active task to Qoder IDE with one approval and "
-                "bounded monitoring; never completes it."),
+                "Delegate the active task to the Qoder CLI with one approval "
+                "and evidence-based completion; never completes the task."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -7133,6 +7208,10 @@ def _build_tool_registry():
                     "goal": {
                         "type": "string", "minLength": 1,
                         "maxLength": task_ledger.MAX_GOAL_CHARS,
+                    },
+                    "verify_cmd": {
+                        "type": "string", "minLength": 1,
+                        "maxLength": task_ledger.MAX_VERIFY_CMD_CHARS,
                     },
                 },
                 "required": ["task_title", "goal"],
@@ -7311,9 +7390,6 @@ def _execute_tool_impl(action):
     raw_tool = action.get('tool')
     tool = _canonical_tool(raw_tool)
     inp = action.get('input', '')
-    if tool == "delegate_to_qoder" and not inp:
-        inp = action.get('prompt', '')
-    goal = action.get('goal', '')
     if not _tool_allowed(tool):
         return f"ERROR: {_not_allowed_error(tool)}"
     if GROUP_MODE and not _group_call_allowed(raw_tool, action):
@@ -7373,7 +7449,6 @@ def _execute_tool_impl(action):
     elif tool == 'click_coordinates':      return click_coordinates(inp)
     elif tool == 'type_text':              return type_text(inp)
     elif tool == 'get_pixel_color':        return get_pixel_color(inp)
-    elif tool == 'delegate_to_qoder':      return delegate_to_qoder(inp, goal)
     elif tool == 'save_macro':             return save_macro(inp)
     elif tool == 'play_macro':             return play_macro(inp, action.get("variables"))
     elif tool == 'post_to_social':
@@ -7524,9 +7599,6 @@ class _StepLog(list):
 
 
 def _autonomous_tool_spec(name):
-    if name == "delegate_to_qoder":
-        return (f"{_router_tool_description(name)} "
-                'args: {"prompt": string, "goal": string}')
     if name == copilot_tool.SCREEN_COPILOT_TOOL:
         return (f"{_router_tool_description(name)} "
                 'args: {"target": string, "goal": string}')
@@ -7912,12 +7984,6 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
                             and type(args.get("offset", 0)) is int and args.get("offset", 0) >= 0
                             and type(args.get("limit", 8000)) is int
                             and 1 <= args.get("limit", 8000) <= 8000)
-                if tool == "delegate_to_qoder":
-                    if set(args) - {"prompt", "goal", "input"}:
-                        return False
-                    prompt = args.get("prompt", args.get("input", ""))
-                    return (isinstance(prompt, str) and bool(prompt.strip())
-                            and isinstance(args.get("goal", ""), str))
                 if tool == copilot_tool.SCREEN_COPILOT_TOOL:
                     if not _tool_allowed(tool):
                         return False
@@ -7954,11 +8020,7 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
                         False, f"Tool '{tool}' is not in this turn's allowlist. "
                         "Output request_tool with its name first.")
                 spec = TOOL_REGISTRY.get(tool)
-                if tool == "delegate_to_qoder":
-                    action = {"tool": tool, "input": args.get("prompt", args.get("input", ""))}
-                    if args.get("goal"):
-                        action["goal"] = args["goal"]
-                elif tool == copilot_tool.SCREEN_COPILOT_TOOL or (
+                if tool == copilot_tool.SCREEN_COPILOT_TOOL or (
                         spec is not None and spec.action_effects):
                     # The whole object travels: a cluster without its action key
                     # is a call whose handler cannot be resolved.
@@ -7974,12 +8036,6 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
                       and not prefix.startswith(("error:", "aborted:", "cancelled:", "canceled:")))
                 if tool == copilot_tool.SCREEN_COPILOT_TOOL and ok:
                     ok = "Screen Copilot status: completed" in observation
-                if tool == "delegate_to_qoder" and ok:
-                    goal_text = args.get("goal") or "Server running or Build successful"
-                    observation = f"{observation}\nDelegation goal: {goal_text}"
-                    # The inspect-after-delegate step is one cluster now, so one
-                    # grant covers both capture actions the loop probes for.
-                    _grant_requested_tool("screen")
                 return autonomous_engine.ToolResult(ok, observation)
 
             loop = autonomous_engine.AutonomousLoop(

@@ -2413,6 +2413,14 @@ class QoderApprovalCard(QFrame):
         super().__init__()
         self.setObjectName("qoderApproval")
         self._resolved = False
+        # The bridge hands the card dict(payload), a SHALLOW copy, so the only
+        # value the card can write back through is a nested one: agent.py reads
+        # payload["verify_cmd_ref"]["verify_cmd"] after this card resolves. Keep
+        # the shared ref itself, never a copy of it.
+        self.payload = payload
+        self.verify_cmd_ref = payload.get("verify_cmd_ref")
+        if not isinstance(self.verify_cmd_ref, dict):
+            self.verify_cmd_ref = {"verify_cmd": ""}
         self.setStyleSheet(
             f"QFrame#qoderApproval {{ background: {COLOR_CODE_BG};"
             f" border: 1px solid {COLOR_ACCENT}; border-radius: 8px; }}"
@@ -2430,8 +2438,10 @@ class QoderApprovalCard(QFrame):
             f"Task: {payload.get('task_title', '')}",
             f"Goal: {payload.get('goal', '')}",
             f"Workspace: {payload.get('workspace', '')} "
-            f"(branch {payload.get('branch', '')})",
+            f"(branch {payload.get('branch', '')}) "
+            f"base {payload.get('base_commit', 'unknown')}",
             str(payload.get("policy", "")),
+            str(payload.get("powers", "")),
             f"Monitoring limit: {payload.get('monitor_limit', '30 minutes')}",
             str(payload.get("cancellation", "")),
             str(payload.get("warning", "")),
@@ -2442,6 +2452,23 @@ class QoderApprovalCard(QFrame):
             label.setStyleSheet(
                 f"color: {COLOR_TEXT_USER}; font-family: '{FONT_UI}'; font-size: 10px;")
             col.addWidget(label)
+        verify_label = QLabel("Verify command (editable — Kestrel only proposes it):")
+        verify_label.setWordWrap(True)
+        verify_label.setTextFormat(Qt.TextFormat.PlainText)
+        verify_label.setStyleSheet(
+            f"color: {COLOR_TEXT_MID}; font-family: '{FONT_MONO}'; font-size: 10px;")
+        col.addWidget(verify_label)
+        self.verify_edit = QLineEdit(str(payload.get("verify_cmd") or ""))
+        # The cap is the ledger's own, imported not retyped, so a command the
+        # human can write here is always one the record can store.
+        self.verify_edit.setMaxLength(task_ledger.MAX_VERIFY_CMD_CHARS)
+        self.verify_edit.setStyleSheet(
+            f"background: {COLOR_INPUT_BG}; color: {COLOR_TEXT_USER};"
+            f" border: 1px solid {COLOR_ACCENT}; border-radius: 4px;"
+            f" font-family: '{FONT_MONO}'; font-size: 10px;")
+        self.verify_edit.installEventFilter(self)
+        self.verify_edit.textChanged.connect(self._sync_verify_cmd)
+        col.addWidget(self.verify_edit)
         self.status_label = QLabel("")
         self.status_label.setWordWrap(True)
         self.status_label.setStyleSheet(
@@ -2474,6 +2501,12 @@ class QoderApprovalCard(QFrame):
     def text(self):
         return "\n".join(label.text() for label in self.findChildren(QLabel))
 
+    def verify_command(self):
+        return self.verify_edit.text().strip()[:task_ledger.MAX_VERIFY_CMD_CHARS]
+
+    def _sync_verify_cmd(self, _text=None):
+        self.verify_cmd_ref["verify_cmd"] = self.verify_command()
+
     def _update_countdown(self):
         seconds = max(1, (self._remaining_ms + 999) // 1000)
         self.status_label.setText(
@@ -2497,6 +2530,10 @@ class QoderApprovalCard(QFrame):
         self.deny_btn.setEnabled(False)
         self.status_label.setText(
             "Approved." if approved else "Denied — no delegation will start.")
+        # The text in the box at the moment of the decision is what travels: the
+        # ref is already shared, so writing it here is the only way the edit can
+        # reach agent.py past the bridge's shallow copy.
+        self._sync_verify_cmd()
         self.resolved.emit(bool(approved))
 
     def eventFilter(self, watched, event):
@@ -2533,7 +2570,7 @@ class QoderRuntimeBridge(QObject):
         request["future"] = future
         self.requested.emit(request)
         try:
-            # The card owns the 60-second decision window and resolves the
+            # The card owns the 180-second decision window and resolves the
             # future itself. The extra grace prevents the worker from timing
             # out at the same instant and leaving the card orphaned.
             return bool(future.result(timeout=timeout + 5))

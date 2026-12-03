@@ -560,8 +560,12 @@ class AutonomousGoalVerifier:
                             or not receipt.has_output or not actions.issubset(receipt.verified_actions))
             if invalid:
                 return Verification(False, "Missing or failed verified-actions in execution receipts.")
+            # Retargeted with the tool, not deleted: the post-evidence
+            # requirement is a safety property, and a delegation still owes a
+            # terminal observation before the auditor may accept the goal
+            # (spec OQ15).
             delegated = [index for index, record in enumerate(history)
-                         if record.tool == "delegate_to_qoder"]
+                         if record.tool == "delegate_task"]
             if delegated:
                 probes = [record for record in history[delegated[-1] + 1:]
                           if _successful(record) and call_action(

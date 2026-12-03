@@ -77,11 +77,6 @@ class SchemaTests(unittest.TestCase):
         self.assertEqual(params["properties"]["input"]["minLength"], 1)
         self.assertIs(params["additionalProperties"], False)
 
-    def test_delegate_to_qoder_advertises_prompt_and_goal(self):
-        specs = native_tools.build_specs(["delegate_to_qoder"], None, describe)
-        params = specs[0]["function"]["parameters"]
-        self.assertEqual(sorted(params["properties"]), ["goal", "prompt"])
-
     def test_names_are_sorted_for_a_stable_prefix_cache(self):
         specs = native_tools.build_specs(["web_fetch", "search_web"], None,
                                          describe)
@@ -181,16 +176,23 @@ class ToolCallParsingTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(actions, [{"tool": "screen_copilot", "input": payload}])
 
-    def test_delegate_prompt_and_goal_are_mapped(self):
-        message = self._message([self._call(
-            "c0", "delegate_to_qoder", {"prompt": "build it",
-                                        "goal": "tests pass"})])
+    def test_delegate_task_structured_input_is_preserved(self):
+        """Replaces the retired tool's prompt/goal mapping case.
+
+        `delegate_task` is an object-input tool, so the native path must hand the
+        dispatcher the whole dict: dropping a key here would silently discard the
+        verification command the model just supplied.
+        """
+        import agent
+
+        payload = {"task_title": "Ship the widget", "goal": "tests pass",
+                   "verify_cmd": "python -m unittest tests.test_widget"}
+        message = self._message([self._call("c0", "delegate_task", payload)])
         actions, errors = native_tools.actions_from_tool_calls(
-            message, valid_names={"delegate_to_qoder"},
-            allowed={"delegate_to_qoder"})
+            message, valid_names={"delegate_task"}, allowed={"delegate_task"},
+            object_input_tools=agent.OBJECT_INPUT_TOOLS)
         self.assertEqual(errors, [])
-        self.assertEqual(actions[0]["input"], "build it")
-        self.assertEqual(actions[0]["goal"], "tests pass")
+        self.assertEqual(actions, [{"tool": "delegate_task", "input": payload}])
 
     def test_no_tool_calls_is_a_plain_reply(self):
         actions, errors = native_tools.actions_from_tool_calls(

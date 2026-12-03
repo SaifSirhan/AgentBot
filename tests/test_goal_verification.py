@@ -420,11 +420,13 @@ class GoalVerificationTests(unittest.TestCase):
         self.assertNotIn("save", self.payload()["execution_receipts"][0]["verified_actions"])
 
     def test_delegation_needs_terminal_evidence_after_latest_delegation(self):
+        # Recorded tool renamed with the tool (spec OQ15 retarget); the asserted
+        # requirement — evidence after the latest delegation — is unchanged.
         histories = (
-            (action("delegate_to_qoder", "Prompt sent; goal: Build successful"),),
+            (action("delegate_task", "Delegated; goal: Build successful"),),
             (action("analyze_screenshot", "Build successful"),
-             action("delegate_to_qoder", "Prompt sent", step=2)),
-            (action("delegate_to_qoder", "Prompt sent"),
+             action("delegate_task", "Delegated", step=2)),
+            (action("delegate_task", "Delegated"),
              action("search_web", "Build successful", step=2)),
         )
         for history in histories:
@@ -432,7 +434,7 @@ class GoalVerificationTests(unittest.TestCase):
                 self.assert_rejected_without_auditor(self.verifier("Build the app").verify(history))
         for marker in ("Server running", "Build successful"):
             result = self.verifier("Build the app").verify((
-                action("delegate_to_qoder", "Prompt sent"),
+                action("delegate_task", "Delegated"),
                 action("analyze_screenshot", "Terminal: " + marker, step=2)))
             self.assertTrue(result.achieved, result.evidence)
         self.assertIn("terminal", self.prompts[-1].lower())

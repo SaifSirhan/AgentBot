@@ -156,12 +156,24 @@ class AutonomousIntegrationTests(unittest.TestCase):
         self.assertIn("Execution and goal checks passed", "\n".join(step_log))
 
     def test_delegation_requires_a_terminal_observation_before_done(self):
+        """Retargeted onto the engine: the agent wiring no longer carries it.
+
+        Ruling OQ16 made ``delegation_tool`` opt-in and
+        ``agent._run_autonomous_goal`` does not pass it, so the NEXT-REQUIRED-STEP
+        nudge is unreachable through the agent wiring (recorded as a finding).
+        The property this case exists for -- a delegation is not done until a
+        probe carries a success marker -- is engine semantics, so it is pinned at
+        the engine, which is where the surviving surface expresses it. The
+        ``prompt``/``goal`` aliasing assertion that used to sit here was dropped
+        per the brief: ``delegate_task`` takes one object, and object-input
+        preservation is owned by ``tests/test_task_tools.py``.
+        """
         replies = iter([
-            '{"tool":"delegate_to_qoder","args":'
-            '{"prompt":"Build a todo app","goal":"Server running"}}',
+            '{"tool":"delegate_task","args":'
+            '{"task_title":"Build a todo app","goal":"Server running"}}',
             "DONE",
             '{"tool":"screen","args":'
-            '{"action":"analyze","input":"Qoder IDE|Does the terminal say '
+            '{"action":"analyze","input":"Does the terminal say '
             'Server running?"}}',
             "DONE",
         ])
@@ -169,58 +181,81 @@ class AutonomousIntegrationTests(unittest.TestCase):
         calls = []
 
         def llm(prompt):
-            prompts.append(prompt)
+            # The engine hands llm a messages array, not the flattened string
+            # ask_llm_direct used to receive; join so the nudge is searchable.
+            prompts.append("\n".join(message["content"] for message in prompt))
             return next(replies)
 
-        def fake_execute(action):
-            calls.append(action)
-            if action["tool"] == "delegate_to_qoder":
-                return "Prompt sent to Qoder IDE. Waiting for completion."
-            return "Server running on http://127.0.0.1:5000"
+        def execute(tool, args, stop_event):
+            calls.append((tool, args))
+            if tool == "delegate_task":
+                return agent.autonomous_engine.ToolResult(
+                    True, "Delegated task to a headless Qoder run. "
+                    "The run is under way on its own thread.")
+            return agent.autonomous_engine.ToolResult(
+                True, "Server running on http://127.0.0.1:5000")
 
-        with mock.patch.object(agent, "ask_llm_direct", side_effect=llm), \
-                mock.patch.object(agent, "execute_tool",
-                                  side_effect=fake_execute), \
-                mock.patch.object(
-                    agent, "_autonomous_judge",
-                    return_value=agent.autonomous_engine.Verification(
-                        True, "Server running")):
-            step_log = agent._run_autonomous_goal(
-                "build a localhost server for a todo app")
+        loop = agent.autonomous_engine.AutonomousLoop(
+            llm=llm,
+            execute_tool=execute,
+            verify_goal=lambda goal, history: agent.autonomous_engine.Verification(
+                True, "Server running"),
+            authorize=lambda *_: True,
+            tool_descriptions={
+                "delegate_task": 'args: {"task_title": string, "goal": string}',
+                "screen": 'args: {"action": string, "input": string}',
+            },
+            delegation_tool="delegate_task",
+            max_steps=5,
+        )
+        result = loop.run("build a localhost server for a todo app")
 
         self.assertEqual(
-            [call["tool"] for call in calls],
-            ["delegate_to_qoder", "screen"])
-        self.assertEqual(calls[0]["goal"], "Server running")
+            [tool for tool, _args in calls], ["delegate_task", "screen"])
         self.assertIn("NEXT REQUIRED STEP", prompts[1])
         # The nudge must name a tool the catalog actually advertises: a retired
         # spelling here would send the loop after a name it no longer declares.
         self.assertIn('"action": "analyze"', prompts[1])
         self.assertNotIn("analyze_screenshot", prompts[1])
-        self.assertIn("Execution and goal checks passed", "\n".join(step_log))
+        self.assertEqual(result.status, "success")
 
     def test_failed_delegation_cannot_reach_verification(self):
+        # Same retarget as the case above: through the agent wiring this now
+        # passes only because the tool is denied, which would make it assert
+        # nothing about a *failed delegation*. On the engine the failure is
+        # real: the run reports ok=False and the judge is never consulted.
         replies = iter([
-            '{"tool":"delegate_to_qoder","args":'
-            '{"prompt":"Build a todo app","goal":"Server running"}}',
+            '{"tool":"delegate_task","args":'
+            '{"task_title":"Build a todo app","goal":"Server running"}}',
             "DONE",
         ])
-        with mock.patch.object(agent, "MAX_STEPS_PER_TURN", 2), \
-                mock.patch.object(agent, "ask_llm_direct",
-                                  side_effect=lambda _: next(replies)), \
-                mock.patch.object(agent, "execute_tool",
-                                  return_value="ABORTED: kill switch is latched"), \
-                mock.patch.object(agent, "_autonomous_judge") as judge:
-            step_log = agent._run_autonomous_goal(
-                "build a localhost server for a todo app")
+        judge = mock.Mock(return_value=agent.autonomous_engine.Verification(
+            True, "Server running"))
+
+        def execute(tool, args, stop_event):
+            return agent.autonomous_engine.ToolResult(
+                False, "ABORTED: kill switch is latched")
+
+        loop = agent.autonomous_engine.AutonomousLoop(
+            llm=lambda _: next(replies),
+            execute_tool=execute,
+            verify_goal=judge,
+            authorize=lambda *_: True,
+            tool_descriptions={
+                "delegate_task": 'args: {"task_title": string, "goal": string}',
+            },
+            delegation_tool="delegate_task",
+            max_steps=2,
+        )
+        result = loop.run("build a localhost server for a todo app")
 
         judge.assert_not_called()
-        self.assertNotIn("Execution and goal checks passed", "\n".join(step_log))
+        self.assertNotEqual(result.status, "success")
 
     def test_probe_text_without_success_marker_keeps_delegation_pending(self):
         replies = iter([
-            '{"tool":"delegate_to_qoder","args":'
-            '{"prompt":"Build a todo app","goal":"Server running"}}',
+            '{"tool":"delegate_task","args":'
+            '{"task_title":"Build a todo app","goal":"Server running"}}',
             '{"tool":"analyze_screenshot","args":{"input":"Qoder IDE|status"}}',
             "DONE",
             '{"tool":"analyze_screenshot","args":{"input":"Qoder IDE|status"}}',
@@ -228,7 +263,8 @@ class AutonomousIntegrationTests(unittest.TestCase):
         ])
         outcomes = iter([
             agent.autonomous_engine.ToolResult(
-                True, "Prompt sent to Qoder IDE. Waiting for completion."),
+                True, "Delegated task to a headless Qoder run. "
+                "The run is under way on its own thread."),
             agent.autonomous_engine.ToolResult(
                 True, "Error: port 5000 is already in use"),
             agent.autonomous_engine.ToolResult(
@@ -242,9 +278,12 @@ class AutonomousIntegrationTests(unittest.TestCase):
                 True, "Server running"),
             authorize=lambda *_: True,
             tool_descriptions={
-                "delegate_to_qoder": 'args: {"prompt": string, "goal": string}',
+                "delegate_task": 'args: {"task_title": string, "goal": string}',
                 "analyze_screenshot": 'args: {"input": string}',
             },
+            # Ruling OQ16 made the gate opt-in, so a loop that wants the
+            # pending-until-proven behaviour has to name the tool.
+            delegation_tool="delegate_task",
             max_steps=5,
         )
         result = loop.run("build a todo app")
@@ -252,44 +291,13 @@ class AutonomousIntegrationTests(unittest.TestCase):
         self.assertEqual(result.status, "success")
         self.assertEqual(
             [item.tool for item in result.history],
-            ["delegate_to_qoder", "analyze_screenshot", "analyze_screenshot"])
+            ["delegate_task", "analyze_screenshot", "analyze_screenshot"])
         self.assertEqual(result.steps, 5)
-
-    def test_delegation_accepts_input_alias_in_autonomous_args(self):
-        replies = iter([
-            '{"tool":"delegate_to_qoder","args":'
-            '{"input":"Build X","goal":"Server running"}}',
-            '{"tool":"analyze_screenshot","args":'
-            '{"input":"Qoder IDE|Does it say Server running?"}}',
-            "DONE",
-        ])
-        calls = []
-
-        def fake_execute(action):
-            calls.append(action)
-            if action["tool"] == "delegate_to_qoder":
-                return "Prompt sent to Qoder IDE. Waiting for completion."
-            return "Server running on http://127.0.0.1:5000"
-
-        with mock.patch.object(agent, "ask_llm_direct",
-                               side_effect=lambda _: next(replies)), \
-                mock.patch.object(agent, "execute_tool",
-                                  side_effect=fake_execute), \
-                mock.patch.object(
-                    agent, "_autonomous_judge",
-                    return_value=agent.autonomous_engine.Verification(
-                        True, "Server running")):
-            agent._run_autonomous_goal(
-                "build a localhost server for a todo app")
-
-        self.assertEqual(calls[0]["tool"], "delegate_to_qoder")
-        self.assertEqual(calls[0]["input"], "Build X")
-        self.assertEqual(calls[0]["goal"], "Server running")
 
     def test_failed_probe_keeps_delegation_pending(self):
         replies = iter([
-            '{"tool":"delegate_to_qoder","args":'
-            '{"prompt":"Build a todo app","goal":"Server running"}}',
+            '{"tool":"delegate_task","args":'
+            '{"task_title":"Build a todo app","goal":"Server running"}}',
             '{"tool":"analyze_screenshot","args":{"input":"Qoder IDE|status"}}',
             "DONE",
             '{"tool":"analyze_screenshot","args":{"input":"Qoder IDE|status"}}',
@@ -297,7 +305,8 @@ class AutonomousIntegrationTests(unittest.TestCase):
         ])
         outcomes = iter([
             agent.autonomous_engine.ToolResult(
-                True, "Prompt sent to Qoder IDE. Waiting for completion."),
+                True, "Delegated task to a headless Qoder run. "
+                "The run is under way on its own thread."),
             agent.autonomous_engine.ToolResult(
                 False, "ERROR: vision failed"),
             agent.autonomous_engine.ToolResult(
@@ -311,9 +320,10 @@ class AutonomousIntegrationTests(unittest.TestCase):
                 True, "Server running"),
             authorize=lambda *_: True,
             tool_descriptions={
-                "delegate_to_qoder": 'args: {"prompt": string, "goal": string}',
+                "delegate_task": 'args: {"task_title": string, "goal": string}',
                 "analyze_screenshot": 'args: {"input": string}',
             },
+            delegation_tool="delegate_task",
             max_steps=5,
         )
         result = loop.run("build a todo app")
@@ -321,7 +331,7 @@ class AutonomousIntegrationTests(unittest.TestCase):
         self.assertEqual(result.status, "success")
         self.assertEqual(
             [item.tool for item in result.history],
-            ["delegate_to_qoder", "analyze_screenshot", "analyze_screenshot"])
+            ["delegate_task", "analyze_screenshot", "analyze_screenshot"])
         self.assertEqual(result.steps, 5)
 
     def test_grant_followed_by_failed_action_cannot_reach_verification(self):
@@ -352,10 +362,11 @@ class AutonomousIntegrationTests(unittest.TestCase):
 
     def test_judge_requires_terminal_evidence_after_delegation(self):
         history = (
-            RecordedAction(1, "delegate_to_qoder", True,
-                           "Prompt sent to Qoder IDE."),
-            RecordedAction(2, "analyze_screenshot", True,
-                           "Qoder is still building."),
+            RecordedAction(1, "delegate_task", True,
+                           "Delegated to a headless Qoder run."),
+            RecordedAction(2, "screen", True,
+                           "Qoder is still building.",
+                           arguments={"action": "analyze"}),
         )
         with mock.patch.object(
                 agent, "ask_llm_direct",
