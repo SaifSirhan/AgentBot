@@ -354,12 +354,15 @@ class PromptInjectionTests(UserModelTestBase):
                 static = agent._build_plan_prompt("hello", "")
 
         self.assertIn(memory.USER_TRAITS_WARNING, full)
+        # Phase 1 raised the static guard 4,100 → 6,100 est tokens (spec §14
+        # item 12). The full-profile guard keeps its +400 delta, so it moves to
+        # 6,500: the profile block is still charged the same allowance.
         self.assertLess(
-            len(static) / 4, 4100,
+            len(static) / 4, 6100,
             f"static prompt is {len(static)} chars "
             f"(~{len(static) / 4:.0f} tokens)")
         self.assertLess(
-            len(full) / 4, 4500,
+            len(full) / 4, 6500,
             f"full prompt is {len(full)} chars (~{len(full) / 4:.0f} tokens)")
 
 

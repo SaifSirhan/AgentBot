@@ -100,7 +100,10 @@ class BatteryHealthTests(unittest.TestCase):
             '{"tool":"check_battery_health","input":""}')
         self.assertIsNone(error)
         self.assertEqual(action["tool"], "check_battery_health")
-        self.assertIn("check_battery_health", agent.TOOL_DESCRIPTIONS)
+        # The catalog advertises the cluster, never the retired member:
+        # a name it does not list is a name the model must request.
+        self.assertIn("system", agent.TOOL_DESCRIPTIONS)
+        self.assertNotIn("check_battery_health", agent.TOOL_DESCRIPTIONS)
 
     def test_group_mode_cannot_expose_local_battery_health(self):
         with mock.patch.object(agent, "GROUP_MODE", True), \

@@ -33,7 +33,9 @@ MAX_PROMPT_TOKENS = 7800  # chars / 4 estimate, with headroom over the measured 
 
 root = Path(__file__).resolve().parent.parent
 
-MANUAL_BASELINE_CHARS = 40_865   # measured 2026-12-02, skills/core_tools/SKILL.md
+# Anchored to the integration base (main@a59fb8e), not to this branch, so the
+# guard measures only what a slice adds. This slice nets −424 chars against it.
+MANUAL_BASELINE_CHARS = 41_459   # measured 2026-12-03, skills/core_tools/SKILL.md
 
 
 def write_skill(root, name, description, body):
@@ -132,19 +134,19 @@ class SkillIntegrationTests(unittest.TestCase):
         self.assertIn("use rag_search", prompt)
         self.assertIn("cite the retrieved source", prompt)
 
-    def test_prompt_enforces_media_control_and_music_honesty(self):
+    def test_prompt_enforces_the_system_cluster_and_music_honesty(self):
         prompt = agent._build_plan_prompt("hello", "")
         self.assertIn(
             "If the user says pause, skip, next, or stop the music, you MUST "
-            "use media_control (global media keys), NOT play_on_youtube.",
+            "use system[media] (global media keys), NOT play_on_youtube.",
             prompt)
         self.assertIn(
             "NEVER say a song is queued, paused, or playing unless you have "
-            "successfully run media_control, play_on_youtube, or queue_on_ytm "
+            "successfully run system[media], play_on_youtube, or queue_on_ytm "
             "and verified the result. Do not guess.", prompt)
         self.assertIn(
             "If the user asks to queue a song, use queue_on_ytm, NOT "
-            "media_control or play_on_youtube.", prompt)
+            "system[media] or play_on_youtube.", prompt)
 
     def test_core_tools_manual_documents_music_controls_and_queue(self):
         manual = " ".join(agent.load_skill_tool("core_tools").split())
@@ -153,8 +155,9 @@ class SkillIntegrationTests(unittest.TestCase):
         self.assertIn("no queue API", manual)
         self.assertIn(
             "If the user asks to queue a song, use queue_on_ytm. If they ask "
-            "to skip or pause, use media_control. NEVER claim you queued or "
-            "paused a song unless you actually ran one of these tools.", manual)
+            "to skip or pause, use system(action=\"media\"). NEVER claim you "
+            "queued or paused a song unless you actually ran one of these "
+            "tools.", manual)
 
     def test_core_tools_manual_holds_the_full_catalog(self):
         manual = agent.load_skill_tool("core_tools")
@@ -182,12 +185,14 @@ class SkillIntegrationTests(unittest.TestCase):
 
     def test_progressive_disclosure_prompt_budget(self):
         # The profile is a deliberate extra block; the static prompt guard
-        # stays under 4,100 tokens with the full tool catalog exposed.
+        # stays under 6,100 est tokens with the full tool catalog exposed.
+        # Phase 1 raised that from 4,100 (spec §14 item 12); the message prints
+        # the real figure because the raise buys room, not a margin to ignore.
         with mock.patch.object(
                 agent.memory, "get_user_model_block", return_value=""):
             prompt = agent._build_plan_prompt("hello", "")
         self.assertLess(
-            len(prompt) / 4, 4100,
+            len(prompt) / 4, 6100,
             f"prompt is {len(prompt)} chars (~{len(prompt) / 4:.0f} tokens)")
 
     def test_prompt_bans_tool_inventory_and_unseen_visual_claims(self):

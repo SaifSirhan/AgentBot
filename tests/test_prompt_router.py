@@ -86,7 +86,7 @@ class RoutingTests(unittest.TestCase):
 
     def test_research_rules_and_tools_are_not_starved_by_other_intents(self):
         tools = pc.build_tools(frozenset({
-            "search_web", "execute_python", "open_app",
+            "search_web", "execute_python", "system",
         }))
         result = pr.build_dynamic_prompt(
             "research the best laptops and write a docx report",
@@ -96,8 +96,11 @@ class RoutingTests(unittest.TestCase):
         self.assertIn("execute_python", {tool.name for tool in result.tools})
 
     def test_music_rules_and_tools_are_exposed_together(self):
+        # The fixture uses the names the live catalog advertises; a retired
+        # spelling here would pass without proving the model is offered the
+        # cluster that answers "pause the music".
         tools = pc.build_tools(frozenset({
-            "youtube_search", "play_on_youtube", "media_control", "open_app",
+            "youtube_search", "play_on_youtube", "system",
         }))
         for request in ("find songs from Frank Ocean", "play some music"):
             with self.subTest(request=request):
@@ -107,7 +110,7 @@ class RoutingTests(unittest.TestCase):
                 self.assertEqual(len(result.tools), len(tools))
         pause = pr.build_dynamic_prompt(
             "pause the music", tools, count_tokens=words, max_tokens=5000)
-        self.assertIn("media_control", {tool.name for tool in pause.tools})
+        self.assertIn("system", {tool.name for tool in pause.tools})
 
     def test_classifier_runs_only_when_keywords_find_nothing(self):
         calls = []

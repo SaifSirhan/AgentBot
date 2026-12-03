@@ -94,8 +94,9 @@ def drive(request, action, timeout=240, finish=None):
 
 
 def assert_dispatched(steps, action_name, needle):
-    """The loop logs `Action: files()`, so the result text names the action."""
-    lines = [line for line in steps if "Action: files(" in line]
+    """Since `d46e5d3` the loop logs `Action: files[read](input)`, so the head
+    itself names the act and no result text has to."""
+    lines = [line for line in steps if f"Action: files[{action_name}](" in line]
     assert len(lines) == 1, f"expected one files call: {steps}"
     result = lines[0].split("Result:", 1)[-1]
     assert needle in result, f"files/{action_name} did not run: {result[:300]}"

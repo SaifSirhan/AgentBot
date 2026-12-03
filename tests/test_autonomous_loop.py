@@ -51,7 +51,7 @@ class LoopCheckpointTests(unittest.TestCase):
         loop = self.make_loop([action("work")])
         loop.run("Do work")
         system = self.prompts[0][0]["content"]
-        self.assertIn("media_control", system)
+        self.assertIn("system[media]", system)
         self.assertIn("never play_on_youtube for playback", system)
         self.assertIn("Queueing a song uses queue_on_ytm", system)
         self.assertIn("queued, paused, or playing", system)

@@ -211,16 +211,11 @@ TOOL_EVIDENCE = {
     "skill_manage": _skill_manage,
     "todo": _todo,
     "set_name": frozenset({"edit", "rename"}),
-    "media_control": _media_control,
     "watch_folder": frozenset({"start"}),
     "stop_watching": frozenset({"stop"}),
     "play_on_youtube": frozenset({"start"}),
     "stream_media": frozenset({"start"}),
     "quarantine_file": frozenset({"move"}),
-    "restart_pc": frozenset({"restart"}),
-    "shutdown_pc": frozenset({"stop"}),
-    "sleep_pc": frozenset({"stop"}),
-    "lock_pc": frozenset({"stop"}),
     "deep_research": frozenset({"save", "create"}),
 }
 
@@ -246,7 +241,41 @@ DOMAIN_ACTION_EVIDENCE = {
     ("files", "patch"): frozenset({"edit"}),
     ("files", "mkdir"): frozenset({"create"}),
     ("files", "move"): frozenset({"move"}),
+    # The `system` cluster. A power action stops the machine, so it keeps the
+    # verb `shutdown_pc` and friends already carried; `media` stays a callable
+    # because only a `stop` argument proves playback stopped.
+    ("system", "restart"): frozenset({"restart"}),
+    ("system", "shutdown"): frozenset({"stop"}),
+    ("system", "sleep"): frozenset({"stop"}),
+    ("system", "lock"): frozenset({"stop"}),
+    ("system", "media"): _media_control,
+    # The four actions whose effect the machine does not keep: a mixer level, a
+    # toast, a tone, a launched window. Nothing here can be replayed against a
+    # goal, so a successful call and its own return string are the evidence, and
+    # an agent that reports one honestly is not punished for the missing artifact.
+    # The verbs are the ones those sentences were measured to claim, and each is
+    # the action's own vocabulary: `volume` never evidences `save`, `notify` never
+    # evidences `delete`. `start` is not in ENFORCED_ACTIONS, so for the tone and
+    # the launcher it carries a "Done -" completion without being demandable. The
+    # grant is a turn's verb set, not a verb-and-object match, so a toast vouches
+    # for `send` whatever the sentence's object is; that cost is ruled on and
+    # measured in the Phase 1 design spec, §14 item 15.
+    ("system", "volume"): frozenset({"edit"}),
+    ("system", "notify"): frozenset({"send", "publish"}),
+    ("system", "beep"): frozenset({"start"}),
+    ("system", "open_app"): frozenset({"start"}),
 }
+
+
+def _action_input(tool_input) -> str:
+    """The argument a cluster call carries, as the standalone name received it.
+
+    A domain payload is an object, so handing it to an evidence callable would
+    stringify the whole envelope instead of the `media` argument it inspects.
+    """
+    if isinstance(tool_input, dict):
+        return _text(tool_input.get("input", ""))
+    return _text(tool_input)
 
 
 def _actions_for(tool, tool_input):
@@ -259,6 +288,8 @@ def _actions_for(tool, tool_input):
     if entry is None:
         entry = DOMAIN_ACTION_EVIDENCE.get(call_action(tool, tool_input))
         if entry is not None:
+            if callable(entry):
+                return frozenset(entry(_action_input(tool_input)))
             return entry
         if tool_is_read_only(tool, tool_input):
             return frozenset({READ_ACTION})

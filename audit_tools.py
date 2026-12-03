@@ -7,8 +7,8 @@ Prints one line per tool:
   [UNVERIFIED] name  target module is installed but not loaded
   [ERROR] name    import/probe failure
 
-Most tools map to a same-name function in agent.py. The exceptions are
-listed in SPECIAL_TARGETS. set_volume and media_control also get a safe,
+Most tools map to a same-name function in agent.py; a cluster maps instead to
+the function on its ToolSpec. The exceptions are listed in SPECIAL_TARGETS. set_volume and media_control also get a safe,
 read-only probe so a pycaw/pyautogui API break is caught even when the
 function still exists; stream_media probes that yt-dlp imports, and the
 office tools probe that pywin32 imports.
@@ -113,17 +113,41 @@ PROBES = {
 }
 
 
+def _cluster_target(name: str, agent_module):
+    """The implementation a name reaches through a cluster, if it reaches one.
+
+    A cluster's body is not always reachable by its own name: `files` is
+    answered by `files_tool`, stored on its ToolSpec, and `screen` is shadowed
+    by a same-named module. Without this step `audit_tool` called those tools
+    MISSING while `audit_wiring`, which already resolves the alias and the
+    registry function, called them OK.
+    """
+    canonical = tool_registry.resolve_alias(name)
+    for candidate in (name, canonical):
+        implementation = getattr(agent_module, candidate, None)
+        if callable(implementation):
+            return implementation
+    registry = getattr(agent_module, "TOOL_REGISTRY", None)
+    spec = registry.get(canonical) if registry is not None else None
+    implementation = getattr(spec, "func", None)
+    return implementation if callable(implementation) else None
+
+
 def audit_tool(name: str, agent_module):
     """Return (status, detail) for one tool."""
     for target in SPECIAL_TARGETS.get(name, (f"agent.{name}",)):
         try:
             implementation = resolve_target(target, agent_module)
+            problem = None
         except AttributeError as e:
-            return "MISSING", f"{target}: {e}"
+            implementation = None
+            problem = f"{target}: {e}"
         except Exception as e:
             return "ERROR", f"{target}: {type(e).__name__}: {e}"
         if not callable(implementation):
-            return "MISSING", f"{target} is not callable"
+            implementation = _cluster_target(name, agent_module)
+            if implementation is None:
+                return "MISSING", (problem or f"{target} is not callable")
 
     probe = PROBES.get(name)
     if probe is not None:

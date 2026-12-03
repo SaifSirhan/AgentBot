@@ -383,6 +383,9 @@ prompts, skill docs, and stored macros rather than live config.
    re-run after the pass — paid provider calls, so that needs its own approval.
 4. **`files`** (10 actions, mixed). First real per-action effect exercise and the one that touches the
    §7.3 approval gate. **Landed 2026-12-02 — see §9.7 for what it measured and §11 for the docs it moved.**
+4.5. **The step-line contract** (§14 item 14, not a cluster). Ships between steps 4 and 5 because every later
+   cluster is a consumer: a trace that says `system` for a shutdown and for an eject repeats §9.7's finding 3
+   twelve times over. **Landed 2026-12-02 — see §9.8.**
 5. **`system`** (12 actions).
 6. `web` (+`read_and_summarize`), `tasks`, `memory`, `telegram`, `gmail`, `media`, `documents`,
    `desktop`, `input_control`, `images`.
@@ -986,7 +989,11 @@ measured against the file at `bc38aef`, `261347e`, `5018a93`, `997534e` and here
 'source|pat1,pat2|dest' (add |confirm to execute)` (`agent.py:2186`, `:2202`) and the raw handler still honors
 `|confirm` (`agent.py:2189`): the human `/move` slash command (`agent_gui_qt.py:6279`) calls that handler
 directly, and §7.3's rule is only that a *model* cannot self-approve — the wrapper enforces that, and the
-wrapper's rejection text is what a model sees. `_ROUTED.allowed.add("read_artifact")` (`agent.py:7659`) and
+wrapper's rejection text is what a model sees. **Superseded 2026-12-03 by §14 item 13:** the field word is now
+`substr1,substr2` in *every* carrier, these error strings included, and a glob character in a `move` field is
+refused outright. Unchanged is the part §7.3 governs: the raw handler still honors `|confirm`, because the human
+`/move` slash command calls it directly and only a *model* is barred from self-approving. The `agent.py` line
+numbers in this section are the step-4 tree's; current ones are in §14 item 13. `_ROUTED.allowed.add("read_artifact")` (`agent.py:7659`) and
 the pager's "Use read_artifact to view the full text." (`autonomous_loop.py:271`) stay for the same reason:
 the carve-out grants one action, and granting the cluster instead would hand an autonomous turn all ten.
 `LEGACY_READ_ONLY_TOOLS` keeps the retired names (`verification_adapter.py:82`) because a step recorded
@@ -1018,6 +1025,334 @@ the shorter catalog list bought back **162 chars (40.5 est tokens)**, and the co
 ≤17,857 gate). All four 4,100-token guards were re-run per module on pyenv 3.11.9 with no assertion edited:
 `test_kali_routing` 18, `test_skills_integration` 27, `test_tool_registry` 71, `test_user_model` 29 — all OK.
 
+### 9.8 Item 14 landed: the step line names the act (2026-12-02)
+
+Landed ahead of step 5 at the user's instruction ("do step 5, with item 14's step-line fix in front of it"),
+in its own commit, because §14 item 14 called it "a contract change across three modules, so it is its own
+step, not a fold-in".
+
+**Format: `Action: files[read](C:\notes\memo.txt) -> Result: 3 lines`.** The action goes in the head, between
+the name and the input parentheses, and the bracket group is *optional* in the parser so a line written before
+this commit still parses. The bracket was chosen over §14's alternative (`files(read=path)`) for one measured
+reason: every existing reader already cuts the head at the first `(` — `agent_gui_qt.py:787` does
+`l[len("Action: "):].split("(")[0]` — so the collapsed activity chip became action-bearing with **no change to
+`activity_summary`**, pinned by four legs in `tests/test_gui_step_line.py` that pass against the untouched
+function. `files(read=path)` would have cut that head to `files(read=path` and broken it.
+
+**One owner.** `native_tools.step_head(tool, payload)` (native_tools.py:37) and
+`native_tools.parse_action_line(line)` (:54). `step_head` asks `tool_registry.call_action`, the same resolver
+`_guard_identity`, the batch planner and `_is_screen_read_call` already use, so a trace line cannot disagree
+with the loop's own notion of what ran. A retired spelling keeps the name the model wrote and gains the alias's
+action (`read_file[read]`), which is what puts ALIASES back in charge of the vocabulary; a bare `files(x)` with
+no action anywhere reports no action rather than a guessed one.
+
+**Six writers, all annotated** (agent.py): the autonomous replay at :7792, the queued result and its ERROR twin
+at :8150/:8158, the parallel-batch item at :8274, the screen-read fast path at :8325, and the main dispatch at
+:8380. Each passes the payload `_guard_identity` already built, so the annotation adds no second resolution pass.
+The denominator is all 25 `step_log.append` sites in agent.py (:7613, :7617, :7672, :7792, :7796, :7802, :7891,
+:8125, :8127, :8150, :8158, :8191, :8193, :8251, :8265, :8274, :8296, :8309, :8325, :8342, :8355, :8371, :8380,
+:8395, :8451): 6 annotated, 12 literal `Action: chat(`/`batch(` prose lines, 6 `System:` lines, 1 `Done:` line —
+so no writer of an executed call was left un-annotated.
+
+**`chat` and `batch` stay bare.** Eleven prefix consumers locate a line by its literal head (agent.py:8003,
+:8401, :8408, :8456, :8468, agent_gui_qt.py:640/:673/:787, gateway.py:78, telegram_bridge.py:320/:489), so
+`step_head` returns the bare name for those two prose tools. The branch is load-bearing,
+not decorative: `call_action("chat", {"action": "say", "input": "hi"})` returns `("chat", "say")`, so without
+the guard the reply line would have become `chat[say](hi)` and every one of those consumers would have stopped
+finding the answer. Pinned by `test_the_reply_line_is_never_annotated`.
+
+**Two readers merged into one.** The duplicated inline parses — `_evals.record_trace`'s loop (was
+agent.py:7979-7983) and the skill generator's copy (was :8473) — are now `agent._step_log_tool_calls(step_log)`
+(:431), returning `{"tool", "action", "input"}`. Three behavior deltas, each chosen rather than absorbed:
+(a) the batch-rejection line `Action: batch(...) -> Result: refused` is **no longer counted as a tool call** by
+the eval recorder or the skill generator — it names nothing that executed, and `messages_from_transcript`
+already treated it as prose; (b) `-> ERROR:` lines stay out of the tool-call list exactly as before; (c) the
+generated skill's procedure summary line now reads `- files[read]: path` instead of `- files: path`
+(agent.py:462).
+
+**Native replay carries the act.** `messages_from_transcript` rebuilds
+`{"action": "read", "input": ...}` from an annotated line (native_tools.py:266-269) so a native turn replayed from
+the transcript asks for the read rather than the whole cluster; an unannotated line rebuilds the old
+`{"input": ...}` byte for byte. Two legs pin the unchanged case, which is the one that would silently regress.
+
+**Pet pose keyed on the resolved pair, not the spelling.** `agent_gui_qt.py:5758-5759` now holds
+`_PET_READ_TOOLS = {"rag_search", "read_and_summarize"}` plus `_PET_READ_CALLS = {("files", "read")}`,
+`_STEP_TOOL_LINE` (:5763) parses the optional bracket, and `_last_step_tool` became `_last_step_call` (:5766)
+returning `tool_registry.call_action(name, {"action": ...})`. Deliberate non-changes, both measured against the
+old behavior: `screen[read]` still does not buy the book (its retired name `read_screen` was never in the set),
+and neither does `find_files`/`write_file`/`patch_file`. `tests/test_hud_core.py` — 131 tests, whose
+`PetToolPoseTests` class holds 9 legs, 8 of which feed a bare `Action: <tool>(some_input)` line (the other
+asserts the pose before any tool reports) — passes with **no assertion edited**. The bare-name legs now exercise
+alias resolution rather than string equality: `read_file` buys the book, and the eight names in
+`test_other_tools_keep_the_laptop` (`search_web`, `write_file`, `patch_file`, `open_app`, `system_status`,
+`chat`, `find_files`, `grep_group_chat`) each resolve to a non-read pair and still do not.
+
+**Evidence.** `tests/test_step_line.py` 28 tests (6 format, 5 parse, 3 replay, 6 loop-render, 3 skill-summary,
+2 autonomous, 3 trace-consumer) and `tests/test_gui_step_line.py` 8 (4 chip, 4 pose), both OK on pyenv 3.11.9.
+The first 24 were watched red before any production code existed: 14 `AttributeError: module ... has no
+attribute 'step_head' / 'parse_action_line' / '_step_log_tool_calls'` and 3 assertion failures that printed the
+old un-annotated lines. Five legs came later and are **tests-after, disclosed as such**: the three
+skill-summary legs (written once the sweep proved the other 24) and the two autonomous legs that replaced an
+earlier single leg (see the transport finding below). `scratch/probe_step_head_mutation.py` replaces
+`step_head` with the pre-item-14 lambda and re-runs the module: **12 of 28 go red** — one per render path
+(cluster, retired, nested, queued, parallel batch, screen fast path, both autonomous spellings) plus the two
+skill-summary legs that can move. The legs that stay green are the ones that *must*: `test_a_tool_that_is_not_a_cluster_stays_bare`,
+`test_a_plain_tool_is_logged_exactly_as_before` and the bare-cluster legs pin the unchanged case, which no
+mutation of the annotation can touch. `tests/gui_step_line_smoke.py` drives five
+provider-free turns through `AgentWindow._start_agent_turn` with the real dispatcher, the real verification
+adapter, the real disk and the real pet widget, and prints the surfaces a user sees: `used files[read]  ·  1 step`
+with pose `reading`, `used files[write]  ·  1 step` with pose `thinking`, `used read_file[read]  ·  1 step` with
+pose `reading` (the alias path, sentinel text really read off disk), `used system_status  ·  1 step` with pose
+`thinking` (byte-identical head for a non-cluster tool), and the scripted reply still reaching
+`w.chat.chat_log`.
+
+**Two findings this step produced.**
+
+1. **A test leg was quietly paying for provider calls.** The first autonomous leg stubbed `ask_llm_direct` and
+   `execute_tool` only, but `_autonomous_llm` (agent.py:7575) tries `_autonomous_native_reply` *first*, which
+   calls `_call_deepseek_native` (agent.py:7544) — a real transport. In the sweep, row `[90/113]` came back
+   `Ran 27 tests in 9.010s -> FAILED (failures=1)`; the same module run solo six times went red twice, green
+   four times, and the red output was
+   `[Autonomous native call rejected] ERROR: 'scratchpad_read' is not a valid tool name.` — a live model
+   proposing a tool this turn never received. So the leg's verdict depended on what a provider chose to answer,
+   and each of its runs cost a call: 8-9 s before the fix, 1.5-2.0 s after. `tests/test_autonomous_integration.py:29-31`
+   already states the rule ("These tests drive the loop through the text protocol on purpose") and patches
+   `_autonomous_native_reply`; the leak was mine for not following it. Both legs now stub
+   `_autonomous_native_reply` **and** replace `_call_deepseek_native` with a raiser, and
+   `tests/gui_step_line_smoke.py` sets the same two guards for its whole run, so the file's "nothing here costs a
+   provider call" line is enforced instead of asserted. Six consecutive solo runs after the fix: 28 tests, 6×
+   OK, same shape every time.
+2. **The head's spelling is transport-dependent, and only its action is stable.** Through the text protocol a
+   retired name is recorded as written (`read_file[read](autonomous)`); through the native path the same alias
+   arrives already canonicalized, because `actions_from_tool_calls` does
+   `name, alias_action = call_action(name)` (native_tools.py:180) before the loop sees the action, so the line
+   reads `files[read](autonomous)`. Both carry the action, which is what item 14 required; the differing name is
+   pre-existing step-4 behaviour, not something this step introduced. The consequence for every future reader is
+   the one §9.7 already established for the dispatcher: **resolve with `tool_registry.call_action`, never compare
+   the spelling.** Both spellings are now pinned by their own leg, so a change to either transport's resolution
+   shows up as a red test rather than as a silently renamed trace.
+
+**Budget cost: zero, measured against a control.** `scratch/prompt_no_blocks.py` reports **15,461 chars /
+3,865.25 est tokens bare in this tree and 15,461 in a clean `340ff99` worktree** (`../kestrel-stepline-baseline`),
+so this step adds nothing to the static prompt. §9.7's 15,348 differs from both because the two trees — and the
+earlier reading — share `C:\Users\USER\AppData\Local\Kestrel\AgentMemory`, which is outside git and has grown
+since; the gap is not attributable to this change. The four 4,100-token guards were re-run per module after every
+edit: `test_kali_routing` 18, `test_skills_integration` 27, `test_tool_registry` 71, `test_user_model` 29 — all
+OK, no assertion touched. `tools_payload.py` was re-run too: `docs/reports/tool-payload-2026-12-02.json` differs
+from the committed file **only in `generated_at` and `commit`** — 105 names / 32,268 chars / 8,067.0 est in both,
+as expected when no tool description changes. `skills/core_tools/SKILL.md`'s trace example now shows the
+annotated head (`Action: <tool>[<action>](<input>) -> Result:`); re-measured after the edit, the bare prompt is
+still 15,461, because that skill is loaded on demand and is not part of the guarded static prompt.
+
+**Full per-module sweep, on the final tree** (`scratch/sweep_stepline_final.txt`, one subprocess per module,
+pyenv 3.11.9, 600 s cap): **115 modules discovered, 113 run** (§9.1's two sandbox hangs excluded),
+**2,439 tests**, **109 green**, **4 red**, **0 `NO_RESULT`**. The four reds are §9.1's four rows and no other,
+matched **by test name** rather than by count (`scratch/stepline_rednames.txt`, captured solo after the sweep,
+one runner at a time):
+
+| Module | This sweep | Name set |
+| --- | --- | --- |
+| `tests.test_autonomous_task_integration` | `failures=1` | `test_real_python_creates_docx_and_host_inspects_its_contents` — the name §9.1 records |
+| `tests.test_stop_signal` | `failures=2` | `test_cancelled_python_does_not_count_as_a_failed_run`, `test_stop_terminates_a_running_python_process` — the two §9.1 records |
+| `tests.test_verification_turn` | `errors=2` | `test_python_docx_edit_claim_is_accepted_with_receipt`, `test_python_file_edit_claim_is_accepted_with_receipt` — identical to the `4a7fa32` capture |
+| `tests.test_verification_adapter` | `failures=9, errors=1` | all 10 names identical to the `4a7fa32` capture (`scratch/baseline_4a7fa32.txt`), root cause unchanged: `The existing Python sandbox profile has no ACL state; refusing to reuse it.` |
+
+Against §9.7's step-4 tree (113 discovered / 111 run / 2,400 tests / 107 green), the population grew by
+**+2 modules and +39 tests**, and every test of that growth is attributable: this step's two new files add 36
+(`test_step_line` 28, `test_gui_step_line` 8), and `tests.test_qoder_workspace` went 30 → 33 because
+`0ec9d67`'s IDE-launcher probe merged after §9.7's sweep was taken (that log's own header says
+`HEAD 997534e + working changes`). Nothing in the +3 comes from this change.
+
+**Why two sweeps, said plainly.** The first sweep's row `[90/113] tests.test_step_line` came back
+`Ran 27 tests in 9.010s -> FAILED (failures=1)`, which is finding 1 above: a leg was reaching a live transport.
+After that was fixed and two legs replaced one, the whole sweep was re-run rather than the one row being
+substituted, so every figure in this section is from the second pass. In it, `test_step_line` reports
+`Ran 28 tests in 1.498s -> OK` and `test_gui_step_line` `Ran 8 tests -> OK`, and the four 4,100-token guards
+still pass in-sweep.
+
+**Both exclusions re-proved at this commit, not inherited.** After the sweep finished, the two sandbox modules
+were run again one at a time in a clean worktree of `d46e5d3` (`scratch/hang_reproof.py`, log
+`scratch/hang_reproof_d46e5d3.txt`, pyenv 3.11.9): `tests.test_python_sandbox` **`NO_RESULT at 900 s`** and
+`tests.test_execute_python` **`NO_RESULT at 240 s`**. Both caps were exceeded rather than the modules erroring,
+so §9.1's two exclusion rows still describe this tree, and the sweep's 113-run denominator is a measured count
+rather than a carry-over. The two caps are not the same on purpose. The sandbox module gets **900 s** because it
+reaches its own long subprocess waits, and a short cap there would prove only impatience. `test_execute_python`
+gets **240 s**, which is *less* than §9.7's 300 s row, so this pass shows the module still does not finish rather
+than extending the measurement — the point was to re-detect the hang at this commit, not to re-date it.
+
+**Line-number drift this commit causes.** `agent.py` grows by **18 net lines** (+43/−25), and because the new
+`_step_log_tool_calls` sits at :431, every `agent.py` cite **below it** in already-committed prose moves by
+**+20** at the places that matter: §9.7's `FILES_ACTIONS` :5893 → **:5913**, `files_tool` :5929 → **:5949**,
+and roadmap §7.3's `move_files_tool` :2263 → **:2283**, `telegram_user_delete` :5069 → **:5089**. Two §7.3
+anchors were already stale before this step by another 2 lines (`shutdown_pc`/`restart_pc`, cited :3008/:3023,
+live at **:3030/:3045**). Rather than renumber every historical cite in §9.6/§9.7 and §7.3, the rule is stated
+once here: a pre-`340ff99` `agent.py` line number is **20 lower** than the same anchor in this tree. The roadmap
+anchors are corrected where step 5 already touches that section; the full doc surface stays §14's step-9 item.
+The +20 was measured, not assumed — it holds at `:2283`, `:5089`, `:5913`, `:5949`, `:7062` and `:7068` — and
+because the file's *net* growth is 18, an anchor below the turn-loop writers is 2 lines lower than +20 predicts.
+Resolve a stale number with `grep -n`, not with arithmetic.
+
+**Not verified.** Unchanged from §9.7: the §3.2 selection re-run still has not been executed (paid provider
+calls, needs approval), so nothing here measures whether the model *notices* the annotated head — the smokes
+stub the planner. And stored lessons or skill bodies written before this commit carry bare heads; they read back
+as `action: None` and are not migrated, which is the honest outcome of the "no action rather than a wrong one"
+rule.
+
+### 9.9 Step 5 landed: the `system` cluster (2026-12-02)
+
+Twelve declarations absorbed into one, landed on top of item 14's annotated step line — which is why this section
+can write `system[shutdown]` and mean the trace line, the loop-guard key, the catalog row and the schema enum at
+once. §9.8 exists so that this collapse could name its actions in the record instead of hiding them in an input.
+
+**No handler body moved.** `SYSTEM_ACTIONS` (agent.py:5971) maps each action to
+`(handler name, takes_text, min length, hint)` and `system_tool` (:6014) dispatches through
+`_live_tool_func(globals()[handler])`, so all twelve handlers stay exactly where §7.3's anchors point. The fourth
+field is one more than `FILES_ACTIONS` carried, for a measured reason: six of the twelve take no argument
+(`status`, `battery`, `time`, `beep`, `lock`, `sleep`) and handing one text raises `TypeError` inside the turn,
+while `shutdown`/`restart` take text with a zero minimum because their refusal *reads* that argument — an
+optional-looking input still has to arrive. Pinned by `test_a_handler_that_takes_no_argument_is_called_with_none`
+and `test_an_empty_input_is_refused_for_the_four_actions_that_need_one`.
+
+**Registered versus advertised, because the two numbers differ again.** Only **3** of the twelve were `ToolSpec`
+names (`open_app`, `set_volume`, `current_time`); the other **9** were dispatcher-only. `ToolSpec(` sites in
+agent.py therefore go **27 → 25**, not 27 → 16: `27 − 3 + 1`, counted with `grep -c` on both trees rather than
+derived. `tests/test_system_cluster.py` — **75 legs in 9 classes** — is the gate that the collapse is a dispatcher
+and not a rewrite.
+
+**Payload, re-measured with `python tools_payload.py`.** Default and group chat:
+**105 declarations / 32,268 chars → 94 / 29,494**. Autonomous loop: **109 / 33,482 → 98 / 30,708**. Attribution by
+name (`scratch/payload_step4_committed.json`, the `d46e5d3` report, against the fresh dump): the 12 retired entries
+totalled **3,351** chars, `system` costs **577**, so the movement is exactly **−2,774** — and the set of shared
+names whose serialized size changed is **empty**, the same check §9.7 used to license "every other tool
+byte-identical". `system` is now the 4th largest declaration in a default turn, behind `kali_task` (969),
+`files` (715) and `sprite_control` (602).
+
+**Prompt state after the collapse, measured not estimated.** Bare static prompt **15,348 → 15,244** chars
+(3,811.0 est tokens); with both project blocks **15,826 → 15,722** (3,930.5). Headroom under the 4,100-token guard
+therefore rose **143.5 → 169.5**. The 104-char gain is one catalog line replaced by a shorter one; the manuals load
+on demand, so the `SKILL.md` rewrite below moves no prompt number. All four budget guards are green on the final
+tree: `test_kali_routing` 18, `test_skills_integration` 27, `test_tool_registry` 71, `test_user_model` 29.
+
+**Aliases: 31 entries, 30 of them `(domain, action)`.** Step 5 added 12 and converted the last name-to-name alias
+in the table: `get_status` used to resolve to the retired `system_status` and now resolves to
+`("system", "status")`, so `remember_fact → remember` is the only name-to-name row left
+(`test_only_one_name_to_name_alias_survives`). The two suites that used `get_status` as their name-to-name case
+retargeted to `remember_fact` rather than dropping the shape — see the list below.
+
+**Effect classes as landed.** `status`, `battery` and `time` are `read_only` — deliberately the same three the
+verifier already treated as pure observations — and the other nine are `system_control`, because a toast appears,
+a media key is pressed, the session locks or the PC powers off. The declared class is the worst, so `system`
+declares `system_control` (§6 rule), pinned by `test_declared_class_is_the_worst_action_it_can_perform` and
+`test_an_unlisted_action_falls_back_to_the_worst_class`. `SYSTEM_POLLING_ACTIONS = {"status"}` (agent.py:6011)
+carries the one member the turn loop passed as a polling name.
+
+**Group mode fails closed, and the collapse is what makes that one check.** `_canonical_tool` runs at the top of
+`_execute_tool_impl`, before the `SAFE_GROUP_TOOLS` gate, so the retired spelling and the cluster are refused by
+the *same* lookup: `test_the_cluster_is_blocked_in_a_group_chat` asserts `"system" not in SAFE_GROUP_TOOLS`
+(:664) and `"current_time" not in SAFE_GROUP_TOOLS` (:676), then proves a group turn refuses both. Before step 5
+`current_time` was gated under its own name and had no cluster to fall back to.
+
+**Consumers §5.3 predicted, measured as real.** Seven modules changed besides the registry: `agent.py` (the cluster,
+the twelve retired registrations, the polling carrier, six step-line writers inherited from §9.8),
+`tool_registry.py` (+19: 13 alias rows), `verification_adapter.py` (+26: `call_action` resolution before the
+evidence lookup, five `(system, action)` entries, `media`'s input-dependent callable), `prompt_catalog.py`
+(±36: one line for twelve), `prompt_router.py` (2: the media and power keyword routes), `autonomous_loop.py`
+(+33: the `system[media]` prose the loop injects, and the status poll carrier), `audit_tools.py` (+32: the retired
+names audit through the cluster that answers them). `screen_copilot` needed nothing.
+
+**One consumer §5.3 did not predict: the auditor's dependency probe.** `audit_tools.py` resolved a tool to its
+function by name, so collapsing twelve names into one made `set_volume`'s pycaw probe and `media_control`'s
+`music_cdp` probe disappear from the report rather than fail — a *quieter* audit, which is the worst way to lose
+coverage. Fixed in the same change: `test_the_volume_and_media_dependency_probes_survive` and
+`test_the_cluster_audits_through_its_registered_function` pin both, and `test_the_two_earlier_clusters_no_longer_read_as_missing`
+keeps §9.3/§9.7's members honest. The audit now reads **125 tools: 125 OK, 0 MISSING, 0 ERROR**.
+
+**The `SKILL.md` manual was advertising the call §7.3 exists to refuse — found by the smoke, fixed test-first.**
+`skills/core_tools/SKILL.md` told the model to send `system(action="shutdown", input="confirm")`
+(written before `01e7705` introduced the refusal, and preserved verbatim by my rename). Three legs in
+`SystemManualApprovalContractTests` now read the manual through the loader and fail if it advertises a
+self-issued token, if the confirmation sentence blames a word instead of a desktop approval, or if
+`telegram_user_delete` teaches `|confirm` when the handler refuses it. RED first (`failures=5, errors=3`), then
+GREEN. The raw executors still read `confirm` and that stays deliberate: `/move` at agent_gui_qt.py:6285 calls
+`agent.move_files` directly and may legitimately carry its own approval word.
+
+**Verification evidence: carried where it existed, and an honest gap where it never did.** `restart`, `shutdown`,
+`sleep`, `lock` keep the verbs their standalone names carried and `media` keeps its input-dependent callable, so a
+collapse cannot quietly widen a claim. The gap is the other direction, and it is **pre-existing**: measured in a
+detached `d46e5d3` worktree, `_actions_for("set_volume", "40")`, `_actions_for("notify", …)`,
+`_actions_for("beep", …)` and `_actions_for("open_app", …)` all returned `frozenset()` *before* this cluster
+existed, so a completion claim about them was already rejected as unprovable. `system` inherited that, and the
+volume and notify legs of the GUI smoke asserted **parity** (`_actions_for("set_volume", "40") ==
+_actions_for("system", {"action": "volume", "input": "40"}) == frozenset()`) rather than pretending acceptance.
+§14 item 15 records the gap as its own debt.
+
+*Closed later the same day by the ruling recorded in §14 item 15: the four actions now evidence their own
+return string, and the two smoke legs were flipped from parity to acceptance in that change. The paragraph above
+describes what step 5 shipped, kept because it is the measurement, not the policy.*
+
+**Volume widened and narrowed at once, both disclosed.** The retired `set_volume` spec declared an integer from 0
+through 100, so `mute` and `unmute` — which the handler implements at agent.py:2725-2730 — could not be sent at
+all. The cluster declares a string and leaves the range in the handler: `mute` now reaches the machine
+(`test_the_volume_action_accepts_the_words_the_handler_always_knew`). The cost is that the schema no longer
+refuses nonsense: `101` clamps to 100% and `-5` becomes 5% because the handler strips non-digits
+(agent.py:2731-2732). Pinned by `test_the_range_now_lives_in_the_handler_which_clamps_and_strips`, which is
+load-bearing — mutating that clamp to 99 fails it and nothing else. A JSON *integer* input is now rejected by the
+envelope, which leaves the `isinstance(input_str, (int, float))` branch at :2722 reachable only from direct Python
+callers such as `tests/test_volume_tool.py`.
+
+**Every step-5 test change, listed (gate: no test deleted, none loosened).** New: `tests/test_system_cluster.py`
+(75 legs) and `tests/gui_system_cluster_smoke.py` (7 legs). Retargeted, each one repointed to the carrier that now
+answers rather than removed: `test_tool_registry.py` (the group-safe name list, the volume validation leg renamed
+to test the envelope, alias-in-batch case → `remember_fact`), `test_skills_integration.py` (four prompt/manual
+strings → `system[media]` and `system(action="media")`), `test_prompt_router.py` (three fixtures swap the retired
+names for `system`, with the reason in a comment so a stale spelling cannot pass by accident),
+`test_music_cdp.py` (renamed leg, asserts the cluster is offered for playback commands), `test_battery_health.py`
+(**stricter**, now asserts `system` is advertised *and* `check_battery_health` is not), `test_autonomous_loop.py`
+(`media_control` → `system[media]`), `test_loop_guard.py` and `test_tool_aliases.py` (the `get_status` cases →
+`remember_fact`, since `get_status` is no longer name-to-name). Nothing was skipped, marked expected-failure, or
+widened past what it proved before.
+
+**GUI smoke, seven legs, run on the final tree** (`scratch/gui_system_step5.txt`, exit 0, planner stubbed so it
+costs no provider call): `system[frobnicate]` refused with no handler run; `system[status]` returning live
+CPU/RAM/disk/battery numbers; the retired `current_time` arriving as `current_time[time]()` — the alias keeps its
+own name and gains the alias's action, which is §9.8's contract doing its job; `system[volume]` measured on the
+real mixer through pycaw and restored to its prior level and mute flag; `system[notify]` showing a toast; a
+model-written `confirm` refused with `subprocess.Popen` stubbed to raise if reached; and an approved shutdown that
+asked **once**, arrived labelled `kind: 'system'`, recorded `/s`, and called the executor exactly once. The two
+retargeted smokes from §9.3/§9.7 were re-run too, because item 14 changed the line they match on:
+`gui_files_cluster_smoke.py` 8 legs and `gui_screen_cluster_smoke.py` 4 legs, both exit 0.
+
+**Full per-module sweep of the final tree** (`scratch/sweep_full_step5_final.txt`, one subprocess per module,
+pyenv 3.11.9): **116 discovered / 114 run / 2,513 tests collected / 109 green / 5 red / 0 no-result**. Sweep #1 on
+the same step-5 code measured 2,510 tests, so the +3 is exactly the three manual-contract legs — an independent
+check that nothing else entered or left the suite. **Ordering disclosed:** this sweep ran while
+`tests/test_system_cluster.py` held 74 legs; the range-clamp characterization leg above landed after it, so the
+module was re-run on its own against the swept tree (**75 tests, OK, 0.217 s**) and the whole-tree figure was
+re-derived by a third sweep, recorded in §15. Four of the five red modules match §9.1 **by test name**:
+`test_autonomous_task_integration` (1), `test_stop_signal` (2), `test_verification_turn` (2 + the four
+sandbox-ACL sub-errors), `test_verification_adapter` (10, `diff`-identical to the sweep capture). The fifth is new
+and is **not** a code regression: `test_screen_copilot` reported OK in all six prior full sweeps and OK in step-5
+sweep #1, then failed with a *different* set of live-desktop legs on each of three runs in this session
+(`TargetDrift: The approved target is not the foreground window`, a stale UIA fixture value `'2'` where the test
+wants `'1'`, and once a third leg swapped in). The same module run from a detached `d46e5d3` worktree minutes later
+on the same desktop failed the same class of legs (`errors=2`, including `test_capture_matches_fixture_bounds`).
+Non-deterministic membership plus a reproduced baseline failure is environmental — desktop focus contention while
+Qoder and the GUI smokes were live — and §14 item 16 records it as an open flakiness debt rather than folding it
+into §9.1.
+
+**Deliberately not changed.** `LEGACY_READ_ONLY_TOOLS` still names `system_status`, `check_battery_health` and
+`current_time`; those rows are now unreachable for those names because `call_action` resolves them to the cluster
+before the fallback is consulted, and deleting them would break any caller that passes an unregistered name. The
+raw `move_files` docstring still documents `|confirm` because the `/move` slash command is a human path. Handler
+internals, timeouts (the cluster declares 45 s because `battery` lets powercfg run 30 s of its own), and the nine
+unregistered names' dispatcher behaviour are untouched.
+
+**Not verified.** Unchanged from §9.7/§9.8: the §3.2 selection re-run still has not been executed (paid provider
+calls, needs approval), so nothing here measures whether the model *chooses* `system` correctly for a
+"pause the music" request — the smokes stub the planner. And no power action was ever allowed to reach the
+machine: legs 6 and 7 stub `Popen` deliberately, so the shutdown path is proven by the recorded command line, not
+by an actual shutdown.
+
 ## 10. Risks and mitigations
 
 | Risk | Mitigation |
@@ -1028,12 +1363,12 @@ the shorter catalog list bought back **162 chars (40.5 est tokens)**, and the co
 | **Guard immunity via `is_polling`** | `polling_actions` (§5.2) so immunity is per action; test 3 in §5.5 proves a sibling write action is still blocked. |
 | **Prompt-cache invalidation** | One-time at merge; sorted-name order preserved in `build_specs`. |
 | ~~**Static plan prompt is at ~4,086 of 4,100**~~ — **corrected after step 2: measured, and the collapse adds characters** | The row claimed collapsing `_PROMPT_TOOL_NAMES` *reduces* the static prompt. Measured for `screen`: the catalog goes **127 → 122 lines but 10,706 → 10,732 chars**, i.e. five fewer lines and **26 more characters**, because one merged line is longer than the five it replaces. The apparent +504-char growth against the baseline worktree is a `[LEARNED LESSONS]` block present in the working tree and absent there, not the cluster. Separately, this row first claimed **no test enforces 4,100** — that claim is **wrong and is corrected
-here**: `grep 4100 tests/` finds it asserted in four places (`test_kali_routing.py:86`,
-`test_skills_integration.py:184`, `test_tool_registry.py:790`
-`test_normal_route_stays_within_the_4100_token_budget`, `test_user_model.py:358`), so the +26 chars this
+here**: `grep 4100 tests/` finds it asserted in four places (`test_kali_routing`, `test_skills_integration`,
+`test_tool_registry`'s `test_normal_route_stays_within_the_4100_token_budget`, `test_user_model`; the live sites
+and their current values are §14 item 12), so the +26 chars this
 cluster costs lands inside a real, runnable guard; `agent.MAX_PROMPT_TOKENS` (7,800) is the production wall,
 not the binding limit. All four host modules passed in the step-2 sweep (18 / 27 / 68 / 29 tests), so the
-guard absorbed the +26 chars as measured. Both numbers must be re-measured per cluster, not re-estimated, and name collapse is a **declaration-count** lever, not a character lever. **Superseded by measurement at `4a7fa32`: the guard is now red.** `test_kali_routing::test_static_prompt_stays_in_budget_and_hides_kali` and `test_skills_integration::test_progressive_disclosure_prompt_budget` both report **4,198.5 est tokens (16,794 chars)** in the project tree — **98.5 over** — with the tree at `4a7fa32` and my step files reverted, so the overage is inherited from the delegation merge (+448 prompt chars, +1 tool / +489 payload chars), not from a cluster. The step-2 figure this row recorded (~4,086) was real and is now spent. `scratch/prompt_no_blocks.py` is the discriminator: it separates the **478-char project-scoped `[LEARNED LESSONS]` block** (present in `C:\Users\USER\AgentBot`, absent in any worktree) from the prompt the code builds, so a budget claim must say which of the two it measured. Mitigation is §8 step 3, not more renaming. **Mitigation landed: §9.6's first slice reclaimed 808 chars, and `main` at `5018a93` measures 15,988 = 3,997.0 est in this tree — both guards green again.** |
+guard absorbed the +26 chars as measured. Both numbers must be re-measured per cluster, not re-estimated, and name collapse is a **declaration-count** lever, not a character lever. **Superseded by measurement at `4a7fa32`: the guard is now red.** `test_kali_routing::test_static_prompt_stays_in_budget_and_hides_kali` and `test_skills_integration::test_progressive_disclosure_prompt_budget` both report **4,198.5 est tokens (16,794 chars)** in the project tree — **98.5 over** — with the tree at `4a7fa32` and my step files reverted, so the overage is inherited from the delegation merge (+448 prompt chars, +1 tool / +489 payload chars), not from a cluster. The step-2 figure this row recorded (~4,086) was real and is now spent. `scratch/prompt_no_blocks.py` is the discriminator: it separates the **478-char project-scoped `[LEARNED LESSONS]` block** (present in `C:\Users\USER\AgentBot`, absent in any worktree) from the prompt the code builds, so a budget claim must say which of the two it measured. Mitigation is §8 step 3, not more renaming. **Mitigation landed: §9.6's first slice reclaimed 808 chars, and `main` at `5018a93` measures 15,988 = 3,997.0 est in this tree — both guards green again.** **Ceiling renegotiated 2026-12-02 (§14 item 12): the four guards keyed on 4,100 now read 6,100 est tokens (three on the plan prompt, one on the routed prompt) and the full-profile companion 6,500, by ruling rather than by necessity — the tree measured 3,930.5, inside the old 4,100, before the raise.** |
 | **Approval bypass** | The §7.3 wrappers remain the only executors; the dispatcher routes the resolved action through them instead of calling raw handlers. A test asserts `files(action="move", input="…|confirm")` is still rejected. |
 | **Big-bang in a 7,994-line file** | One cluster per commit; each step leaves the old name working as an alias. |
 | **Delegation branch collision** | `delegate_to_qoder` and `delegate_task` stay out of the collapse; both branches touch `agent.py`/`native_tools.py`/`prompt_catalog.py`, so the dump is re-measured after the merge. |
@@ -1064,6 +1399,14 @@ changes eight *expected tool names* in the fixture and adds or removes no case (
 both ways). `README.md:15`'s
 stale "top 5 relevant tools" claim is **still** unfixed and still belongs to §8 step 9 — nothing in this
 collapse touched routing, so no new number for that line exists yet.
+
+**Scope as landed for step 4.5 (item 14):** one doc line. `skills/core_tools/SKILL.md`'s honesty rule told the
+model to look for `"Action: <tool> -> Result:"`, which was already an approximation (no input parentheses) and
+is now wrong for every cluster call; it shows `"Action: <tool>[<action>](<input>) -> Result:"` instead. The
+line is not in the guarded static prompt — `scratch/prompt_no_blocks.py` still reads 15,461 bare after the edit.
+No other user-facing doc names the trace format: a `grep "Action: "` over `README.md`, `TESTING.md`,
+`docs/ARCHITECTURE.md` and `docs/AGENTBOT_CAPABILITY_ROADMAP.md` returns nothing, and the eval fixture case
+count is unchanged (no `test_eval_suite` retarget needed).
 
 ## 12. Out of scope, restated
 
@@ -1146,7 +1489,20 @@ commit or push without a new explicit ask.
 
 ## 14. Still open
 
-1. Whether to keep the `AgentBot_head` baseline worktree until Phase 1 gates need a clean comparison.
+1. ~~Whether to keep the `AgentBot_head` baseline worktree until Phase 1 gates need a clean comparison~~ —
+   **Ruled 2026-12-02: delete it** once this commit is made and verified. Its last job was §9.9's control
+   measurements (the `frozenset()` parity probe and the `test_screen_copilot` baseline reproduction), both
+   already recorded here, and the ruling that ends it is §14 item 16's opt-in gate — after that, a sweep needs
+   no clean tree to explain a red. Worktrees holding unmerged branches (`kestrel-qoder-delegation`) are not in
+   this scope. **Both baseline worktrees are gone (2026-12-02, after item 15's commit was verified).** Before
+   removing them: `git status --porcelain` empty in each, `git merge-base --is-ancestor` says **YES** for both
+   `997534e` and `d46e5d3` against `main`, and the one file inside them (`kestrel-stepline-baseline/scratch/
+   prompt_no_blocks.py`) hashes identical to the main-tree copy
+   (`914fd5dc…808d6f64`), so `git worktree remove` needed no `--force` and lost nothing. `git worktree prune
+   --dry-run` is silent afterwards, and the three branch worktrees
+   (`kestrel-qoder-delegation`, `kestrel-qoder`, `kestrel-slice4-headless`) are untouched. Consequence to
+   remember: **there is no clean comparison tree left on this machine**, so any future baseline must be created
+   with `git worktree add` from a named commit rather than assumed to exist.
 2. ~~`_normalize_action` narrowing, moved here from step 1 (§6)~~ — **landed in step 2.** A tool-name-less
    domain payload is now refused with "not a valid tool name" instead of echoing as `chat`, pinned by
    `test_a_domain_payload_without_a_tool_name_is_not_echoed_as_chat` together with the positive control that
@@ -1189,17 +1545,43 @@ commit or push without a new explicit ask.
    "I looked at the screen" reply became a rejected fabrication. `FAST_PATH_GUARD_EXEMPT_TOOLS` keeps the
    pair (the Stremio flow needs it) and `SCREEN_POLLING_ACTIONS` is unchanged, so the batch behaviour the
    skill depends on is sequential-by-class now rather than sequential-by-accident.
-10. **A worktree-derived baseline is blind to the project-scoped prompt blocks.** §9.1's re-derivations run
+10. ~~**A worktree-derived baseline is blind to the project-scoped prompt blocks** — and whether the lessons
+    block should be capped in code~~ — **the cap half landed 2026-12-03; the baseline-visibility half stands as a
+    citation rule, not a defect.** §9.1's re-derivations run
     in `C:\Users\USER\AgentBot_head`, which sees **0** `[LEARNED LESSONS]` chars while the real tree sees
-    **478** (21 lessons scoped to `C:\Users\USER\AgentBot`), so the four 4,100-token guards can read green
+    **478** (21 lessons scoped to `C:\Users\USER\AgentBot`), so the four budget guards (4,100 when this item was
+    opened, 6,100 since item 12) can read green
     in the baseline and red in the tree with no code delta. Settled for now: budget guards are swept in the
-    project tree and cited with which blocks were suppressed (`scratch/prompt_no_blocks.py`). Still open:
-    whether `MAX_INJECT_CHARS = 500` should shrink, whether the guards should pin the lessons-free prompt,
-    and whether the baseline worktree should carry a copy of the lessons store at all.
+    project tree and cited with which blocks were suppressed (`scratch/prompt_no_blocks.py`). Still open after
+    the landing: whether the guards should pin the lessons-free prompt, and whether a future baseline worktree
+    should carry a copy of the lessons store at all — the first option that *was* open here, shrinking
+    `MAX_INJECT_CHARS`, is answered below.
     **Sharper after §9.6:** the guards are green at 3,997.0 with the real 478-char block and would read
     4,002.5 at the 500-char cap, so 103 est tokens of margin now sits *inside* a block that grows without
     being edited by anyone. The first option (shrink `MAX_INJECT_CHARS`) is the only one of the three that
-    protects the guard from future drift; the other two only make the number honest.
+    protects the guard from future drift; the other two only make the number honest. **Ruled 2026-12-02: cap it**
+    — a hard character limit on the lessons block, because *"103 tokens of margin is too tight"* to sit inside
+    text nobody edits. Which cap, chosen from the measured lesson distribution, and what it costs in recall, is
+    the implementation decision still to make.
+    **Landed 2026-12-03, and the number 500 survived while the reason for shrinking it did not.** "Hard cap"
+    could have meant two things, and only one of them was a bug: the block total was already capped whenever the
+    default was used — `test_block_is_capped_and_prefers_newest` pins it — but the *parameter* was a default any
+    caller could widen.
+    Measured against the real 21-lesson store, `learned_lessons_block(max_chars=5000)` returned **2,477 chars** —
+    1,977 over the ceiling the guards are measured with — and the test fixture reached **2,676**. The fix is one
+    clamp line (`experiential_memory.py:343`: `max_chars = min(max_chars, MAX_INJECT_CHARS)`), one-way so a caller
+    asking for 100 chars still gets 100. The single production caller (`agent.py:1498`) passes no argument, so
+    today's prompt bytes are unchanged; this closes a door rather than shrinking a room.
+    **Why the value stayed at 500:** the ruling's stated reason — *"103 tokens of margin"* — was measured against
+    the 4,100 guard that item 12 raised to 6,100 the same day. The margin is now **2,158.8 est** on the full
+    build, so the block no longer sits inside the whole budget. Shrinking the ceiling would buy protection that
+    the raise already provides and pay for it in recall, which the distribution measures: 500 keeps **4 of 21**
+    lessons, 450/400/350 keep **3**, 300/250 keep **2**, 200 keeps **1**. Lowering the constant is a separate
+    content decision for the user, not part of this ruling.
+    Honest on two points: `test_a_smaller_requested_cap_is_still_honoured` passed before the clamp existed, so it
+    is a characterization guard for the one-way direction rather than a RED leg; and the two questions listed as
+    still open above are genuinely untouched — the guards still pin the prompt with the real lessons block, and
+    `prompt_no_blocks.py` remains the way a bare figure is cited.
 11. **The trimming pass (§8 step 3) has no design yet — only a number.** ~~fully open~~ **Half answered by
     §9.6:** the prose policy is now decided and landed — one-line purpose per tool, no input-shape sentence
     where the serialized `input:` schema states it (`sprite_control`, `remember`), contract fragments kept
@@ -1215,19 +1597,202 @@ commit or push without a new explicit ask.
     which makes the prompt and the enforcer disagree; (c) renegotiate the gate. (a) and (b) both mean the
     advertised payload stops being the contract, so they are design changes and need their own spec
     section, not a trim commit. Nothing here is scheduled; step 4 (`files`) goes first on the strength of
-    §9.6's 808 chars.
-13. **`files(find)` globs and `files(move)` does not** (opened by §9.7's finding 1, 2026-12-02). One
-    `'pat1,pat2'` spelling, two matchers: `_name_matches` (agent.py:2124) treats `*?[` as a glob, `move_files`
-    (agent.py:2208) does a substring test. Documented and pinned rather than unified, because making `move`
-    glob would widen what an approval-gated destructive tool can touch, which is a security decision the user
-    makes, not a cleanup. → needs a ruling: unify on glob, or give `move` its own documented pattern word.
-14. **The step line cannot name a cluster's action** (opened by §9.7's findings 3 and 4, 2026-12-02).
-    `Action: {tool}({inp})` (agent.py:8304) and `Action: {record.tool}(autonomous)` (agent.py:7773) carry no
-    action token, so `_evals.record_trace` (agent.py:7979-7983), the second parser at agent.py:8473 and
-    `_PET_READ_TOOLS` (agent_gui_qt.py:5756) all see `files` where they used to see `read_file` or
-    `write_file`. The pet's reading pose is already dead for cluster reads. Fixing it means choosing a line
-    format (`Action: files[read](path)` vs `Action: files(read=path)`) that every existing parser and the GUI
-    regex accept — a contract change across three modules, so it is its own step, not a fold-in.
+    §9.6's 808 chars. **Ruled 2026-12-02: option (c), and explicitly not (a) or (b)** — the detailed schemas
+    stay in the advertised payload because *"the model needs the exact constraints to prevent hallucinations"*,
+    and the gate moves instead: the four static-prompt guards go **4,100 → 6,100 est tokens (+2,000)** while the
+    catalog collapses toward ~20 clusters. §4.3's ≤17,857 target is **deferred to Phase 2 retrieval**, not
+    abandoned. This is a renegotiation the user authorized, not an assertion loosened to make a number pass: the
+    tree is green at 3,930.5 today, so the raise buys room for the remaining collapses rather than hiding an
+    overage. **Landed 2026-12-02.** Four guards keyed on 4,100 read **6,100**: three bind the plan prompt
+    (`test_kali_routing`'s `test_static_prompt_stays_in_budget_and_hides_kali`, `test_skills_integration`'s
+    `test_progressive_disclosure_prompt_budget`, `test_user_model`'s static leg) and one binds the **routed**
+    prompt (`test_tool_registry`), so calling all four "static" would be imprecise. The
+    full-profile companion moved **4,500 → 6,500** so its +400-token profile allowance is unchanged; the
+    `test_normal_route_stays_within_the_4100_token_budget` leg is renamed `..._stays_within_the_6100_token_budget`
+    because a test named for a number it no longer asserts is a lie in the report, and two prose references to
+    "the 4,100 promise" / "under 4,100 tokens" are repointed at §14 item 12. **Nothing else moved: no description,
+    no schema, no `MAX_PROMPT_TOKENS` (7,800), no router reserve** — grep for `4100`/`4500` across `tests/` returns
+    zero hits. **The denominator, re-grepped after the edit rather than carried over from the earlier draft:** the
+    suite holds 16 prompt-size asserts — the 5 I moved (4 static at 6,100 plus the 6,500 companion) and **11 that
+    stay where they are**, because they bind the production wall, not the negotiated ceiling. Five hardcode 7,800
+    (`test_experiential_memory.py:364`/`:366`, `test_macro_engine.py:511`, `test_os_tools_integration.py:157`,
+    `test_web_tools.py:240`) and six key on `MAX_PROMPT_TOKENS` (`test_browser_integration.py:47`,
+    `test_prompt_router.py:380`, `test_skills_integration.py:265`/`:285`/`:335`, `test_tool_registry.py:815`); two
+    test-local `MAX_PROMPT_TOKENS = 7800` constants (`test_browser_integration.py:27`,
+    `test_skills_integration.py:32`) also stay at 7,800. An earlier draft of this paragraph said "eight other
+    budget asserts" and missed `test_macro_engine.py:511`, `test_os_tools_integration.py:157` and
+    `test_browser_integration.py:47` — grep the asserted expression, not the number, when a suite has two limits in
+    play. Measured in this tree after the edit,
+    per fixture rather than re-estimated: the plan fixture is **15,722 chars = 3,930.5 est** (2,169.5 under), the
+    route fixture **9,337 = 2,334.25** (3,765.75 under), and `test_user_model`'s own fixture builds **14,975 =
+    3,743.8** static and **15,755 = 3,938.8** full, so the 800-char profile block costs 780 chars / 195 est tokens
+    against its 400-token allowance (`scratch/budget_guards_6100_measured.txt`). A guard raised this far is only
+    worth keeping if it still bites, so each site was probed with an inflated prompt and restored: padding
+    `CORE_PERSONA` takes the plan prompt to 75,722 chars and both plan-prompt expressions report **False**, and
+    padding one `ToolSpec.description` takes the routed prompt to 27,337 chars = **6,834.2**, which the 6,100
+    expression reports **False** while staying inside the router's own 7,600-token wall (`scratch/probe_budget_bite.py`,
+    `scratch/probe_budget_bite_routed.py`, output in `scratch/budget_guards_6100_bite*.txt`; both print
+    `restored: True` and a same-shape re-measure after the pad). One side-effect of that second probe is worth
+    recording: pad a routed prompt past 30,400 chars and the failure is not the test guard at all —
+    `prompt_router.build_dynamic_prompt:329` raises *"Full toolset and rules exceed token budget; raise max_tokens
+    instead of hiding tools"*, which is production's wall arriving first, as §14 item 12's own history assumed.
+    **What the raise costs, stated plainly:** the 4,100 figure was also a creep detector — it went red on 448 chars
+    of delegation merge — and at 6,100 nothing will notice several thousand chars of drift. That job moves to the
+    lessons cap (§14 item 10, ruled and still to be implemented) and to Phase 2 retrieval, where the user agreed the
+    tight budget comes back.
+13. ~~**`files(find)` globs and `files(move)` does not**~~ — **landed 2026-12-03.** Opened by §9.7's finding 1,
+    and one `pat1,pat2` spelling covered two matchers: `_name_matches` (agent.py:2148) treats `*?[` as a glob,
+    `move_files` (agent.py:2201, substring test at :2244) does not. Documented and pinned rather than unified,
+    because making `move` glob would widen what an approval-gated destructive tool can touch, which is a security
+    decision the user makes, not a cleanup. **Ruled 2026-12-02: keep them apart and rename what the move action
+    asks for** — the model must use an explicit, unambiguous word, because *"the risk of a destructive tool silently
+    over-matching files (moving 50 files instead of 1) is unacceptable."*
+    **Implemented as:** the field word is now `substr1,substr2` everywhere move is advertised — `FILES_ACTIONS["move"]`,
+    the `files` `ToolSpec` description, `prompt_catalog.DESCRIPTIONS["files"]`, `move_files`'s docstring and its own
+    arity error, both `move_files_tool` error strings, `skills/core_tools/SKILL.md`, and the GUI's `/move` help and
+    format error — and a `move` field carrying a glob character is **refused** rather than answered. The guard reads
+    the raw field before
+    `_resolve_folder`, so a refusal resolves no folder, walks no tree and creates no destination, which the test
+    asserts rather than assumes. The glob alphabet is now one constant, `GLOB_CHARS = "*?["` (agent.py:2145), shared
+    by `_name_matches` and the refusal, so the two cannot drift apart.
+    **A carrier I nearly missed, and the claim about it that did not survive measurement:** searching for the old
+    spelling as `pat1` did not find `prompt_catalog.DESCRIPTIONS["files"]`, which wrote `move 'src|pats|dest'` — plural
+    `pats`, no digit. I first wrote that this entry *"overrides the registry text in the routed prompt"*, which would
+    have made it the most important carrier of the four. `scratch/probe_catalog_ab.py` refutes it: the catalog string
+    was patched back to the old spelling — with `prompt_catalog.build_tools`' `@lru_cache(maxsize=1)` (prompt_catalog.py:226)
+    cleared, because the first run of that probe reported a zero delta purely from the cache — and the plan prompt
+    stayed at 15,765/14,985 and the routed prompt at 9,348, byte-for-byte unchanged. The reason is in the router:
+    `prompt_router.py:306-310` takes `tool_registry.describe(name)` whenever a registry is passed, and `agent.py:1282`
+    always passes `TOOL_REGISTRY`. So the registry `ToolSpec` is the model-facing carrier and the catalog entry is a
+    fallback for a caller that passes no registry. It is still synced and still asserted, because a stale copy is what
+    the next caller reads — but it is corrected for hygiene, not for reach. The surviving repo-wide `pats` hits are the
+    two that should survive: `docs/AGENTBOT_CAPABILITY_ROADMAP.md:301`, an explicitly pre-fix measurement, and this
+    test's own `assertNotIn`.
+    **One premise I measured before trusting:** I first wrote that `_parse_patterns` (agent.py:2138) splits on
+    `[`, which would shred `notes[0-9].txt` into a bare `notes` and over-match directly. It does not — the class is
+    `[,\|;]+`, i.e. comma, pipe, semicolon only, and the pattern arrives intact (verified in-process). So the real
+    chain is quieter: the intact pattern matches nothing, the model sees a no-op, and *then* loosens it to `notes`.
+    Refusing the glob character breaks that chain at its first link, which is why the refusal is the fix and not a
+    narrower substring rule. **`find` is untouched** and still globs, so the divergence the ruling chose stands.
+    **Retargeted assertion, disclosed:** `FilesPatternContractTests.test_find_globs_where_move_matches_substrings`
+    pinned the silent `"No files matching"` answer for `move` with `*.txt`; it now pins the `ERROR:` refusal. No leg
+    was deleted, and three new legs cover the refusal, the advertised word in all four places the field is spelled out
+    (two of them model-facing, per the paragraph above), and the manual/GUI text that no test otherwise executes.
+    **Cost, stated plainly:** a file whose *name* genuinely contains `*`, `?` or `[` can no longer be moved by
+    substring through this tool; `find` plus a bracket-free substring is the way out. Deliberate — the tool cannot
+    tell "a glob I meant" from "a literal name I meant", and for a destructive action the safe reading is neither.
+    **Prompt cost, measured not assumed:** the plan prompt is 15,765 chars = 3,941.2 est on the full build and 14,985
+    = 3,746.2 on the static one, against the 6,500/6,100 guards raised in item 12; `python tools_payload.py` still
+    reports 94 tools / 29,505 chars for the default and group-chat turns and 98 / 30,719 for the autonomous loop. The
+    only carrier that changes a number a guard reads is the registry `ToolSpec`. Its **reflow** was checked to preserve
+    the concatenated string exactly, but the **word swap inside it did cost**: `'src|pats|dest'` →
+    `'src|substr1,substr2|dest'` is +11 chars in one `ToolSpec` description, which is exactly the payload movement above
+    (item 12 read 29,494 / 30,708, so this commit is +11 in every scenario, not flat). The sentence this replaces read
+    "the payload is unchanged from item 12's 29,505" — wrong twice over: 29,505 is *this* commit's
+    number, item 12's was 29,494, and the description change is the reason it moved. The word also reaches the prompt,
+    not just the
+    payload: `substr1` renders on the `files` catalog line while `pats` and `pat1` appear nowhere in the built prompt
+    (see §15, item 10's paragraph, which found this while attributing a +10 bare-prompt delta).
+14. ~~**The step line cannot name a cluster's action**~~ — **landed 2026-12-02; see §9.8 for the format, the
+    six writers and the mutation probe.** The original finding, for the record: `Action: {tool}({inp})` carried
+    no action token, so `_evals.record_trace`, the skill generator's copy and `_PET_READ_TOOLS` all saw `files`
+    where they used to see `read_file` or `write_file`, and the pet's reading pose was dead for cluster reads.
+    Chosen format: `Action: files[read](path)`, bracket before parenthesis, because every reader already cut the
+    head at the first `(`. Step 5 now inherits an annotated trace: `system[shutdown]` and friends will name
+    their act on the line the moment they collapse.
+
+15. ~~**Four `system` actions can prove nothing, and never could**~~ — **landed 2026-12-02, under the ruling
+    below.** The original finding, for the record: `volume`, `notify`, `beep` and `open_app` had no
+    `TOOL_EVIDENCE` row and no `(domain, action)` row, and none of their retired names had one either — measured
+    at `d46e5d3`, not inferred, where all four `_actions_for` calls returned `frozenset()`. Because the cluster
+    declares `system_control`, `tool_is_read_only` does not rescue them either, so a truthful "Done - I changed
+    your volume to 40%" was answered with *"Your claim was rejected by the verification engine because you did
+    not actually run the tool"*, which calls an honest agent a fabricator. Left as-is at step 5 deliberately:
+    adding evidence rows would **widen** what the model can claim, which is the opposite of what a collapse is
+    allowed to do silently. **Ruled 2026-12-02: option (b)** — the engine learns that an action which
+    fundamentally leaves no artifact is evidenced by the tool's own return string, because *"do not punish the
+    agent for honestly reporting a successful action."*
+
+    **How it landed, and where that differs from the ruling as I first wrote it.** Four rows at the end of
+    `DOMAIN_ACTION_EVIDENCE` (`verification_adapter.py:263-266`): `("system", "volume") → {edit}`,
+    `("system", "notify") → {send, publish}`, `("system", "beep") → {start}`,
+    `("system", "open_app") → {start}`. My own wording in this item said *"a rule, not four per-verb rows"*;
+    that was my gloss, not the ruling, and the blanket version is unsafe. `build_engine` drops any execution
+    whose `_actions_for` returns empty (`:631-632`), so "no row ⇒ self-evidenced" would make **every tool that
+    has never been given a row** — including ones a collapse has not reached yet — vouch for whatever the reply
+    claims. The four rows are the ruling's extension list, one opt-in per action, default-deny intact. The verbs
+    are the ones the honest sentences were measured to claim, not a guess.
+
+    **What changed for the agent (six sentences, measured in one process by deleting the rows at runtime and
+    re-adding them).** Before → after, all with a successful call and its real return string behind them:
+    `Done - I changed your volume to 40%.`, `I sent you a notification.`, `Done - the notification is sent.`,
+    `Done - I sent you a notification about the smoke.`, `Done - I made a beep sound.` and `Done - Notepad is
+    open.` all went REJECTED → SUPPORTED. Three sentences the ruling is often quoted for were already accepted
+    and are **not** this change's doing: "I set your volume to 40%" claims nothing (`set` is not in
+    `_ACTION_FORMS`), "I beeped." claims nothing, and "I opened Notepad." claims only the non-enforced `read`.
+
+    **The cost, disclosed.** Evidence is a turn's verb set, not a verb-object match, so a toast now vouches for
+    "I published the post." and a volume call for "I edited your report." — both measured REJECTED before,
+    SUPPORTED after. This is not a new kind of hole: before these four rows, 6 rows granted `edit`, 7 granted
+    `send`, 9 granted `save`, and none of them checked the object. `publish` had **zero** granting rows and
+    `start` had 3; the notification row is the engine's first way to prove a `publish` claim, kept because the
+    honest sentence "I posted a toast." was measured to claim `publish` and to stay refused without it.
+    `("system", "notify") → {send}` alone would have satisfied the smoke and broken that sentence. Pinned by
+    `test_the_grant_covers_the_verb_not_the_object` so the widening is a recorded decision, not a drift.
+
+    **What still refuses.** A reply with no call behind it ("I changed your volume to 40%" with an empty
+    execution list) and a call whose handler said no (`"ERROR: pycaw is unavailable"`) both stay REJECTED —
+    `test_a_claim_with_no_call_behind_it_is_still_refused`, `test_a_refusal_in_the_return_string_is_not_evidence`.
+    A transient call also cannot vouch for a verb outside its own vocabulary (`saved`/`deleted`/`ran`).
+
+    **Residual gap found while measuring, not fixed here.** "I configured your volume." claims the enforced
+    verb `configure`, and **no row anywhere in the engine grants `configure`** — 0 tool rows, 0 domain rows,
+    measured 2026-12-02. Any "I configured X" reply is therefore rejected no matter what actually ran, which is
+    a wider pre-existing defect than this item (it does not belong to the `system` namespace) and granting it
+    here would make a volume call the machine's only way to prove every `configure` claim in the product. Left
+    open on purpose; it needs its own ruling.
+16. ~~**`test_screen_copilot` has live-desktop legs that fail non-deterministically**~~ — **landed 2026-12-02,
+    under the ruling below.** The original finding, for the record: three runs of one module produced three
+    different failing sets — `test_capture_matches_fixture_bounds`
+    (`TargetDrift: The approved target is not the foreground window`),
+    `test_one_approval_runs_two_actions_and_denial_runs_none` (reads `'2'` where the test wants `'1'`, i.e. a
+    fixture left over from an earlier run), and `test_stop_prevents_invoke_and_typing` /
+    `test_sets_fixture_search_text` alternating. The same module fails the same class of legs from a detached
+    `d46e5d3` worktree, so it is not a Phase 1 regression, but the suite is currently unverifiable on a busy
+    desktop and every future sweep will have to re-attribute it. **Ruled 2026-12-02: quarantine them behind an
+    explicit opt-in** — skipped unless `RUN_LIVE_GUI_TESTS=1` is set, because *"headless tests are enough for
+    CI."* Both paths get proven: default says skipped, opt-in actually runs them.
+
+    **How it landed.** One shared helper, `tests/live_gui_gate.py`: `live_gui_enabled(environ)` is the parse,
+    `RUN_LIVE_GUI_TESTS` is that parse evaluated once at import (the only moment a class can be skipped without
+    touching every method), and `skip_live_desktop` is the `skipUnless` decorator both modules import. It is the
+    **topmost** decorator on `LiveAdapterTests` (`tests/test_screen_copilot.py:1550`), `LiveServiceTests`
+    (`:1612`) and `LiveWindowTests` (`tests/test_uia_control.py:48`), so when the gate and the existing
+    win32/pywinauto guards would both skip, the reason the suite prints is the one that says how to open it.
+    **The population is two modules, not a guess:** grepping `tests/` for `"-STA"` — the flag both fixtures pass
+    to the PowerShell window they raise — hits only `tests/test_screen_copilot.py:1491` and
+    `tests/test_uia_control.py:64`, and the other classes in those files patch pywinauto out. The qoder modules
+    that mention `foreground` use a fake object, so they are not live.
+    **My judgment call, disclosed:** the user's ruling named the screen-control tests; gating
+    `test_uia_control.LiveWindowTests` alongside them is my extension of it, because it raises a real window the
+    same way and would have kept the sweep non-deterministic on its own. `test_live_gui_gate.py` pins the
+    extension too, so removing it fails loudly.
+    **Only the value `1` opens the gate** — `"0"`, `""` and `"true"` do not, so an environment that exports
+    `RUN_LIVE_GUI_TESTS=0` does not start clicking the desktop.
+    **No test deleted or weakened:** all 8 legs (5 + 1 + 2) are still collected and still run when opted in;
+    `python -m unittest tests.test_screen_copilot tests.test_uia_control` reports `Ran 66 tests / OK (skipped=8)`
+    in 0.691 s with the variable unset, and the same two modules plus the gate test (`tests.test_live_gui_gate`)
+    report `Ran 70 / OK (skipped=8)` in 0.794 s closed versus `Ran 70 tests in 10.811s / OK (skipped=1)` open,
+    with all 8 live legs printed `ok` (`scratch/live_gui_gate_default.txt`, `scratch/live_gui_gate_optin.txt`).
+    The one skip in the open run is the gate test's own reason-check, which `skipTest`s itself when the gate is
+    open because there is no skip reason to read — its other three legs run, which is why the open run costs
+    10.8 s and the closed run 0.8 s. The
+    module that used to cost 12.5 s of focus-stealing is now 1.062 s. The first red for the gate was the honest
+    one: `AssertionError: False != True : LiveAdapterTests does not follow RUN_LIVE_GUI_TESTS`, before any
+    decorator existed.
+    **Swept after the gate:** **117 discovered / 115 run / 2,526 tests / 111 green / 4 red / 0 `NO_RESULT`**
+    (`scratch/sweep_full_livegate.txt`) — +1 module and +4 tests over §15's item-15 sweep, from the new gate
+    module alone, with the same four reds. A sweep no longer needs a quiet desktop.
 
 ## 15. Where this step's evidence lives
 
@@ -1270,3 +1835,147 @@ which is what licenses "every other tool unchanged"),
 stubbed so the smoke costs no provider call), and `scratch/gui_files_step4_final.txt` (that smoke re-run after
 the pager and catalog-prose fixes, which is the run §9.7's claims rest on). As before, `scratch/` is
 gitignored: the durable record is §9.1's fifth derivation and §9.7.
+
+**Step 5's evidence adds:** `scratch/sweep_full_step5_final.txt` (the authoritative **116 discovered / 114 run /
+2,513 tests / 109 green / 5 red / 0 NO_RESULT** sweep of the final tree, one subprocess per module) and
+`scratch/sweep_full_step5.txt` (the same sweep one edit earlier, 2,510 tests — the 3-test difference is exactly the
+manual-contract legs, so nothing else entered or left the suite). §9.9's ordering disclosure is settled by a third
+full sweep after the range-clamp leg landed: `scratch/sweep_full_step5_confirm.txt` — **114 run / 2,514 tests / 109
+green / 5 red / 0 NO_RESULT**, the same five red modules by name, and `[94/114] tests.test_system_cluster:
+Ran 75 tests in 0.151s -> OK` inside it rather than only solo. The +1 over 2,513 is that one leg; the singular
+`Ran 1 test` line at `[15/114] tests.test_build_specs` is why the sum is done with a regex on `Ran (\d+) test`, not
+by grepping `tests in`. Red names came from solo re-runs on the final
+tree: `scratch/step5_rednames.txt`, `scratch/final_fail_test_*.txt`, and `scratch/step5_final_adapter.txt`
+(`test_verification_adapter` alone: 37 tests in 364.891 s, 10 names `diff`-identical to the sweep capture). The
+`test_screen_copilot` attribution rests on `scratch/screen_copilot_repro.txt` and `scratch/screen_copilot_baseline.txt`
+— the same module run twice in the working tree (two different failing sets) and then from a detached `d46e5d3`
+worktree on the same desktop, which failed the same class of live legs; the worktree was removed after the probe.
+§9.9's baseline evidence for the volume/notify gap came from a second throwaway worktree (`_actions_for` on
+`set_volume`, `notify`, `beep`, `open_app` at `d46e5d3`), also removed. Prompt and payload: `scratch/prompt_step5_final.txt`
+(15,244 bare / 478 lessons / 15,722 with blocks), `scratch/payload_step5_run.txt`, `scratch/payload_step5_pre.json`,
+and **`scratch/payload_step4_committed.json`** — the `d46e5d3` report extracted with `git show HEAD:docs/reports/...`
+before `tools_payload.py` overwrote it in place, which is what makes the −2,774 / 3,351 / 577 attribution
+reproducible. `scratch/audit_step5.txt` (125 tools, 125 OK, 0 MISSING, 0 ERROR) and the new
+`tests/test_system_cluster.py` (75 legs) / `tests/gui_system_cluster_smoke.py` (7 legs, offscreen Qt, planner
+stubbed, `Popen` stubbed on both power legs) are in the commit itself; the smoke runs are
+`scratch/gui_system_step5.txt`, `scratch/gui_files_step5.txt` and `scratch/gui_screen_step5.txt`.
+`scratch/pre_sweep_step5_final/` holds hash-verified copies of `conversation.json`, `task_ledger.json` and
+`mood.json` taken before the sweep, because the sweep runs turns that can rewrite them; the live files were
+compared after and `conversation.json` and `task_ledger.json` were unchanged. Still unreproducible from this tree:
+the §3.2 selection eval, which has not been run.
+
+**§14 item 15's change adds:** the eight new legs in `tests/test_system_cluster.py` (75 → 83, `OK in 0.830s`
+solo) and the two flipped smoke legs in `tests/gui_system_cluster_smoke.py`, run on the machine as
+`scratch/gui_system_step5_selfevidence.txt`. The before/after verdict table quoted in item 15 came from probes
+kept outside the repo (`%TEMP%\kestrel_probe\before_after2.py` for the table, `verbs.py` and `toast.py` for the
+verb sets, `count_rows2.py` for the 6/7/9/0/3 grant counts, `why.py` for the empty-claim discovery that "I set
+your volume to 40%" claims nothing) because a repo-side hook appends raw text to files this agent creates;
+`scratch/self_evidence_probe.py` is the same first probe inside the repo and reads `engine.filter_reply`, which
+is *not* the production entry point, so its verdicts are superseded by `reply_is_supported`. **One probe defect,
+recorded so the table is trusted:** the first before/after run deleted the four rows and re-added them under
+string keys (`"volume"`) instead of the tuple keys the table uses, so both halves measured the unpatched engine
+and printed identical columns. That output looked like "the change does nothing" and was wrong; `before_after2.py`
+restores the tuples and reports `restored: True`, and it is the source of every verdict in item 15. The sweep of
+the final tree is **`scratch/sweep_full_selfevidence.txt`: 114 modules run, 2,522 tests, 110 green, 4 red**, against
+the step-5 baseline's 114 / 2,514 / 109 / 5 (`scratch/sweep_full_step5_confirm.txt`). The +8 tests are exactly
+`test_system_cluster`'s 75 → 83 and nothing else, so the collapse added legs and removed none. Two bookkeeping
+facts, because the log is not one continuous run: the first sweep was killed by the harness ceiling at 105/114 and
+its `[105/114] tests.test_user_model: NO_RESULT at 600 s` line is stale — that module ran 29 tests in 0.494 s
+solo (`scratch/user_model_solo.txt`) and 29 in 0.891 s in the chained re-run, and the baseline recorded it at
+0.487 s `OK`, so it never hung; the file's figures come from lines `[1/114]`–`[104/114]` plus the re-run of
+`[105/114]`–`[114/114]`, counting 105 once. Four reds survive and every one of them is a baseline red: the four
+modules were re-run individually and their **15 failing names are `diff`-identical to the step-5 capture**
+(`scratch/selfevidence_rednames.txt` vs `scratch/step5_rednames.txt` + `scratch/fail_step5_adapter.txt`, same 15
+names, no additions, no removals; this figure read **17** when the paragraph was first written, which §14 item 12's
+record corrects — the captures hold 15 test names plus 4 non-test `ERROR:` noise lines, so 17 matched neither) — all
+of them the sandboxed-Python receipt family that errors with *"The existing
+Python sandbox profile has no ACL state"* or *"access denied"*. The fifth baseline red — `test_screen_copilot`,
+which errored in `LiveAdapterTests.test_capture_matches_fixture_bounds` with
+`TargetDrift: The approved target is not the foreground window` — is `OK` here on the same 63 tests, so the only
+module-level change is one live leg passing because nothing stole focus: that leg depends on the desktop state
+while the sweep runs, which is the behaviour §14 item 16 rules on.
+`scratch/sweep_full_selfevidence_partial40.txt` is the *discarded* earlier run, stopped at 40/114 when a probe
+made the pending `publish` grant a live question, kept only so that stop is traceable.
+
+Item 16's gate is measured the same way. **`scratch/sweep_full_livegate.txt`: 117 modules discovered, 115 run, 2,526
+tests, 111 green, 4 red, 0 `NO_RESULT`, `rc=0`** — against item 15's 114 / 2,522 / 110 / 4. The module and test
+counts move only because of this commit: `tests/test_live_gui_gate.py` is the +1 module and its 4 headless legs are
+the +4 tests, so nothing that ran before stopped running. The two rows that changed behaviour are
+`[84/115] tests.test_screen_copilot: Ran 63 tests in 1.062s -> OK (skipped=6)` and
+`[105/115] tests.test_uia_control: Ran 3 tests in 1.159s -> OK (skipped=2)`; before the gate that module took
+12.5 s and raised a fixture window that took the foreground, which is the same focus-stealing that made item 15's
+fifth baseline red a coin-flip. The same 1.062 s module is what a sweep spends now, so a full sweep no longer needs
+a quiet desktop. Both directions were also proven by hand rather than inferred from the sweep:
+`scratch/live_gui_gate_default.txt` holds the three-module run (`Ran 70 tests in 0.794s / OK (skipped=8)`, variable
+unset) and the same two live modules re-run `-v` (`Ran 66 tests in 0.691s / OK (skipped=8)`), where every one of the
+8 live legs prints the reason *"drives the real desktop; set RUN_LIVE_GUI_TESTS=1 to run these legs"* — 6 in
+`test_screen_copilot`, 2 in `test_uia_control`. `scratch/live_gui_gate_optin.txt` is the same three modules with
+`RUN_LIVE_GUI_TESTS=1`: `Ran 70 tests in 10.811s / OK (skipped=1)` with all 8 live legs printing `ok`, so the gate
+opens, it does not delete. The one skip in that run is the gate test's own reason-check, which `skipTest`s itself
+when the gate is open because no skip reason exists to read; the 10.8 s is the two fixture windows being raised and
+torn down, which is exactly the cost the default path no longer pays.
+
+Item 12's ceiling raise is the smallest edit in this phase and the one with the most bookkeeping, because the
+number appears in test *names* and *prose* as well as in assertions. `scratch/probe_budget_bite.py` pads
+`CORE_PERSONA` by 60,000 chars and re-evaluates the plan-prompt expressions: **15,722 → 75,722 chars**, both
+report `False`, then `restored: True` and a re-measure identical to the clean run. `scratch/probe_budget_bite_routed.py`
+pads one `ToolSpec.description` (`execute_python`, swapped in via `dataclasses.replace` and put back by identity,
+`restored: True`) and shows the routed path at **9,337 → 27,337 chars = 6,834.2 est → `False`** — chosen to land
+between the new 6,100 guard and the router's own wall, because the first attempt at 60,000 chars never reached the
+test assert at all: `prompt_router.py:329` raised *"Full toolset and rules exceed token budget; raise max_tokens
+instead of hiding tools"* first. That is a useful fact about the ordering of the two limits, not a defect.
+`scratch/probe_measure_full_prompt.py` is the fixture-level measurement (it spies `agent._build_plan_prompt` while
+`test_prompt_budget_with_a_full_profile` runs, so the numbers are the ones the guard actually sees: 15,755 full /
+14,975 static) and its output plus the two bite probes are in `scratch/budget_guards_6100_measured.txt` and
+`scratch/budget_guards_6100_bite*.txt`. All four host modules re-run together after the edit: **145 tests OK**
+(18 + 27 + 71 + 29, the same counts as before the raise — no leg was renamed away or deleted, only the number in
+one name), and the whole-tree sweep after the raise is **115 modules run / 2,526 tests / 111 green / 4 red / 0
+no-result** (`scratch/sweep_full_budget6100.txt`, rc=0; the live-gate skips from §14 item 16 are still visible at
+`test_screen_copilot` skipped=6 and `test_uia_control` skipped=2). The discriminator is the comparison against the
+sweep of the *committed* tree taken before this edit (`scratch/sweep_full_livegate.txt`): parsed line by line, all
+115 modules match on both test count and result and the totals are 2,526 = 2,526, so the raise flipped nothing — it
+moved a number no green test was near. The 4 red modules were then re-run solo for their names, because a sweep
+summary carries counts only: **15 failing test names, identical to the step-5 baseline** with zero added and zero
+removed (`scratch/rednames_budget6100.txt` vs `scratch/baseline_rednames.txt`). That count is **15, not the 17 §14
+item 15 recorded**: re-counting the captures item 15 names, `selfevidence_rednames.txt` holds 15 `FAIL:/ERROR: test_`
+names and 4 non-test `ERROR:` lines the runner prints separately, and `step5_rednames.txt` + `fail_step5_adapter.txt`
+union to the same 15, so 17 is reproducible from neither and the §15 paragraph above is corrected in place. The
+name-level verdict is unchanged either way: zero additions, zero removals.
+
+Item 13's rename is evidenced by `scratch/sweep_full_move_rename.txt`: **117 discovered, 115 run, 2,529 tests, 111
+green, 4 red, 0 `NO_RESULT`, `rc=0`**. Against item 12's sweep of the same committed tree
+(`scratch/sweep_full_budget6100.txt`, 115 / 2,526 / 111 / 4), the per-module rows were compared as (count, verdict)
+tuples and exactly one differs: `tests.test_files_cluster` went 58 → 61, which is this commit's three new legs. No
+module changed verdict, none appeared or disappeared, and the 3-test delta is fully accounted for. The 4 red modules
+are the same four and were re-run solo for their names (`scratch/rednames_move_rename.txt`); normalising the
+`FAIL:/ERROR:` prefix off the baseline capture leaves **the identical 15 names, zero added, zero removed**. One
+earlier sweep of this change was stopped at 39/115 rather than reported, because `prompt_catalog.py` was edited while
+it ran and its rows would have measured two different trees; the number above is the restarted run. No live GUI slash
+run was made this round: the `/move` path is `agent.move_files(args)` called directly from `agent_gui_qt.py:6288`, and
+what is covered is that function plus the help text read as data (`test_the_manual_and_the_slash_help_use_the_same_move_word`),
+not a click through the window. `scratch/probe_catalog_ab.py` is the A/B described in §14 item 13 — including the
+`lru_cache` mistake it caught, which is why its output is a negative result rather than a confirmation.
+
+Item 10's cap is evidenced by `scratch/sweep_full_lessons_cap.txt`: **117 discovered, 115 run, 2,531 tests, 111
+green, 4 red, 0 `NO_RESULT`**. Parsed as (count, verdict) tuples against item 13's sweep of the committed tree
+(`scratch/sweep_full_move_rename.txt`, 115 / 2,529 / 111 / 4), all 115 modules are present in both and **exactly one
+row differs**: `tests.test_experiential_memory` 27 → 29, which is this commit's two new legs. No module changed
+verdict, none appeared or disappeared. The four reds were re-run solo (`scratch/redcap_fail_test_*.txt`, 1 + 2 + 10 + 2
+names) and the set is **`diff`-identical to item 13's 15 names** (`scratch/rednames_lessons_cap.txt` vs
+`scratch/rednames_move_rename.txt`), zero added and zero removed; the baseline's own header summed to 19 because it
+counted the 4 non-test `access`/`cannot` lines too, the trap §14 item 12's paragraph records. Per-module, the
+`test_verification_turn` pair matches the earlier solo capture `scratch/fail_tests.test_verification_turn.txt`
+byte-for-byte in names, so the +4 in that header was noise and not a hidden fifth failure. Prompt, measured in this
+tree after the clamp (`scratch/prompt_lessons_cap.txt`): **15,732 chars = 3,933.0 est** with both volatile blocks
+live, of which `[LEARNED LESSONS]` is **478**, and **15,254 = 3,813.5** bare. The clamp costs **0 prompt chars by
+construction, not by measurement**: the only production caller passes no argument, so the clamp evaluates
+`min(500, 500)`, and in the bare column the block is patched out entirely, which makes 15,254 also HEAD's own value.
+§9.9's same-probe capture read 15,722 / 478 / 15,244, so the +10 is present in the bare column too and therefore is
+not this commit's — it belongs to item 13's description word. That is now verified rather than assumed: a source diff
+of the `files` `ToolSpec` between `d9ce6f2` and its parent shows `'src|pats|dest'` → `'src|substr1,substr2|dest'`
+(**+11**), and a probe of the built prompt finds `substr1` on the `files` catalog line with `pats` and `pat1` absent
+from the whole prompt. The 1-char gap against +11 is the cross-session drift §9.8 already records for this probe
+(bare moved 113 chars at one commit), so only the with-blocks figure gates. No payload re-dump was taken: the diff
+touches no `ToolSpec` text outside that one already-counted description, and `tools_payload.py` counts only specs. The
+lesson distribution behind the recall table lives in `scratch/probe_lessons_distribution.py`; it prints numbers and no
+content, and needs a no-op `_migrate_legacy_rules` because that function writes.

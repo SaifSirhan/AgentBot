@@ -14,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import uia_control
+from tests.live_gui_gate import skip_live_desktop
 
 
 DUMMY_SCRIPT = """
@@ -44,6 +45,7 @@ class MissingWindowTests(unittest.TestCase):
         self.assertTrue(result.startswith("ERROR:"), result)
 
 
+@skip_live_desktop  # raises a fixture window and takes the foreground
 @unittest.skipUnless(sys.platform == "win32", "Windows only")
 @unittest.skipUnless(
     getattr(uia_control, "PYWINAUTO_AVAILABLE", False),

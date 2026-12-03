@@ -224,7 +224,7 @@ GROUP_MODE = False
 # load_skill is read-only and lets groups read the core_tools manual.
 SAFE_GROUP_TOOLS = {
     "chat", "search_web", "weather", "air_quality", "news",
-    "current_time", "show_last_result", "read_and_summarize",
+    "show_last_result", "read_and_summarize",
     "generate_image", "list_reminders", "list_brains", "load_skill",
 }
 
@@ -428,6 +428,24 @@ def skill_manage(action: str, name: str = "", content: str = "") -> str:
     return f"ERROR: unknown action '{action}'."
 
 
+def _step_log_tool_calls(step_log) -> list:
+    """The tool calls a step_log records, as {"tool", "action", "input"}.
+
+    The eval recorder and the skill generator both replay the trace, and the
+    annotated head is the only place a cluster call says which act it performed:
+    `files[read]` and `files[write]` are different procedures. `action` stays
+    None for a line written before the head carried one rather than guessing.
+    """
+    calls = []
+    for line in step_log or ():
+        parsed = native_tools.parse_action_line(line)
+        if parsed is not None:
+            calls.append({"tool": parsed["tool"].strip(),
+                          "action": parsed["action"],
+                          "input": parsed["input"].strip()})
+    return calls
+
+
 def _generate_skill_from_turn(user_request: str, tool_calls: list) -> str:
     """Called after a turn with >=3 tool calls (or loop exhaustion). Asks the
     LLM to write a SKILL.md.
@@ -440,7 +458,9 @@ def _generate_skill_from_turn(user_request: str, tool_calls: list) -> str:
     """
     if not tool_calls:
         return ""
-    summary = "\n".join(f"- {c.get('tool')}: {str(c.get('input'))[:120]}" for c in tool_calls)
+    summary = "\n".join(
+        f"- {native_tools.step_head(c.get('tool'), {'action': c.get('action')})}: "
+        f"{str(c.get('input'))[:120]}" for c in tool_calls)
     prompt = (
         "You just completed a multi-step task. Write a reusable SKILL.md that captures "
         "the procedure so it can be repeated later.\n\n"
@@ -2115,9 +2135,13 @@ def _parse_patterns(pattern_field):
     return [p.strip().lower() for p in parts if p.strip()]
 
 
+# The characters that make a name pattern a glob rather than a substring.
+GLOB_CHARS = "*?["
+
+
 def _name_matches(name, pattern):
     """Glob when the pattern contains wildcards, substring otherwise."""
-    if any(char in pattern for char in "*?["):
+    if any(char in pattern for char in GLOB_CHARS):
         return fnmatch.fnmatchcase(name, pattern)
     return pattern in name
 
@@ -2170,17 +2194,29 @@ def find_files(input_str):
 
 def move_files(input_str):
     """
-    Move files matching one or more patterns.
+    Move files whose names contain one or more substrings.
     Formats:
-      'source|pat1,pat2|dest'           -> preview
-      'source|pat1,pat2|dest|confirm'   -> execute
+      'source|substr1,substr2|dest'         -> preview
+      'source|substr1,substr2|dest|confirm' -> execute
     """
     parts = [p.strip() for p in input_str.split("|")]
     if len(parts) < 3:
-        return "ERROR: move_files needs 'source|pat1,pat2|dest' (add |confirm to execute)."
+        return ("ERROR: move_files needs 'source|substr1,substr2|dest' "
+                "(add |confirm to execute).")
 
     src_name, pattern_field, dest_name = parts[0], parts[1], parts[2]
     confirmed = len(parts) >= 4 and parts[3].lower() == "confirm"
+
+    # `move` matches substrings, so a glob is either a silent no-op ('*.txt'
+    # matches nothing) or, after the model loosens it to 'notes', an over-match
+    # that moves files the preview never meant to name. Refuse the wildcards
+    # instead of answering them, and point at the action that does glob.
+    globbed = sorted({ch for ch in pattern_field if ch in GLOB_CHARS})
+    if globbed:
+        return ("ERROR: move takes plain substrings, not globs; "
+                f"'{pattern_field}' holds {''.join(globbed)}. Put substrings or "
+                "exact filenames in that field, or use files(action=\"find\") "
+                "for a glob and move the names it lists.")
 
     src = _resolve_folder(src_name)
     if not src:
@@ -2266,13 +2302,14 @@ def move_files_tool(input_str):
     if "confirm" in tokens:
         return ("ERROR: 'confirm' from a tool call is not user approval; nothing "
                 "was moved. To request execution, call files("
-                'action="move", input=\'source|pats|dest|execute\'); '
+                'action="move", input=\'source|substr1,substr2|dest|execute\'); '
                 "the user will be asked to approve.")
     if "execute" not in tokens:
         return _agent_facing_preview(move_files(input_str))
     clean = [p for p in parts if p.lower() != "execute"]
     if len(clean) < 3:
-        return "ERROR: files 'move' needs 'source|pat1,pat2|dest' plus 'execute'."
+        return ("ERROR: files 'move' needs 'source|substr1,substr2|dest' plus "
+                "'execute'.")
     objective = (f"Move files matching '{clean[1]}' from '{clean[0]}' "
                  f"to '{clean[2]}'")
     if not kali_bus.request_action_approval(
@@ -3004,8 +3041,8 @@ def sleep_pc():
 def shutdown_pc(input_str):
     if "confirm" in (input_str or "").lower():
         return ("ERROR: 'confirm' from a tool call is not user approval; the PC "
-                "was not shut down. Call shutdown_pc again and the user will be "
-                "asked to approve.")
+                "was not shut down. Call system(action=\"shutdown\") again and "
+                "the user will be asked to approve.")
     if not kali_bus.request_action_approval(
             "Shut down the PC", [["shutdown"]], kind="system"):
         return "Shutdown was not approved; the PC is still running."
@@ -3019,8 +3056,8 @@ def shutdown_pc(input_str):
 def restart_pc(input_str):
     if "confirm" in (input_str or "").lower():
         return ("ERROR: 'confirm' from a tool call is not user approval; the PC "
-                "was not restarted. Call restart_pc again and the user will be "
-                "asked to approve.")
+                "was not restarted. Call system(action=\"restart\") again and "
+                "the user will be asked to approve.")
     if not kali_bus.request_action_approval(
             "Restart the PC", [["restart"]], kind="system"):
         return "Restart was not approved; the PC is still running."
@@ -5350,9 +5387,9 @@ When a user provides an exact absolute file path (e.g., C:\Users\USER\Downloads\
 
 For questions about the user's own documents, notes, or past messages, use rag_search and cite the retrieved source.
 
-If the user says pause, skip, next, or stop the music, you MUST use media_control (global media keys), NOT play_on_youtube.
-If the user asks to queue a song, use queue_on_ytm, NOT media_control or play_on_youtube.
-NEVER say a song is queued, paused, or playing unless you have successfully run media_control, play_on_youtube, or queue_on_ytm and verified the result. Do not guess.
+If the user says pause, skip, next, or stop the music, you MUST use system[media] (global media keys), NOT play_on_youtube.
+If the user asks to queue a song, use queue_on_ytm, NOT system[media] or play_on_youtube.
+NEVER say a song is queued, paused, or playing unless you have successfully run system[media], play_on_youtube, or queue_on_ytm and verified the result. Do not guess.
 
 NEVER name the tools you have or lack. If you cannot see an image, say so — never describe colors or layout from its source code.
 
@@ -5370,6 +5407,7 @@ VALID_TOOLS = {
     "set_reminder", "remember", "forget", "read_screen", "read_artifact",
     "schedule_task",    "clipboard_read", "clipboard_write", "set_volume", "media_control",
     "system_status", "check_battery_health", "lock_pc", "sleep_pc", "shutdown_pc", "restart_pc",
+    "system",
     "save_screenshot", "todo", "list_windows", "focus_window", "notify",
     "screenshot_background", "analyze_screenshot", "click_coordinates",
     "type_text", "get_pixel_color", "uia_dump_tree", "uia_click",
@@ -5893,7 +5931,7 @@ FILES_ACTIONS = {
     "read": ("read_file", 1, "an exact file path"),
     "write": ("_write_file_tool", 1, "'filename|content'"),
     "patch": ("patch_file", 1, "'path|||old_text|||new_text'"),
-    "move": ("move_files_tool", 1, "'source|pat1,pat2|dest'"),
+    "move": ("move_files_tool", 1, "'source|substr1,substr2|dest'"),
     "mkdir": ("make_folder", 1, "a folder name"),
     "open_folder": ("find_and_open_folder", 1, "a folder name"),
     "symbols": ("list_symbols", 1, "a .py file path"),
@@ -5939,6 +5977,70 @@ def files_tool(inp):
                 f'Example: {{"action": "' + action + '", "input": "' + hint + '"}')
     handler = _live_tool_func(globals()[handler_name])
     return handler(text)
+
+
+SYSTEM_ACTIONS = {
+    # action: (handler name, whether the handler takes the text, minimum input
+    # length, what the input must hold). A fourth field compared with `files`:
+    # six of these twelve handlers take no argument, and calling one with text
+    # would raise TypeError inside the turn. `shutdown` and `restart` take text
+    # with a zero minimum because their refusal lives in the handler and reads
+    # that argument: an optional-looking input still has to arrive.
+    "status": ("system_status", False, 0, ""),
+    "battery": ("check_battery_health", False, 0, ""),
+    "time": ("current_time", False, 0, ""),
+    "beep": ("beep", False, 0, ""),
+    "lock": ("lock_pc", False, 0, ""),
+    "sleep": ("sleep_pc", False, 0, ""),
+    "volume": ("set_volume", True, 1, "'45', 'mute' or 'unmute'"),
+    "media": ("media_control", True, 1, "'play', 'pause', 'next', 'prev', 'stop'"),
+    "notify": ("notify", True, 1, "'title|message'"),
+    "open_app": ("open_app", True, 1, "an app name"),
+    "shutdown": ("shutdown_pc", True, 0, "nothing; 'confirm' is still refused"),
+    "restart": ("restart_pc", True, 0, "nothing; 'confirm' is still refused"),
+}
+
+SYSTEM_ACTION_EFFECTS = {
+    # The same three the verifier already treated as pure observations. Every
+    # other member touches the machine or the user's senses: a toast appears, a
+    # media key is pressed, the session locks, the PC powers off.
+    "status": "read_only",
+    "battery": "read_only",
+    "time": "read_only",
+    "volume": "system_control",
+    "media": "system_control",
+    "notify": "system_control",
+    "beep": "system_control",
+    "open_app": "system_control",
+    "lock": "system_control",
+    "sleep": "system_control",
+    "shutdown": "system_control",
+    "restart": "system_control",
+}
+
+# Carried over from the one member the turn loop passed as a polling name.
+SYSTEM_POLLING_ACTIONS = frozenset({"status"})
+
+
+def system_tool(inp):
+    """Read the machine or change its state, with one action.
+
+    Input: {"action": one of the system actions, "input": the argument text}. The
+    resolved action picks the handler and its own validation, and the power
+    actions keep their text so the approval rule inside them still fires.
+    """
+    data = inp if isinstance(inp, dict) else {"input": inp}
+    action = str(data.get("action", "")).strip().lower()
+    if action not in SYSTEM_ACTIONS:
+        return ("ERROR: unknown system action %r. Use one of: %s."
+                % (action, ", ".join(sorted(SYSTEM_ACTIONS))))
+    handler_name, takes_text, min_length, hint = SYSTEM_ACTIONS[action]
+    text = _cluster_input_text(data)
+    if takes_text and len(text.strip()) < min_length:
+        return (f"ERROR: system '{action}' needs {hint} in its input. "
+                f'Example: {{"action": "' + action + '", "input": "' + hint + '"}')
+    handler = _live_tool_func(globals()[handler_name])
+    return handler(text) if takes_text else handler()
 
 
 def click_coordinates(input_str):
@@ -6377,10 +6479,6 @@ def _write_file_tool(input_str, folder=None):
     return write_file(filename, content, folder)
 
 
-def _current_time_tool(_input=""):
-    return current_time()
-
-
 # Actions `sprite_control` forwards to the live pet, with the line the model
 # gets back. The widget replies with its own status, but a queued signal cannot
 # return a value across threads, so the tool's answer is composed here.
@@ -6701,12 +6799,29 @@ def _build_tool_registry():
             func=execute_python,
         ),
         ToolSpec(
-            name="open_app",
-            description="Launch a desktop or known web app by name.",
-            input_schema=_input_string(min_length=1),
+            name="system",
+            description=(
+                "Touch the machine with one action: status, battery, time = "
+                "read; volume = '45'/'mute', media = 'play'/'pause'/'next'/"
+                "'prev'/'stop', notify = 'title|message', beep, open_app = a "
+                "name; lock, sleep, shutdown, restart."),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": sorted(SYSTEM_ACTIONS)},
+                    "input": {"type": "string"},
+                },
+                "required": ["action"],
+                "additionalProperties": False,
+            },
             effect_class="system_control",
-            timeout=20,
-            func=open_app,
+            # `battery` lets powercfg run for 30 s of its own, so the cluster
+            # cannot declare less time than one of its actions may take.
+            timeout=45,
+            func=system_tool,
+            action_effects=dict(SYSTEM_ACTION_EFFECTS),
+            polling_actions=SYSTEM_POLLING_ACTIONS,
         ),
         ToolSpec(
             name="search_web",
@@ -6722,10 +6837,10 @@ def _build_tool_registry():
                 "Work on files with one action: find = list name matches, "
                 "read = a path's text, write = create/overwrite "
                 "'filename|content', patch = 'path|||old|||new', move = "
-                "'src|pats|dest' (execute asks the user first), mkdir = a new "
-                "folder, open_folder = show it in Explorer, symbols = a .py "
-                "file's symbols, repo_map = a folder's outline, artifact = "
-                "re-read stored tool output by id."),
+                "'src|substr1,substr2|dest' (execute asks the user first), "
+                "mkdir = a new folder, open_folder = show it in Explorer, "
+                "symbols = a .py file's symbols, repo_map = a folder's "
+                "outline, artifact = re-read stored tool output by id."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -6763,18 +6878,6 @@ def _build_tool_registry():
             effect_class="system_control",
             timeout=30,
             func=type_text,
-        ),
-        ToolSpec(
-            name="set_volume",
-            description="Set system volume to an integer 0-100.",
-            input_schema={
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 100,
-            },
-            effect_class="system_control",
-            timeout=10,
-            func=set_volume,
         ),
         ToolSpec(
             name="screen",
@@ -6856,14 +6959,6 @@ def _build_tool_registry():
             effect_class="read_only",
             timeout=20,
             func=news,
-        ),
-        ToolSpec(
-            name="current_time",
-            description="Real current date and time.",
-            input_schema=_input_string(max_length=0),
-            effect_class="read_only",
-            timeout=5,
-            func=_current_time_tool,
         ),
         ToolSpec(
             name="add_task",
@@ -7099,7 +7194,7 @@ def _live_tool_func(func):
 # Tools whose input is a structured envelope rather than a "a|b" string.
 OBJECT_INPUT_TOOLS = frozenset({
     "edit_docx_safe", "sprite_control", "musicapp_control", "kali_task",
-    "screen_copilot", "screen", "files", "delegate_task",
+    "screen_copilot", "screen", "files", "system", "delegate_task",
 })
 
 
@@ -7210,7 +7305,6 @@ def _execute_tool_impl(action):
     elif tool == 'search_web':             return search_web(inp)
     elif tool == 'show_last_result':       return show_last_result()
     elif tool == 'open_website':           return open_website(inp)
-    elif tool == 'open_app':               return open_app(inp)
     elif tool == 'youtube_search':         return youtube_search(inp)
     elif tool == 'get_video_links':        return get_video_links(inp)
     elif tool == 'play_on_youtube':        return play_on_youtube(inp)
@@ -7226,23 +7320,13 @@ def _execute_tool_impl(action):
     elif tool == 'forget':                 return forget_fact(inp)
     elif tool == 'clipboard_read':         return clipboard_read()
     elif tool == 'clipboard_write':        return clipboard_write(inp)
-    elif tool == 'set_volume':             return set_volume(inp)
-    elif tool == 'media_control':          return media_control(inp)
-    elif tool == 'system_status':          return system_status()
-    elif tool == 'check_battery_health':   return check_battery_health()
     elif tool == 'watch_system_condition':
         if not isinstance(inp, str) or len(parts := inp.split('|', 2)) != 3:
             return "ERROR: watch_system_condition needs condition|target|message."
         return watch_system_condition(*parts)
-    elif tool == 'lock_pc':                return lock_pc()
-    elif tool == 'sleep_pc':               return sleep_pc()
-    elif tool == 'shutdown_pc':            return shutdown_pc(inp)
-    elif tool == 'restart_pc':             return restart_pc(inp)
     elif tool == 'todo':                   return todo(inp)
     elif tool == 'list_windows':           return list_windows()
     elif tool == 'focus_window':           return focus_window(inp)
-    elif tool == 'notify':                 return notify(inp)
-    elif tool == 'beep':                   return beep()
     elif tool == 'close_window':           return close_window(inp)
     elif tool == 'watch_folder':           return watch_folder(inp)
     elif tool == 'stop_watching':          return stop_watching()
@@ -7254,7 +7338,6 @@ def _execute_tool_impl(action):
     elif tool == 'air_quality':            return air_quality(inp)
     elif tool == 'news':                   return news(inp)
     elif tool == 'set_name':               return set_name(inp)
-    elif tool == 'current_time':           return current_time()
     elif tool == 'send_telegram_message':  return send_telegram_message(inp)
     elif tool == "telegram_user_send":     return telegram_user_send(action.get("input", ""))
     elif tool == "telegram_user_delete":   return telegram_user_delete(action.get("input", ""))
@@ -7793,8 +7876,9 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
                 max_steps=MAX_STEPS_PER_TURN,
                 stop_event=stop_event,
                 tool_registry=TOOL_REGISTRY,
-                # system_status is AgentBot's get_status equivalent.
-                polling_tools=("system_status",),
+                # system_status is AgentBot's get_status equivalent, and the
+                # cluster's spelling is what the guard compares against.
+                polling_tools=(("system", "status"),),
             )
             _ROUTED.autonomous_loop = loop
             result = loop.run(
@@ -7805,7 +7889,8 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
         # Previously recorded actions are context, not newly executed UI activity.
         for record in result.history[len(initial_history):]:
             step_log.append(
-                f"Action: {record.tool}(autonomous) -> Result: {record.observation}")
+                f"Action: {native_tools.step_head(record.tool, record.arguments)}"
+                f"(autonomous) -> Result: {record.observation}")
         final = CANCELLED_MESSAGE if result.status == "cancelled" else result.message
         step_log.append(f"Action: chat(autonomous) -> Result: AI: {final}")
         return step_log
@@ -8006,16 +8091,10 @@ def _run_agent_turn_with_trace(user_input, conversation_history, on_step=None,
         _clear_stop_event()
     if _evals is not None:
         try:
-            tool_calls = []
-            parse_ok = True
-            for line in (step_log or []):
-                if isinstance(line, str) and line.startswith("System:") and "invalid" in line.lower():
-                    parse_ok = False
-                if isinstance(line, str) and line.startswith("Action: ") and "-> Result:" in line \
-                        and not line.startswith("Action: chat("):
-                    head = line[len("Action: "):].split(") -> Result:", 1)[0]
-                    tname, _, tinp = head.partition("(")
-                    tool_calls.append({"tool": tname.strip(), "input": tinp.strip()})
+            tool_calls = _step_log_tool_calls(step_log)
+            parse_ok = not any(
+                isinstance(line, str) and line.startswith("System:")
+                and "invalid" in line.lower() for line in (step_log or []))
             final_reply = ""
             for line in reversed(step_log or []):
                 if not isinstance(line, str):
@@ -8167,13 +8246,17 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
                 if qtool != 'chat':
                     tool_executions_this_turn.append((qtool, qpayload, qout))
                 print(f"\n{qout}")
-                step_log.append(f"Action: {qtool}({qinp}) -> Result: {qout}")
+                step_log.append(
+                    f"Action: {native_tools.step_head(qtool, qpayload)}"
+                    f"({qinp}) -> Result: {qout}")
             except InterruptedError:
                 raise
             except Exception as e:
                 _raise_if_stopped(stop_event)
                 loop_guard.record(qname, qpayload, f"ERROR: {e}")
-                step_log.append(f"Action: {qtool}({qinp}) -> ERROR: {e}")
+                step_log.append(
+                    f"Action: {native_tools.step_head(qtool, qpayload)}"
+                    f"({qinp}) -> ERROR: {e}")
         _raise_if_stopped(stop_event)
         return True
 
@@ -8287,7 +8370,9 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
                 _, qpayload = _guard_identity(item)
                 tool_executions_this_turn.append((qtool, qpayload, output))
                 print(f"\n{output}")
-                step_log.append(f"Action: {qtool}({qinp}) -> Result: {output}")
+                step_log.append(
+                    f"Action: {native_tools.step_head(qtool, qpayload)}"
+                    f"({qinp}) -> Result: {output}")
             continue
 
         tool = action.get('tool')
@@ -8336,7 +8421,9 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
             loop_guard.record(guard_name, guard_payload, output)
             tool_executions_this_turn.append((tool, guard_payload, output))
             print(f"\n{output}")
-            step_log.append(f"Action: {tool}({inp}) -> Result: {output}")
+            step_log.append(
+                f"Action: {native_tools.step_head(tool, guard_payload)}"
+                f"({inp}) -> Result: {output}")
             force_prompt = (
                 f"Original request: '{user_input}'. OCR text of the user's screen is above. "
                 f"Answer the user directly in plain conversational language based on that text."
@@ -8389,7 +8476,9 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
         loop_guard.record(guard_name, guard_payload, output)
         tool_executions_this_turn.append((tool, guard_payload, output))
         print(f"\n{output}")
-        step_log.append(f"Action: {tool}({inp}) -> Result: {output}")
+        step_log.append(
+            f"Action: {native_tools.step_head(tool, guard_payload)}"
+            f"({inp}) -> Result: {output}")
         print(f"  [step {step+1} took {time.time()-step_start:.1f}s]")
 
         # Run any extra tool calls the LLM packed into the same response
@@ -8499,14 +8588,7 @@ Reply:"""
     # exhaustion case is the strong signal — the LLM wanted to keep going,
     # which is exactly the "complex multi-step procedure" worth saving.
     try:
-        _actions = [l for l in step_log
-                    if l.startswith("Action: ") and "-> Result:" in l
-                    and not l.startswith("Action: chat(")]
-        tool_calls_this_turn = []
-        for a in _actions:
-            head = a[len("Action: "):].split(") -> Result:", 1)[0]
-            tname, _, tinp = head.partition("(")
-            tool_calls_this_turn.append({"tool": tname.strip(), "input": tinp.strip()})
+        tool_calls_this_turn = _step_log_tool_calls(step_log)
     except Exception:
         tool_calls_this_turn = []
 

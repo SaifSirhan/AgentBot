@@ -115,6 +115,7 @@ import kali_bus
 import screen_copilot
 import sprite_bus
 import task_ledger
+import tool_registry
 import capability_health
 from capability_health_qt import (
     CapabilityHealthIndicator, CapabilityHealthRefresh,
@@ -828,9 +829,10 @@ HELP_TEXT = (
     "/find  Folder|pat1,pat2\n"
     "       e.g.  /find telegram desktop|SPM,CTU,LCC\n"
     "       Folder alone works too:  /find SPM,CTU\n\n"
-    "/move  Source|pat1,pat2|Dest            → preview\n"
-    "/move  Source|pat1,pat2|Dest|confirm    → execute\n"
-    "       e.g.  /move downloads|SPM,CTU|semester1\n\n"
+    "/move  Source|substr1,substr2|Dest        → preview\n"
+    "/move  Source|substr1,substr2|Dest|confirm → execute\n"
+    "       e.g.  /move downloads|SPM,CTU|semester1\n"
+    "       substrings only — * ? [ are refused, use /find for a glob\n\n"
     "/mkdir Name       → creates under Downloads (or give a full path)\n\n"
     "Code inspection — read-only, cannot modify anything:\n\n"
     "/symbols file.py  → every class/function with line numbers\n"
@@ -5788,15 +5790,19 @@ class AgentWindow(QMainWindow):
     # The pet's sprite for each reactor state. States not listed — LISTENING,
     # CONTINUOUS, ERROR — leave it plainly awake.
     _PET_BY_STATE = {"THINKING": "thinking", "SPEAKING": "speaking"}
-    # Busy normally means the laptop. These three tools are the agent reading
-    # rather than planning, so they swap the pose to the book.
-    _PET_READ_TOOLS = frozenset(
-        {"read_file", "rag_search", "read_and_summarize"})
-    # Step lines arrive as "Action: <tool>(<input>) -> Result: ...".
-    _STEP_TOOL_LINE = re.compile(r"^Action:\s*([A-Za-z_][A-Za-z0-9_]*)\(")
+    # Busy normally means the laptop. These are the agent reading rather than
+    # planning, so they swap the pose to the book. `files` is one name for ten
+    # acts, so a cluster line is keyed on its resolved (tool, action) instead.
+    _PET_READ_TOOLS = frozenset({"rag_search", "read_and_summarize"})
+    _PET_READ_CALLS = frozenset({("files", "read")})
+    # Step lines arrive as "Action: <tool>[<action>](<input>) -> Result: ...";
+    # the bracket is absent for a non-cluster tool and for a line written
+    # before the head carried an action.
+    _STEP_TOOL_LINE = re.compile(
+        r"^Action:\s*([A-Za-z_][A-Za-z0-9_]*)(?:\[([a-z_][a-z0-9_]*)\])?\(")
 
-    def _last_step_tool(self):
-        """The tool named by the newest live step line, or None.
+    def _last_step_call(self):
+        """The resolved (tool, action) of the newest live step line, or None.
 
         Read back through _live_steps instead of keeping a flag, so it cannot
         outlive the turn — every turn start clears the list.
@@ -5804,13 +5810,16 @@ class AgentWindow(QMainWindow):
         for line in reversed(getattr(self, "_live_steps", []) or []):
             match = self._STEP_TOOL_LINE.match(line)
             if match:
-                return match.group(1)
+                return tool_registry.call_action(
+                    match.group(1), {"action": match.group(2)})
         return None
 
     def _pet_state_for(self, name):
-        if (name == "THINKING"
-                and self._last_step_tool() in self._PET_READ_TOOLS):
-            return "reading"
+        if name == "THINKING":
+            last = self._last_step_call()
+            if (last is not None and (last[0] in self._PET_READ_TOOLS
+                                      or last in self._PET_READ_CALLS)):
+                return "reading"
         return self._PET_BY_STATE.get(name, "idle")
 
     def _sync_hud_state(self):
@@ -6312,7 +6321,7 @@ class AgentWindow(QMainWindow):
             return self._finish_slash_command(text, result)
 
         if cmd == "/move":
-            result = ("ERROR: format is /move Source|pat1,pat2|Dest (add |confirm to execute)"
+            result = ("ERROR: format is /move Source|substr1,substr2|Dest (add |confirm to execute)"
                       if args.count("|") < 2 else agent.move_files(args))
             return self._finish_slash_command(text, result)
 

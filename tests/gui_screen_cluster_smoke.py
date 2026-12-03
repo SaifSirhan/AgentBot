@@ -97,8 +97,10 @@ def drive(request, action, timeout=240, finish=None):
 
 
 def assert_dispatched(steps, action_name, needle):
-    """The loop logs `Action: screen()`, so the result text names the action."""
-    screen_lines = [line for line in steps if "Action: screen(" in line]
+    """Since `d46e5d3` the loop logs `Action: screen[read](input)`, so the head
+    itself names the act and the result text does not have to."""
+    screen_lines = [line for line in steps
+                    if f"Action: screen[{action_name}](" in line]
     assert len(screen_lines) == 1, f"expected one screen call: {steps}"
     result = screen_lines[0].split("Result:", 1)[-1]
     assert needle in result, f"screen/{action_name} did not run: {result[:300]}"

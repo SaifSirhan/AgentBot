@@ -274,13 +274,13 @@ class MusicCdpTests(unittest.TestCase):
                 "close the previous youtube music tab")
         self.assertIn("close_music_tab", [tool.name for tool in tools])
 
-    def test_router_exposes_media_control_for_playback_commands(self):
+    def test_router_exposes_the_system_cluster_for_playback_commands(self):
         for request in ("pause the music", "skip this song",
                         "next track", "stop the music"):
             with self.subTest(request=request), mock.patch.object(
                     agent, "_classify_unmatched_intents", return_value=[]):
                 _prompt, tools = agent._route_prompt(request)
-            self.assertIn("media_control", [tool.name for tool in tools])
+            self.assertIn("system", [tool.name for tool in tools])
 
     def test_close_music_tab_is_a_registered_dispatchable_tool(self):
         self.assertIn("close_music_tab", agent.VALID_TOOLS)

@@ -55,5 +55,5 @@ Nothing is downloaded; playback streams from the source.
   yt-dlp has no key for them. Say so instead of retrying.
 - Live streams work only when the site exposes a playable HLS stream.
 - Search plays one result. For an exact episode or version, pass the URL.
-- Pausing, skipping, and volume use `media_control` and `set_volume` once the
-  player has focus.
+- Pausing, skipping, and volume use `system(action="media")` and
+  `system(action="volume")` once the player has focus.

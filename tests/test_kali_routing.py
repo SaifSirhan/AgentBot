@@ -83,7 +83,11 @@ class RoutingTests(unittest.TestCase):
             prompt = agent._build_plan_prompt("hello", "")
         self.assertNotIn("kali_task", prompt)
         self.assertNotIn("kali_task", agent.TOOL_DESCRIPTIONS)
-        self.assertLess(len(prompt) / 4, 4100)
+        # 6,100, not 4,100: Phase 1 raised the ceiling by 2,000 so the remaining
+        # cluster collapses have room (spec §14 item 12). Revisit in Phase 2.
+        self.assertLess(
+            len(prompt) / 4, 6100,
+            f"static prompt is {len(prompt)} chars (~{len(prompt) / 4:.1f} est tokens)")
 
     def test_security_turn_states_kali_task_is_the_shell(self):
         """The model must not claim it has no shell for security work.
@@ -131,7 +135,7 @@ class RoutingTests(unittest.TestCase):
                       prompt)
 
     def test_security_turn_cost_fits_the_static_prompt_budget(self):
-        """The 4,100 promise is about the static prompt; a security turn may add
+        """The static-prompt budget is about the prompt; a security turn may add
         only what the tools cost, so the delta is what is bound here."""
         with mock.patch.object(
                 agent.memory, "get_user_model_block", return_value=""):
