@@ -1408,6 +1408,51 @@ No other user-facing doc names the trace format: a `grep "Action: "` over `READM
 `docs/ARCHITECTURE.md` and `docs/AGENTBOT_CAPABILITY_ROADMAP.md` returns nothing, and the eval fixture case
 count is unchanged (no `test_eval_suite` retarget needed).
 
+**Scope as landed for step 9 (doc surface, 2026-12-03).** Three living docs moved: `README.md`,
+`docs/ARCHITECTURE.md`, `TESTING.md`. Every replacement below was measured in this tree first, and every
+claim left alone was checked rather than skipped — the row says which.
+
+| Doc line | Old claim | Proof it is false | Now says |
+| --- | --- | --- | --- |
+| `README.md:10` | "fails over automatically between eight different LLM providers" | `agent.BRAIN_PRIORITY == ["deepseek"]` (`test_single_client.py:66`), and `test_single_client.py:21-24` pins eleven provider names as *removed*; `_call_llm` documents `force_provider` as accepted-and-ignored (`agent.py:803`) | text, vision and web search run through one client |
+| `README.md:15` | router "injects only the top 5 relevant tools" | `prompt_router.py:304` is `selected = list(available_tools)` with no slice, and :328-331 raises `"…raise max_tokens instead of hiding tools"` | routing selects rule text; every advertised tool travels |
+| `README.md:26` | "base prompt under 1.5k tokens" | `scratch/prompt_no_blocks.py` reads **15,732 chars = 3,933.0 est** with both volatile blocks live (15,254 = 3,813.5 bare); four budget tests assert `len(prompt)/4 < 6100` — `test_kali_routing.py:89`, `test_skills_integration.py:189`, `test_user_model.py:361` on the static prompt and `test_tool_registry.py:805` on the routed one | near 3.9k tokens, measured and pinned by a budget test |
+| `README.md:35` | "API keys for whichever LLM providers you want to use" | `README.md`'s own Configuration table lists one variable, and `docs/SETUP.md:65-67` says the same | one key, `DEEPSEEK_API_KEY` |
+| `README.md:18` | ExpeL "automatically updates the agent's core rules" | `CORE_RULES` is a literal in `prompt_router.py:7` / `agent.py:5390` with no writer anywhere in production code; lessons go to `rules_path()` (`experiential_memory.py:57`) and are injected capped at `MAX_INJECT_CHARS = 500`; cadence is a GUI `QTimer` + `LESSON_INTERVAL_SECONDS = 24*60*60`, not a daemon process | once-per-24h distillation, capped lessons block, core rules stay fixed |
+| `README.md:90` | "`prompt_router.py` — Dynamic token-saving prompt router" | same as :15 — it saves no tokens by trimming tools | intent router that ships the whole catalog |
+| `docs/ARCHITECTURE.md:117` | turn loop step 3 offers "a single JSON tool call" as the tool path | contradicts the same file's :38-62 and `agent.py:1830` (`build_specs`) — native `tool_calls` are primary, JSON text is the fallback only | native `tool_calls`; JSON text is the retry path |
+| `TESTING.md:43-45` | "Tests **1753** … then `OK`, exit code 0" | in-process discovery of this tree collects **2,626** cases *and* trips `tests/test_system_watcher.py:41` at import → `FAILED (errors=1)`; the recorded per-module sweep is 117 discovered / 115 run / **2,531** tests / 111 green / 4 red | the per-module sweep figures, why single-process discovery cannot end `OK`, and the named pre-existing red set |
+| `TESTING.md:56-58` | Kali suite "229 tests" | `python -m unittest discover -s kali/tests` here: `Ran 230 tests in 5.776s` / `OK (skipped=3)` | 230 |
+| `TESTING.md:68` | flake cited at `tests/test_uia_control.py:109` | `class LiveWindowTests` is :53 and the named test def is :100; :109 is inside the body | `:100` |
+| `TESTING.md:115` | `python -m evals groq  # force a provider by name` | `agent.py:803-805` ignores `force_provider`; `evals.py:514` still parses the positional | `--repeats=N` example, plus a sentence that a provider name is accepted and ignored |
+
+Checked and found **not** stale, so left untouched: `docs/SETUP.md` end to end (single key, no provider
+order — Selenium *is* still a dependency, `requirements.txt:60-61`, and `selenium` + `playwright` are both
+imported by `agent.py` / `browser_agent.py`); every file in `README.md`'s project-layout table exists;
+`README.md:17`'s `{{TITLE}}` macro syntax (`macro_engine.py:7,26`) and its "can silently record" wording (the
+`save_macro` tool is real at `agent.py:6307`/`:7217` — capability, not automation);
+`evals_suites/selection_v2.json` really holds 61 cases; `TESTING.md`'s interpreter, `-t tests`, and
+"pytest is not supported" sections all still describe the tree.
+
+The **published wiki** needs no edit, which is the same finding steps 2 and 4 reached for the repo docs.
+The store is `~/.qoder/qoder-knowledge/knowledge-AgentBot-*/wiki/wiki.v1.db`, snapshot `d5a79e5d`, 56
+sections. Its `tool-systems` page (29,948 chars) contains **0** of the 30 retired alias names, 0 hits for
+"top 5", "1.5k", "failover between", or a 121-tool count — the only `121` matches in the whole wiki are
+`#L121-L210` line-range citations, and the only `screenshot`/`notify` matches are prose words. `core-components`
+and `getting-started` are clean the same way. The page describes the registry mechanism, not the flat names,
+so the collapse cannot strand it. Editing it by hand was not attempted: the repowiki MCP reports
+`wiki_not_generated` for this project in both language partitions, so the only route would be writing into
+a SQLite store Qoder owns (it has a live `-wal`), which is out of Phase 1's scope. Regenerating the wiki is
+the user's call.
+
+**Nothing in the tree pins the old doc text**, so this commit cannot break a test: grepping the whole
+`tests/` directory (117 modules) for `README.md`, `TESTING.md` or `ARCHITECTURE.md` returns one file,
+`tests/test_qoder_workspace.py`, which writes its *own* `README.md` inside a temporary repo at :69 and :105
+and never reads the real one. Grepping `tests/` and `skills/*/SKILL.md` for the removed phrases ("top 5",
+"1.5k", "1753", "token-saving", "eight different") returns nothing. The change is markdown-only —
+`git diff --name-only` lists three `.md` files and no `.py` — so the 2,531-test sweep that gated ruling 5
+still describes this tree, and no sweep was re-run for it.
+
 ## 12. Out of scope, restated
 
 Phase 2 retrieval exposure, Phase 3 `brief`/`tier` budgeting, Phase 4 outcome/undo (except keeping the
@@ -1979,3 +2024,35 @@ from the whole prompt. The 1-char gap against +11 is the cross-session drift §9
 touches no `ToolSpec` text outside that one already-counted description, and `tools_payload.py` counts only specs. The
 lesson distribution behind the recall table lives in `scratch/probe_lessons_distribution.py`; it prints numbers and no
 content, and needs a no-op `_migrate_legacy_rules` because that function writes.
+
+**Step 9's doc surface rests on these measurements** (all read-only; nothing in `tests/` or the tree changed):
+
+- Prompt: `scratch/prompt_no_blocks.py` → `scratch/prompt_step9_doc.txt` reads **15,732 / 478 / 15,254**, the
+  same three numbers item 10's paragraph records, so the doc edits moved no prompt byte (they touch no `.py`).
+- In-process discovery: `unittest.TestLoader().discover("tests", top_level_dir="tests")` collects
+  **2,626** cases with **1** loader error — `tests/test_system_watcher.py:41`, `AssertionError: agent's
+  import-time path constants must not resolve to the live store`. Run twice, with and without `PYTHONPATH=.`,
+  because the command in `TESTING.md` sets neither; both collect 2,626 and both trip the same guard, so the
+  trip is not an artifact of my shell. The same module passes standalone (`Ran 17 tests … OK`), which is what
+  makes it an import-order effect rather than a broken suite.
+- What a loader error does to the summary was **not** argued from memory of unittest: a synthetic two-module
+  tree in `%TEMP%\ut_probe` (one good test, one module that raises at import) run through the documented
+  `discover -s tests -t tests -p "test_*.py"` prints `Ran 2 tests` / `FAILED (errors=1)` / exit 1. That is the
+  control behind "`OK`" in `TESTING.md` being wrong. The real tree's discovery was deliberately not run to
+  completion — the two sandbox hangs mean it would never reach a summary.
+- Kali suite, run for real: `Ran 230 tests in 5.776s` / `OK (skipped=3)`.
+- Retired names: the 30 alias keys were read from `tool_registry.ALIASES` at runtime (not typed from memory)
+  and grepped with word boundaries across `README.md`, `TESTING.md`, `CONTRIBUTING.md`, `docs/ARCHITECTURE.md`,
+  `docs/SETUP.md`, `docs/KESTREL_FOLLOW_ON_TASKS.md` and `skills/*/SKILL.md` → **0 hits in the docs**, 4 in the
+  manuals. Each of the 4 was read in context and is an *action* inside a cluster spelling (`system[open_app]`,
+  `system[notify]`, `system[beep]`, `files(action="repo_map")`) — the shape step 5 shipped — or the English
+  word ("notify once when battery charge…"). No living doc names a retired tool.
+- Wiki: `tool-systems` and three neighbours read out of `~/.qoder/qoder-knowledge/knowledge-AgentBot-*/wiki/wiki.v1.db`
+  over a `file:…?mode=ro` URI, so the live `-wal` was never written. Zero retired names, zero "top 5"/"1.5k"/
+  "failover between"; every `121` in the store is a `#L121-L210` citation.
+- Catalog figures cited in the prose: **125** `VALID_TOOLS` (measured, up from the roadmap's 121 baseline),
+  **27** production `ToolSpec(` sites (25 in `agent.py` plus one each in `verification_engine.py` and
+  `verification_adapter.py`; the 31-site files under `scratch/` are untracked copies and were excluded), and
+  the last payload dump `docs/reports/tool-payload-2026-12-03.json` at **94 declarations / 29,505 chars**
+  (98 / 30,719 autonomous) for commit `4ad3fd9` — that report predates HEAD, and no dump was re-taken because
+  this commit changes no spec text.

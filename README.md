@@ -7,15 +7,15 @@ A highly capable, autonomous personal AI assistant for Windows. AgentBot turns n
 
 ## What it does
 
-AgentBot is not just a wrapper around a chatbot; it is a true computer-use agent. It plans multi-step workflows, executes them via OS Control (mouse and keyboard automation), and verifies its own success. It indexes your documents for retrieval-augmented answers, remembers persistent facts, learns from its own mistakes, and fails over automatically between eight different LLM providers.
+AgentBot is not just a wrapper around a chatbot; it is a true computer-use agent. It plans multi-step workflows, executes them via OS Control (mouse and keyboard automation), and verifies its own success. It indexes your documents for retrieval-augmented answers, remembers persistent facts, and learns from its own mistakes. Text, vision and web search all run through one LLM client, so there is no provider chain to keep in sync.
 
 ## Smart Architecture (The "Agent" Brain)
 
 - **Autonomous ReAct Loop:** Unlike standard bots that give up after one step, AgentBot uses a Reason → Act → Observe → Verify loop. It keeps working until the job is done.
-- **Dynamic Prompt Router:** Token budgets are strictly managed. The agent dynamically injects only the top 5 relevant tools and instructions based on the user's intent (e.g., "watch a movie" loads the Stremio/OS tools, while "edit a file" loads Python/File tools).
+- **Dynamic Prompt Router:** Intent matching selects the *instructions* a turn carries — "watch a movie" loads the Stremio/OS rules, "edit a file" loads the Python/File rules. Every advertised tool still travels on every turn: the router refuses to hide tools to fit a token budget and raises instead, so a turn is never told a capability is missing.
 - **Verification Engine (Anti-Hallucination):** A strict, code-level gate intercepts the agent's final reply. If the agent claims it "sent a message" or "saved a file" but has no successful tool execution in its logs, the message is blocked and the agent is forced to try again.
 - **Parameterized Macro Engine:** AgentBot learns muscle memory. When it successfully completes a complex UI task via OS Control, it can silently record those clicks and keystrokes into a reusable JSON macro, replacing them with variables (e.g., `{{TITLE}}`) for instant execution next time without burning Vision API tokens.
-- **Experiential Learning (ExpeL):** A background process reviews the day's execution traces nightly, extracts lessons from failures (e.g., "Wait 3 seconds for Stremio to load"), and automatically updates the agent's core rules.
+- **Experiential Learning (ExpeL):** While the GUI is running, a timer distils the day's execution traces at most once per 24 hours, extracts lessons from failures (e.g., "Wait 3 seconds for Stremio to load"), and injects the newest ones as a learned-lessons block capped at 500 characters. The core rules stay fixed text — lessons are stored beside them, never edited into them.
 
 ## Features
 
@@ -23,7 +23,7 @@ AgentBot is not just a wrapper around a chatbot; it is a true computer-use agent
 - **Native Office Automation:** Safely reads and edits `.docx` and `.xlsx` files using atomic saving and lock-detection to prevent data loss.
 - **One client, native capabilities** — `deepseek-flash` serves text, vision (`image_url` content parts) and web search/fetch (`/v1/tools/search`, `/v1/tools/fetch`) over a single OpenAI-compatible API, so there is no second model to keep in sync and no failover chain to debug.
 - **Hybrid Memory** — Combines ChromaDB semantic search with SQLite FTS5 keyword search for blazing-fast, accurate RAG.
-- **Skills System (Progressive Disclosure):** Keeps the base prompt under 1.5k tokens by moving massive tool manuals into loadable `SKILL.md` files.
+- **Skills System (Progressive Disclosure):** Keeps the standing prompt near 3.9k tokens (15.7k characters, measured here and pinned by a budget test) by moving massive tool manuals into loadable `SKILL.md` files.
 - **Voice** — Wake-word activation (openWakeWord), speech-to-text (faster-whisper), and text-to-speech (Kokoro).
 - **Terminal UI** — A blazing-fast, pitch-black PySide6 interface with neon-mint aesthetics, inline ghost-text autocomplete, and zero bloat.
 
@@ -32,7 +32,7 @@ AgentBot is not just a wrapper around a chatbot; it is a true computer-use agent
 - **OS:** Windows 10/11 (several tools are Windows-specific).
 - **Python:** 3.11 (developed on 3.11.9 via `pyenv-win`).
 - **System binaries:** [MPV](https://mpv.io/) (for media playback), [Tesseract OCR](https://github.com/UB-Mannheim/tesseract/wiki), and a Chromium/Chrome browser.
-- **API keys** for whichever LLM providers you want to use.
+- **One API key** — `DEEPSEEK_API_KEY`. There is a single client, so there is no provider order to configure and no fallback key to keep valid.
 - **Tests:** run them with that same pyenv 3.11.9 interpreter, not `.venv` — see [TESTING.md](TESTING.md).
 
 ## Installation
@@ -87,7 +87,7 @@ request flows through the system.
 | `agent_gui_qt.py` | PySide6 Terminal UI |
 | `verification_engine.py` | Anti-hallucination gate |
 | `macro_engine.py` | Self-learning macro generator and runner |
-| `prompt_router.py` | Dynamic token-saving prompt router |
+| `prompt_router.py` | Intent router: selects rule text, ships the whole tool catalog |
 | `rag_tool.py` | Document indexing and hybrid search |
 | `skills/` | Progressive Disclosure tool manuals |
 | `memory.py` | Persistent user facts |
