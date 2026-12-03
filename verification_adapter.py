@@ -270,6 +270,19 @@ DOMAIN_ACTION_EVIDENCE = {
     # nothing alone. These two are the actions whose own name carried a verb.
     ("web", "recipe"): TOOL_EVIDENCE["run_recipe"],
     ("web", "research"): TOOL_EVIDENCE["deep_research"],
+    # The `tasks` cluster. The four rows are the members whose own name carried a
+    # verb, carried onto the resolved action so a collapse cannot silently widen
+    # or lose a claim. `schedule` and `todo` stay callables because only their
+    # create argument proves anything: `todo("remove: 0")` evidences a delete and
+    # `todo("list")` evidences nothing. The eight ledger actions need no row,
+    # exactly as `add_task` needed none before it had a spec. The two listing
+    # actions fall through `tool_is_read_only` to `read`, and that is new for
+    # `reminders`: it had no spec and is not in the legacy list, so it evidenced
+    # nothing at all until the cluster declared what it does.
+    ("tasks", "remind"): TOOL_EVIDENCE["set_reminder"],
+    ("tasks", "remind_at"): TOOL_EVIDENCE["set_reminder_at"],
+    ("tasks", "schedule"): TOOL_EVIDENCE["schedule_task"],
+    ("tasks", "todo"): TOOL_EVIDENCE["todo"],
 }
 
 

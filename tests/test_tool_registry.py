@@ -319,11 +319,7 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         "musicapp_control",
         "kali_task",
         "kali_scope",
-        "add_task",
-        "complete_task",
-        "focus_task",
-        "activate_task",
-        "list_tasks",
+        "tasks",
         "delegate_task",
         "capability_health",
     }
@@ -347,40 +343,50 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         self.assertEqual(set(self.agent.TOOL_REGISTRY.names), self.CORE_TOOLS)
 
     def test_task_tools_have_native_string_schemas_and_mutation_effects(self):
+        # The five task specs are one cluster now. The envelope the model must
+        # fill is what the schema enforces; the 200-character title ceiling
+        # lives in task_ledger.MAX_TITLE_LENGTH, where the handler checks it.
         registry = self.agent.TOOL_REGISTRY
-        add = registry.get("add_task")
-        complete = registry.get("complete_task")
-        focus = registry.get("focus_task")
-        activate = registry.get("activate_task")
-        listed = registry.get("list_tasks")
-
-        self.assertIsNotNone(focus)
-        self.assertIsNotNone(activate)
-        self.assertEqual(add.input_schema, {
-            "type": "string", "minLength": 1, "maxLength": 200,
-        })
-        for spec in (complete, focus, activate):
-            self.assertEqual(spec.input_schema, add.input_schema)
-        self.assertEqual(listed.input_schema, {
-            "type": "string", "maxLength": 0,
-        })
-        for spec in (add, complete, focus, activate):
-            self.assertEqual(spec.effect_class, "write")
-            spec.validate("Ship chat integration")
-            for value in ("", "x" * 201, None, 1):
-                with self.subTest(tool=spec.name, value=value):
-                    with self.assertRaises(InputValidationError):
-                        spec.validate(value)
-        self.assertEqual(listed.effect_class, "read_only")
-        listed.validate("")
-        with self.assertRaises(InputValidationError):
-            listed.validate("ignored")
+        spec = registry.get("tasks")
+        self.assertIsNotNone(spec)
+        schema = spec.input_schema
+        self.assertEqual(schema["type"], "object")
+        self.assertEqual(schema["required"], ["action"])
+        self.assertFalse(schema["additionalProperties"])
+        self.assertEqual(set(schema["properties"]["action"]["enum"]),
+                         set(self.agent.TASKS_ACTIONS))
+        self.assertEqual(schema["properties"]["input"]["type"], "string")
+        self.assertEqual(spec.effect_class, "write")
+        # Per-action effects are what keep a listing parallel-batchable inside a
+        # write-class cluster.
+        for action in ("list", "reminders"):
+            with self.subTest(action=action):
+                self.assertEqual(
+                    effective_effect_class(spec, {"action": action}),
+                    "read_only")
+        for action in ("add", "complete", "focus", "activate", "remind",
+                       "remind_at", "schedule", "todo"):
+            with self.subTest(action=action):
+                self.assertEqual(
+                    effective_effect_class(spec, {"action": action}), "write")
+        for bad in ("Ship chat integration",
+                    {"action": "delete_all", "input": "x"},
+                    {"action": "add", "input": "x", "title": "y"},
+                    {"action": "add", "input": None}):
+            with self.subTest(bad=bad):
+                with self.assertRaises(InputValidationError):
+                    spec.validate(bad)
+        spec.validate({"action": "add", "input": "Ship chat integration"})
+        spec.validate({"action": "list"})
 
     def test_task_tool_descriptions_are_in_the_prompt_catalog(self):
-        for name in ("add_task", "complete_task", "focus_task",
-                     "activate_task", "list_tasks"):
-            with self.subTest(tool=name):
-                self.assertIn(name, self.agent.TOOL_DESCRIPTIONS)
+        # The five names left the prompt with the collapse; a model is shown the
+        # cluster only.
+        self.assertIn("tasks", self.agent.TOOL_DESCRIPTIONS)
+        for retired in ("add_task", "complete_task", "focus_task",
+                        "activate_task", "list_tasks"):
+            with self.subTest(tool=retired):
+                self.assertNotIn(retired, self.agent.TOOL_DESCRIPTIONS)
 
     def test_lifecycle_tools_have_router_metadata(self):
         import prompt_catalog
@@ -390,12 +396,17 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
             for tool in prompt_catalog.build_tools(
                 frozenset(self.agent.VALID_TOOLS))
         }
-        self.assertIn("focus_task", tools)
-        self.assertIn("activate_task", tools)
-        self.assertIn("exact title", tools["focus_task"].description)
-        self.assertIn("exact title", tools["activate_task"].description)
-        self.assertIn("focus", tools["focus_task"].keywords)
-        self.assertIn("activate", tools["activate_task"].keywords)
+        self.assertIn("tasks", tools)
+        # A retired spelling stays routable so an old prompt or macro still
+        # reaches a working handler, but with its description gone from the
+        # catalog it advertises nothing: the cluster is the only teacher.
+        for retired in ("focus_task", "activate_task"):
+            with self.subTest(tool=retired):
+                self.assertEqual(
+                    tools[retired].description, retired.replace("_", " "))
+        self.assertIn("exact title", tools["tasks"].description)
+        self.assertIn("focus", tools["tasks"].keywords)
+        self.assertIn("activate", tools["tasks"].keywords)
 
     def test_task_mutations_force_sequential_batches_but_listing_is_parallel(self):
         from tool_registry import (
@@ -773,15 +784,25 @@ class PromptCatalogIntegrationTests(unittest.TestCase):
         result = self.route(
             "add, list, and complete tasks in my task ledger")
 
-        self.assertIn("- add_task:", result.system_prompt)
-        self.assertIn("- complete_task:", result.system_prompt)
-        self.assertIn("- list_tasks:", result.system_prompt)
-        self.assertIn("persistent task", self.line_for(
-            result.system_prompt, "add_task"))
-        self.assertIn("exact title", self.line_for(
-            result.system_prompt, "complete_task"))
-        self.assertEqual(self.schema_for(
-            result.system_prompt, "list_tasks")["maxLength"], 0)
+        line = self.line_for(result.system_prompt, "tasks")
+        # Only the cluster is declared. Each retired name still gets a line, but
+        # a fallback one: no schema, no action guidance, nothing to route with.
+        for retired in ("add_task", "complete_task", "list_tasks"):
+            with self.subTest(tool=retired):
+                old = self.line_for(result.system_prompt, retired)
+                self.assertNotIn("input:", old)
+                self.assertNotIn("exact title", old)
+        # One line carries every action word, so a model routing to the cluster
+        # still learns what each action takes.
+        for action in ("add", "list", "complete", "focus", "activate",
+                       "remind", "remind_at", "schedule", "todo", "reminders"):
+            with self.subTest(action=action):
+                self.assertIn(f'"{action}"', line)
+        self.assertIn("200", line)
+        self.assertIn("exact title", line)
+        schema = self.schema_for(result.system_prompt, "tasks")
+        self.assertEqual(sorted(schema["properties"]["action"]["enum"]),
+                         sorted(self.agent.TASKS_ACTIONS))
 
     def test_unregistered_tools_keep_their_old_description(self):
         # `make_folder` was this case until the `files` cluster retired it, so

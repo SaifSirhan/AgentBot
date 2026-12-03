@@ -343,26 +343,35 @@ class TaskToolTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), original)
         self.assertEqual(self.updates, [])
 
-    def test_invalid_inputs_are_rejected_before_the_ledger_is_touched(self):
+    def test_a_non_string_input_is_refused_by_the_schema(self):
+        for tool, value in (("complete_task", None), ("activate_task", None),
+                            ("activate_task", 1)):
+            with self.subTest(tool=tool, value=value):
+                result = agent.execute_tool({"tool": tool, "input": value})
+                self.assertTrue(result.startswith("ERROR: Invalid input"), result)
+        self.assertFalse(self.path.exists())
+
+    def test_blank_input_is_refused_before_the_handler_runs(self):
         with mock.patch.object(agent, "add_task") as add, \
-                mock.patch.object(agent, "complete_task") as complete, \
-                mock.patch.object(agent, "focus_task", create=True) as focus, \
-                mock.patch.object(agent, "activate_task", create=True) as activate, \
-                mock.patch.object(agent, "list_tasks") as listed:
-            for tool, value in (
-                    ("add_task", ""), ("add_task", "x" * 201),
-                    ("complete_task", None), ("list_tasks", "ignored"),
-                    ("focus_task", ""), ("focus_task", "x" * 201),
-                    ("activate_task", None), ("activate_task", 1)):
+                mock.patch.object(agent, "focus_task", create=True) as focus:
+            for tool, value in (("add_task", ""), ("focus_task", "")):
                 with self.subTest(tool=tool, value=value):
                     result = agent.execute_tool({"tool": tool, "input": value})
-                    self.assertTrue(result.startswith("ERROR: Invalid input"), result)
-
+                    self.assertTrue(result.startswith("ERROR:"), result)
         add.assert_not_called()
-        complete.assert_not_called()
         focus.assert_not_called()
-        activate.assert_not_called()
-        listed.assert_not_called()
+        self.assertFalse(self.path.exists())
+
+    def test_an_over_long_title_is_refused_without_touching_the_ledger(self):
+        # The 200-character ceiling used to be a schema cap on each tool. One
+        # string field now serves ten actions, so the ceiling is enforced by
+        # task_ledger.MAX_TITLE_LENGTH inside the handler: the guard moved, and
+        # the ledger still never sees an oversized title.
+        for tool in ("add_task", "focus_task"):
+            with self.subTest(tool=tool):
+                result = agent.execute_tool({"tool": tool, "input": "x" * 201})
+                self.assertTrue(result.startswith("ERROR:"), result)
+                self.assertIn("200", result)
         self.assertFalse(self.path.exists())
 
     def test_storage_failure_returns_an_error_and_rolls_back(self):

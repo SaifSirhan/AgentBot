@@ -254,22 +254,28 @@ class TranscriptTests(unittest.TestCase):
 class RealRegistrySchemaTests(unittest.TestCase):
     """Every advertisable tool must present a schema the API can enforce."""
 
-    def test_task_tools_advertise_one_enforceable_input_argument(self):
+    def test_task_cluster_advertises_an_enforceable_action_enum(self):
         import agent
 
         specs = native_tools.build_specs(
-            ["add_task", "complete_task", "list_tasks"],
-            agent.TOOL_REGISTRY, agent._router_tool_description)
-        by_name = {spec["function"]["name"]: spec["function"]["parameters"]
-                   for spec in specs}
-        for name in ("add_task", "complete_task"):
-            with self.subTest(tool=name):
-                params = by_name[name]
-                self.assertEqual(params["required"], ["input"])
-                self.assertEqual(params["properties"]["input"]["minLength"], 1)
-                self.assertEqual(params["properties"]["input"]["maxLength"], 200)
-        self.assertEqual(by_name["list_tasks"]["properties"]["input"]["maxLength"],
-                         0)
+            ["tasks"], agent.TOOL_REGISTRY, agent._router_tool_description)
+        params = specs[0]["function"]["parameters"]
+        self.assertEqual(params["required"], ["action"])
+        self.assertIs(params["additionalProperties"], False)
+        self.assertEqual(sorted(params["properties"]["action"]["enum"]),
+                         sorted(agent.TASKS_ACTIONS))
+        # The five string schemas each pinned one title rule (minLength 1,
+        # maxLength 200, or maxLength 0 for the listing). One shared `input`
+        # cannot carry ten different rules, so the enforceable part of the
+        # contract is now the action enum, and the title rules are checked in
+        # code: by tasks_tool for the blank case and by
+        # task_ledger.MAX_TITLE_LENGTH for the oversized one.
+        self.assertEqual(params["properties"]["input"]["type"], "string")
+        for bad in ({"action": "nope"}, {"action": "add", "input": 1},
+                    {"action": "add", "input": "x", "title": "y"}):
+            with self.subTest(bad=bad):
+                with self.assertRaises(Exception):
+                    agent.TOOL_REGISTRY.get("tasks").validate(bad)
 
     def test_every_tool_advertises_a_valid_object_schema(self):
         import agent

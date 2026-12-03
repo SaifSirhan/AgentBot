@@ -34,8 +34,10 @@ MAX_PROMPT_TOKENS = 7800  # chars / 4 estimate, with headroom over the measured 
 root = Path(__file__).resolve().parent.parent
 
 # Anchored to the integration base (main@a59fb8e), not to this branch, so the
-# guard measures only what a slice adds. This slice nets −424 chars against it.
-MANUAL_BASELINE_CHARS = 41_459   # measured 2026-12-03, skills/core_tools/SKILL.md
+# guard measures only what a slice adds. The `tasks` cluster nets +339 chars:
+# ten action rows replace seven retired ones, and the cluster is the first place
+# the manual states the ledger's 200-char title ceiling and the group-chat rule.
+MANUAL_BASELINE_CHARS = 41_798   # measured 2026-12-03, skills/core_tools/SKILL.md
 
 
 def write_skill(root, name, description, body):

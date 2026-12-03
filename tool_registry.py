@@ -92,6 +92,20 @@ ALIASES = {
     "google_search_and_open": ("web", "google_open"),
     "browse_web": ("web", "browse"),
     "run_recipe": ("web", "recipe"),
+    # The `tasks` cluster (roadmap Phase 1 step 6). Five of these names were
+    # registered specs and five were inline dispatcher branches; the branches
+    # gained a schema here for the first time, and the five specs left the prompt
+    # census for the cluster's action enum.
+    "add_task": ("tasks", "add"),
+    "complete_task": ("tasks", "complete"),
+    "focus_task": ("tasks", "focus"),
+    "activate_task": ("tasks", "activate"),
+    "list_tasks": ("tasks", "list"),
+    "set_reminder": ("tasks", "remind"),
+    "set_reminder_at": ("tasks", "remind_at"),
+    "schedule_task": ("tasks", "schedule"),
+    "todo": ("tasks", "todo"),
+    "list_reminders": ("tasks", "reminders"),
 }
 
 

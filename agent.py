@@ -225,14 +225,21 @@ GROUP_MODE = False
 SAFE_GROUP_TOOLS = {
     "chat", "web", "weather", "air_quality", "news",
     "show_last_result",
-    "generate_image", "list_reminders", "list_brains", "load_skill",
+    "generate_image", "tasks", "list_brains", "load_skill",
 }
 
 # The actions of a partly-safe cluster a group may call. `web` is one name for
 # eleven acts, and only two of them are information: naming the cluster in the
 # set above must not carry `browse`, `recipe` or `open` into a turn where no user
-# approved browser control. A tool with no entry here is allowed whole.
-GROUP_SAFE_ACTIONS = {"web": frozenset({"search", "summarize"})}
+# approved browser control. `tasks` is one name for ten acts whose allowlist entry
+# was a single name, `list_reminders`, so only its reminder listing crosses over;
+# `list` is a read too, but `list_tasks` was never in the set, and a group reading
+# out the user's task list is not a permission this collapse gets to grant. A tool
+# with no entry here is allowed whole.
+GROUP_SAFE_ACTIONS = {
+    "web": frozenset({"search", "summarize"}),
+    "tasks": frozenset({"reminders"}),
+}
 
 
 def _group_call_allowed(name, payload=None):
@@ -5500,7 +5507,7 @@ VALID_TOOLS = {
     "skill_manage", "load_skill", "browse_web", "sprite_control",
     "musicapp_control",
     "kali_task", "kali_scope",
-    "screen", "files", "web",
+    "screen", "files", "web", "tasks",
 }
 
 
@@ -6188,6 +6195,64 @@ def web_tool(inp):
                 f'Example: {{"action": "' + action + '", "input": "' + hint + '"}')
     handler = _live_tool_func(globals()[handler_name])
     return handler(text)
+
+
+TASKS_ACTIONS = {
+    # action: (handler name, whether the handler takes the text, minimum input
+    # length, what the input must hold). The `system` shape, not the `files`
+    # one: `list_reminders` takes no argument, and handing it the envelope text
+    # would raise TypeError inside the turn. `list` does take one and ignores
+    # it, which is how `list_tasks(_input="")` was already declared.
+    "add": ("add_task", True, 1, "a task title"),
+    "complete": ("complete_task", True, 1, "the exact task title"),
+    "focus": ("focus_task", True, 1, "the exact task title"),
+    "activate": ("activate_task", True, 1, "the exact task title"),
+    "list": ("list_tasks", True, 0, ""),
+    "remind": ("set_reminder", True, 1, "'30m|take out trash'"),
+    "remind_at": ("set_reminder_at", True, 1, "'18:00|take out trash'"),
+    "schedule": ("schedule_task", True, 1,
+                 "'every day at 8am|check disk', 'list' or 'remove|0'"),
+    "todo": ("todo", True, 1, "'add: milk', 'list', 'done: 0' or 'clear'"),
+    "reminders": ("list_reminders", False, 0, ""),
+}
+
+TASKS_ACTION_EFFECTS = {
+    # The two that only read back what is already stored. The ledger, the todo
+    # file and the scheduler store are all written by the other eight, and none
+    # of them touches the machine: a reminder is a row with a timestamp, not a
+    # keystroke, so the cluster's worst act is a write.
+    "list": "read_only",
+    "reminders": "read_only",
+    "add": "write",
+    "complete": "write",
+    "focus": "write",
+    "activate": "write",
+    "remind": "write",
+    "remind_at": "write",
+    "schedule": "write",
+    "todo": "write",
+}
+
+
+def tasks_tool(inp):
+    """Keep the task list, the todo list, and the reminder store, with one action.
+
+    Input: {"action": one of the task actions, "input": the argument text}. The
+    resolved action picks the handler and keeps its own parsing, so `todo` still
+    reads its verbs out of one string and `schedule` still splits 'when|what'.
+    """
+    data = inp if isinstance(inp, dict) else {"input": inp}
+    action = str(data.get("action", "")).strip().lower()
+    if action not in TASKS_ACTIONS:
+        return ("ERROR: unknown tasks action %r. Use one of: %s."
+                % (action, ", ".join(sorted(TASKS_ACTIONS))))
+    handler_name, takes_text, min_length, hint = TASKS_ACTIONS[action]
+    text = _cluster_input_text(data)
+    if len(text.strip()) < min_length:
+        return (f"ERROR: tasks '{action}' needs {hint} in its input. "
+                f'Example: {{"action": "' + action + '", "input": "' + hint + '"}')
+    handler = _live_tool_func(globals()[handler_name])
+    return handler(text) if takes_text else handler()
 
 
 def click_coordinates(input_str):
@@ -7149,49 +7214,34 @@ def _build_tool_registry():
             func=news,
         ),
         ToolSpec(
-            name="add_task",
-            description="Add a persistent task by title.",
-            input_schema=_input_string(
-                min_length=1, max_length=task_ledger.MAX_TITLE_LENGTH),
-            effect_class="write",
-            timeout=10,
-            func=add_task,
-        ),
-        ToolSpec(
-            name="complete_task",
-            description="Complete a task by exact title; duplicates fail.",
-            input_schema=_input_string(
-                min_length=1, max_length=task_ledger.MAX_TITLE_LENGTH),
-            effect_class="write",
-            timeout=10,
-            func=complete_task,
-        ),
-        ToolSpec(
-            name="focus_task",
-            description="Focus task by exact title; duplicates fail.",
-            input_schema=_input_string(
-                min_length=1, max_length=task_ledger.MAX_TITLE_LENGTH),
-            effect_class="write",
-            timeout=10,
-            func=focus_task,
-        ),
-        ToolSpec(
-            name="activate_task",
-            description="Activate planned task by exact title; duplicates fail.",
-            input_schema=_input_string(
-                min_length=1, max_length=task_ledger.MAX_TITLE_LENGTH),
-            effect_class="write",
-            timeout=10,
-            func=activate_task,
-        ),
-        ToolSpec(
-            name="list_tasks",
+            name="tasks",
             description=(
-                "List tasks, statuses, and Qoder delegation state."),
-            input_schema=_input_string(max_length=0),
-            effect_class="read_only",
-            timeout=5,
-            func=list_tasks,
+                "Track work with one action: add = a task title (up to 200 "
+                "chars), complete = the exact title, focus = make a title the "
+                "focused task, activate = make a planned title the active one, "
+                "list = tasks with statuses and Qoder delegation state, todo = "
+                "'add: x' | 'list' | 'done: 0' | 'remove: 0' | 'clear', remind = "
+                "'30m|text' for a one-shot reminder, remind_at = '18:00|text', "
+                "schedule = a RECURRING job as 'when|what' (also 'list' or "
+                "'remove|0'), reminders = the pending reminder and daily-job "
+                "list. Titles match exactly, so a duplicate fails."),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": sorted(TASKS_ACTIONS)},
+                    "input": {"type": "string"},
+                },
+                "required": ["action"],
+                "additionalProperties": False,
+            },
+            effect_class="write",
+            # The four ledger writes were registered at 10 seconds and the
+            # listings at 5, and the five branch members had no declaration at
+            # all, so the cluster carries its slowest predecessor's limit.
+            timeout=10,
+            func=tasks_tool,
+            action_effects=dict(TASKS_ACTION_EFFECTS),
         ),
         ToolSpec(
             name="delegate_task",
@@ -7382,7 +7432,8 @@ def _live_tool_func(func):
 # Tools whose input is a structured envelope rather than a "a|b" string.
 OBJECT_INPUT_TOOLS = frozenset({
     "edit_docx_safe", "sprite_control", "musicapp_control", "kali_task",
-    "screen_copilot", "screen", "files", "system", "web", "delegate_task",
+    "screen_copilot", "screen", "files", "system", "web", "tasks",
+    "delegate_task",
 })
 
 
@@ -7478,10 +7529,6 @@ def _execute_tool_impl(action):
     elif tool == 'queue_on_ytm':           return queue_on_ytm(inp)
     elif tool == 'close_music_tab':        return close_music_tab()
     elif tool == 'stream_media':           return stream_media(inp)
-    elif tool == 'set_reminder':           return set_reminder(inp)
-    elif tool == 'set_reminder_at':        return set_reminder_at(inp)
-    elif tool == 'schedule_task':          return schedule_task(inp)
-    elif tool == 'list_reminders':         return list_reminders()
     elif tool == 'list_brains':            return list_brains()
     elif tool == 'remember':               return remember_fact(inp)
     elif tool == 'forget':                 return forget_fact(inp)
@@ -7491,7 +7538,6 @@ def _execute_tool_impl(action):
         if not isinstance(inp, str) or len(parts := inp.split('|', 2)) != 3:
             return "ERROR: watch_system_condition needs condition|target|message."
         return watch_system_condition(*parts)
-    elif tool == 'todo':                   return todo(inp)
     elif tool == 'list_windows':           return list_windows()
     elif tool == 'focus_window':           return focus_window(inp)
     elif tool == 'close_window':           return close_window(inp)

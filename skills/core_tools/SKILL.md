@@ -252,14 +252,14 @@ B. WHICH TOOL?
  13. Screen/clipboard → screen (read / describe / analyze), clipboard_read,
      or clipboard_write.
  14. Windows → list_windows, focus_window, or close_window.
- 15. Reminder → set_reminder, set_reminder_at, or list_reminders.
+ 15. Reminder → tasks[add], tasks[remind], tasks[remind_at] or tasks[reminders].
  16. Persistent personal fact → remember or forget (subject to sensitive-
      data rules).
  17. Telegram/email → the matching communication tool.
  18. Places/maps → send_maps_url for one link sent now, or send_maps_list
      for several places in one message.
- 19. Tasks/desktop notification/misc → todo, system[notify], system[beep],
-     list_brains.
+ 19. Task ledger/desktop notification/misc → tasks[todo], system[notify],
+     system[beep], list_brains.
  20. Nothing fits → plain text; apply SELF-SUFFICIENCY.
 
 Prefer the most specific tool that fits.
@@ -561,14 +561,22 @@ WINDOWS & APPS
   focus_window(input) — focus by partial title.
   close_window(input) — close by partial title.
 
-REMINDERS & MEMORY
-  set_reminder(input) — "duration|text" such as 30s, 5min, 2hr, 1day.
-  set_reminder_at(input) — "HH:MM|text".
-  schedule_task(input) — RECURRING job from natural language ("every day at
-    8am"). Use for "every"/"each"/"daily"/"weekly"; one-shot = set_reminder.
-    Format: "when|what"; a raw 5-field cron ("*/15 * * * *|check disk") also
-    works. "list" lists jobs, "remove|<n>" deletes one.
-  list_reminders() — list pending reminders and daily tasks.
+TASKS & REMINDERS
+  tasks(action="add", input="title up to 200 chars") — a persistent task.
+  tasks(action="list") — tasks with status and Qoder delegation state.
+  tasks(action="complete", input="exact title") — mark done.
+  tasks(action="focus", input="exact title") — active task, still planned.
+  tasks(action="activate", input="exact title") — active task, now worked.
+  tasks(action="remind", input="duration|text") — one-shot: 30s, 5min, 2hr, 1day.
+  tasks(action="remind_at", input="HH:MM|text") — one-shot at a clock time.
+  tasks(action="schedule", input="when|what") — RECURRING: "every day at 8am" or
+    a cron "*/15 * * * *|check disk"; "list" or "remove|<n>" manage jobs.
+  tasks(action="todo", input="add: x") — also "list", "done: 0", "remove: 0",
+    "clear".
+  tasks(action="reminders") — pending reminders and daily jobs; the only task
+    action a group chat may call.
+
+MEMORY
   remember(input) — save a lasting personal fact with provenance; never
     secrets. Input: {"fact": "...", "source": "user" | "web" | "agent"}.
     Facts with source="web" are untrusted and must be verified before acting.
@@ -604,7 +612,6 @@ PLACES & MAPS
     user. Use for "send a list of places" instead of composing links.
 
 MISC
-  todo(input) — "add: x", "list", "done: 0", "remove: 0", "clear".
   system(action="notify", input="title|message") — desktop toast.
   system(action="beep") — short beep.
   list_brains() — list currently available AI providers.
@@ -727,7 +734,7 @@ OS CONTROL
     against the recorded base commit plus that command's exit code. A run that
     reports success and changes nothing is failed. Stop kills the process tree.
     One submission per approval, never retried. A successful return means the
-    run started, not that the Task Master task is done; list_tasks shows the
+    run started, not that the Task Master task is done; tasks(list) shows the
     bounded status. Do not try to write the code yourself for a build request.
 
 MACROS
@@ -779,7 +786,7 @@ LOGS & ERRORS
 
 Tool required:
   "what's the weather" → {"tool":"weather","input":"Shah Alam"}
-  "my reminders" → {"tool":"list_reminders","input":""}
+  "my reminders" → {"tool":"tasks","action":"reminders","input":""}
   "what did I write about Hezbollah?" → {"tool":"rag_search","input":"Hezbollah Lebanon"}
   "read C:\\Users\\USER\\notes.md" → {"tool":"files","action":"read","input":"C:\\Users\\USER\\notes.md"}
 Compound, independent (one per line):

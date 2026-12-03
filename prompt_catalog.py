@@ -58,12 +58,11 @@ DESCRIPTIONS = {
     "weather": "Current weather for a place.",
     "air_quality": "Air quality index for a place.",
     "news": "Current headlines by topic.",
-    "add_task": "Add a persistent task by title.",
-    "complete_task": "Complete a task by exact title; duplicates fail.",
-    "focus_task": "Focus task by exact title; duplicates fail.",
-    "activate_task": "Activate planned task by exact title; duplicates fail.",
-    "list_tasks": (
-        "List persistent tasks, statuses, and bounded Qoder delegation state."),
+    "tasks": (
+        "Track work with one action: add a task title, complete/focus/activate "
+        "by exact title, list tasks with Qoder delegation state, todo "
+        "'add: x'/'done: 0'/'clear', remind '30m|text', remind_at '18:00|text', "
+        "schedule a RECURRING 'when|what' (also 'list'/'remove|0'), reminders."),
     "delegate_task": (
         "Delegate the active persistent task to Qoder with one approval and "
         "bounded monitoring; does not complete the task."),
@@ -119,10 +118,6 @@ DESCRIPTIONS = {
     "gmail_unread": "List unread email.",
     "gmail_read": "Read email by UID.",
     "gmail_search": "Search email by keyword.",
-    "set_reminder": "One-shot reminder from a duration.",
-    "set_reminder_at": "One-shot reminder at HH:MM.",
-    "schedule_task": "Create or manage a recurring job.",
-    "list_reminders": "List pending reminders and scheduled jobs.",
     "remember": "Save a lasting personal fact with provenance: a fact string or {\"fact\": string, \"source\": \"user\"|\"web\"|\"agent\"}.",
     "forget": "Remove a lasting personal fact.",
     "generate_image": "Generate an AI image from a prompt.",
@@ -177,11 +172,10 @@ EXTRA_KEYWORDS = {
     "weather": ("weather", "forecast", "temperature"),
     "air_quality": ("aqi", "air", "quality", "pollution"),
     "news": ("news", "headlines", "today"),
-    "add_task": ("task", "tasks", "add", "create", "ledger"),
-    "complete_task": ("task", "tasks", "complete", "done", "finish", "ledger"),
-    "focus_task": ("task", "tasks", "focus", "ledger"),
-    "activate_task": ("task", "tasks", "activate", "start", "ledger"),
-    "list_tasks": ("task", "tasks", "list", "show", "ledger"),
+    "tasks": ("task", "tasks", "todo", "reminder", "reminders", "schedule",
+              "add", "create", "complete", "done", "finish", "focus",
+              "activate", "start", "list", "show", "ledger", "remind", "timer",
+              "alarm", "time", "recurring", "daily", "weekly", "cron"),
     "delegate_task": (
         "task", "tasks", "delegate", "qoder", "active", "monitor", "coding",
         "build", "workspace",
@@ -193,9 +187,6 @@ EXTRA_KEYWORDS = {
     "telegram_user_send": ("telegram", "send", "message", "user", "text"),
     "telegram_user_delete": ("telegram", "delete", "remove", "message"),
     "telegram_user_edit": ("telegram", "edit", "message"),
-    "set_reminder": ("reminder", "remind", "timer", "alarm"),
-    "set_reminder_at": ("reminder", "remind", "alarm", "time"),
-    "schedule_task": ("schedule", "recurring", "daily", "weekly", "cron"),
     "remember": ("remember", "save", "memory", "fact"),
     "forget": ("forget", "delete", "memory", "fact"),
     "generate_image": ("image", "picture", "generate", "draw", "create"),
