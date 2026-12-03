@@ -229,9 +229,10 @@ class TasksRegistrationTests(unittest.TestCase):
         self.assertTrue(str(result).startswith("ERROR:"), result)
 
     def test_focus_and_activate_are_ledger_tools_not_window_tools(self):
-        # spec §14 item 2, settled by reading the handlers: `focus_task` commits a
-        # focused id and `activate_task` moves a status, and neither reaches a
-        # window. That is why they collapse into `tasks` and not `desktop`.
+        # spec §3's grouping question, settled by reading the handlers:
+        # `focus_task` commits a focused id and `activate_task` moves a status, and
+        # neither reaches a window. That is why they collapse into `tasks`, not
+        # `desktop`.
         source = inspect.getsource(task_ledger.TaskLedger.focus_task)
         self.assertIn("_commit", source)
         self.assertNotIn("SetForeground", source)

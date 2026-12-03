@@ -69,7 +69,7 @@ misplaces two.
 | `weather`, `air_quality`, `news` | not listed | read-only live-data lookups, each already its own rule group in `prompt_router.py:27,31` | new 16th cluster **`info`** |
 | `read_and_summarize` | not listed | "Fetch a URL and summarize its contents" (`prompt_catalog.py:49`) | action of **`web`** |
 | `uia_dump_tree` | not listed | read-only UIA observation | action of **`screen`** |
-| `focus_task`, `activate_task` | tentatively `desktop` | ledger tools: handlers `agent.py:1100`/`agent.py:1114`, grouped with `add_task`/`complete_task` at `agent.py:5273`, registered at `agent.py:6367`/`agent.py:6376` | actions of **`tasks`** |
+| `focus_task`, `activate_task` | tentatively `desktop` | ledger tools: handlers `agent.py:1100`/`agent.py:1114`, grouped with `add_task`/`complete_task` at `agent.py:5273`, registered at `agent.py:6367`/`agent.py:6376` | actions of **`tasks`** — **confirmed and landed 2026-12-03**: the handlers (now `agent.py:1195`/`:1209`) resolve a title and mutate the ledger under `ledger._lock` and never touch a window, so `desktop` loses its two starred members (§9.11) |
 | `screen_copilot` | not listed | conditionally advertised only when an interactive approval bridge exists (`agent.py:1168`) | **stays standalone** — absorbing it would leak a gated capability or silently disable it |
 | `delegate_to_qoder` | `skills` cluster | 12 hardcoded dispatch/validation/verification sites; the in-flight delegation plan pins its signature and exact success message | **stays standalone** until that plan lands |
 | `screen` members | one `read_only` cluster | `screenshot_background` was registered `effect_class="system_control"` (`agent.py:6265` at `08f0cfc`; the working tree carries it as `SCREEN_ACTION_EFFECTS["screenshot"]`, `agent.py:5798`) because it hides the GUI; `save_screenshot` writes a file to disk | `screen` is a **mixed** cluster: per-action classes, declared worst `system_control` |
@@ -388,7 +388,9 @@ prompts, skill docs, and stored macros rather than live config.
    twelve times over. **Landed 2026-12-02 — see §9.8.**
 5. **`system`** (12 actions).
 6. `web` (+`read_and_summarize`), `tasks`, `memory`, `telegram`, `gmail`, `media`, `documents`,
-   `desktop`, `input_control`, `images`.
+   `desktop`, `input_control`, `images`. **`web` landed 2026-12-03 (§9.10) and `tasks` landed the same day
+   (§9.11)** — two clusters down, eight to go: `memory`, `telegram`, `gmail`, `media`, `documents`, `desktop`,
+   `input_control`, `images`.
 7. **`security_lab`** — collapse the declaration only; the scope check and two-tier approval
    underneath stay byte-identical.
 8. `info`, then `skills` last, with `capability_health`, `execute_python`, `run_command`,
@@ -1582,6 +1584,133 @@ needs approval), so nothing here measures whether the model *chooses* `web[fetch
 real request — the smoke stubs the planner, and §14 item 19 records that the eval suite's fixtures still name
 retired spellings. No browser act reached the machine: leg 7 forces the disabled path deliberately.
 
+### 9.11 Step 6, second cluster landed: `tasks` (2026-12-03)
+
+**What shipped.** One registry row, `tasks`, whose `action` enum has ten values, replaces ten names:
+`add_task`, `complete_task`, `focus_task`, `activate_task`, `list_tasks`, `set_reminder`,
+`set_reminder_at`, `schedule_task`, `todo`, `list_reminders`. **Five carried a `ToolSpec` and five did not** —
+measured, not recalled: counting `ToolSpec(name=…)` construction sites finds 25 in the parent tree, five of
+them task specs, and 21 in this one (−5 +1). The other five were inline `execute_tool` branches
+advertised with no schema, so they gain input validation for the first time. All ten stay dispatchable
+through `tool_registry.ALIASES` (`:99-108`) and none is advertised: `tasks` is the only one of the eleven in
+`_PROMPT_TOOL_NAMES`. `TASKS_ACTIONS` (agent.py:6200) keeps each member's own grammar — `todo` still parses
+`add: x` / `done: 0` / `remove: 0` / `clear`, and `schedule` still parses `when|what` or a cron string, each
+with its own `min_length` — and `TASKS_ACTION_EFFECTS` (:6219) declares the per-action class the verifier, the
+batch runner and the group gate read. `tasks_tool` (:6237) is the thin dispatcher and the spec its five
+unregistered siblings never had (:7216-7246). No handler body moved. The declared effect class is the worst
+member's (`write`) and the timeout is the slowest predecessor's (10 s); both are pinned by legs, and
+`ToolSpec.__post_init__` re-checks the class.
+
+**§3's grouping question is settled by reading the handlers.** `focus_task` (agent.py:1195) and
+`activate_task` (:1209) resolve a title with `_task_id_by_title` and mutate the ledger while holding
+`ledger._lock`; neither reaches a window or `os_control`. They are `tasks` actions, so the row in §3 closes and
+`desktop` loses its two starred members. The collapse keeps the difference the two verbs encode —
+`TaskLedger.focus_task` (`task_ledger.py:173`) only commits a new focused id and leaves status alone, while
+`activate_task` (:180) refuses any task that is not `planned` and moves it to `active`, demoting whichever task
+was active — and `test_focus_and_activate_are_ledger_tools_not_window_tools` pins exactly that reading by
+inspecting both sources for the ledger calls and against the window-manager ones.
+
+**Payload: −1,996 chars in every scenario, with nothing else in the diff.**
+`docs/reports/tool-payload-2026-12-03-post-tasks.json` against `…-post-merge.json` (both stamped
+`commit: de18ecc`, so the comparison is like-for-like across only this commit): default and group_chat
+**83 → 74 tools, 26,886 → 24,890 chars (6,721.5 → 6,223.0 est)**, autonomous_loop **87 → 78, 28,100 →
+26,104**. The attribution probe (`scratch/payload_step6_tasks.txt`) finds exactly **ten removed names
+carrying 2,844**, **one added name (`tasks`, 848 — now the second-heaviest row in the catalog, behind
+`kali_task` at 969)** and **zero changed-length names in common**, repeated identically in all three
+scenarios because every task name is advertised in all of them. The two dumps also settle why the "before"
+number is not §9.10's: between `bc35f49` and the merge the tree shed `delegate_to_qoder` (−442) and grew
+`delegate_task` (+85), i.e. **84 / 27,243 → 83 / 26,886 (−357) of drift that this cluster neither caused nor
+claimed**. Cumulative for the four collapses against the §3.1 baseline: 1,156 + 2,032 + 2,774 + 2,262 + 1,996
+= **10,220 chars**, and the tree now reads **7,033 chars above the ≤17,857 gate** — a number that does not
+equal 35,048 − 10,220 because the description trim and the delegation branch moved it too.
+
+**The static prompt went *down* 36 chars, unlike `web`'s +166, and the line diff accounts for all of it.**
+The `de18ecc` worktree read **15,352 bare (3,838.0 est)**, and its prompt is copied out as
+`scratch/prompt_head_de18ecc.txt` before the worktree was removed; this tree reads **15,316 bare (3,829.0)** and
+**15,794 with both live blocks (3,948.5 est, lessons 478)** — `scratch/prompt_step6_tasks.txt`, and the
+line-level diff `scratch/prompt_step6_tasks_diff.txt` shows the only
+differing lines are the **ten retired catalog lines totalling 854 chars** out and the **one `tasks` line of 818**
+in (the date line differs by one minute of wall clock). Ten task lines were cheap because five of them were
+single-sentence stubs (`- todo: todo` is 13 chars); `web`'s eleven lines lost to one fat line, and the same
+arithmetic can go either way per cluster, which is why the figure is measured rather than assumed. Headroom
+under the §14 item 12 ceiling is **2,151.5 est tokens**.
+
+**Enforcement moved to code instead of disappearing.** One `input` string cannot advertise ten different
+length rules, and the retired specs each carried `"maxLength": 200, "minLength": 1`. The ceiling now lives in
+`task_ledger.MAX_TITLE_LENGTH` (`:39`, enforced by `_normalize_title` at `:78`) and the blank case is refused
+by the dispatcher's own `min_length`, so each rule has exactly one owner. Three legs in
+`tests/test_task_tools.py` replace the old schema test — a non-string input is refused by the validator, a
+blank input is refused before any handler is called, and a 201-char title is refused with a ledger path that is
+provably never created. **One pre-existing leg was found to be passing for the wrong reason and is disclosed:**
+it fed `("list_tasks", "ignored")` and asserted `result.startswith(…)` on a `Mock`, which any auto-created
+attribute satisfies — the case therefore proved nothing, so it was dropped from the invalid-input table rather
+than rewritten to assert mock behaviour.
+
+**The alias-precedence rule, now proven in both directions.** `call_action` lets an `ALIASES` tuple win over a
+sibling `action` key, so `{"tool": "list_tasks", "action": "add"}` still runs the *listing read* and
+`batch_execution_mode` correctly lets it run in parallel; the mirror leg shows a retired *write* name keeping
+`write` when its payload carries a read sibling, so nothing batches a mutation as a read. Both legs came out of
+a wrong first draft — the original assertion expected the unsafe behaviour and failed — and the pair is the
+regression guard for that judgement.
+
+**The verifier gained, rather than lost, one evidence rule.** `verification_adapter.DOMAIN_ACTION_EVIDENCE`
+(:282-285) carries the four members whose own name asserted something (`remind`, `remind_at`, `schedule`,
+`todo`); `schedule` and `todo` stay callables because only their create argument proves anything
+(`todo("remove: 0")` evidences a delete, `todo("list")` evidences nothing), and the eight ledger actions need no
+row for the same reason `add_task` needed none before it had a spec. **`reminders` is the net new case:** it had
+no spec and is absent from `LEGACY_READ_ONLY_TOOLS`, so before the cluster it evidenced nothing at all and the
+call fell through as unverifiable; now it resolves to a declared `read_only` action and falls through
+`tool_is_read_only` to `read`. Group chat is unchanged in substance — `GROUP_SAFE_ACTIONS` (agent.py:241) allows
+`tasks(reminders)` only, which is what the four retired reminder names could already do.
+
+**The manual grew 339 chars and the ratchet records it rather than being loosened.** Ten action rows replace
+seven retired rows (the reminder prose was already merged once) and the cluster is the first place the manual
+states the 200-char title ceiling and the group-chat rule. The section was compressed first — one line per
+action, no repeated "use the tasks tool" prose — and 41,459 → 41,798 is the figure that survived, written into
+`MANUAL_BASELINE_CHARS` with its measurement date, the same way §9.10 recorded its −424.
+
+**Gates.** `tests/test_tasks_cluster.py` adds **97 legs** (1,019 lines) covering dispatch of all ten actions, the
+retired spellings, per-action effects, batching, group mode, evidence, the manual and prompt census. Individually
+green on the final tree: `test_tool_registry` 72, `test_task_tools` 38, `test_native_tools` 23,
+`test_web_cluster` + `test_system_cluster` 175, `test_skills_integration` 31, combined 238, `test_eval_suite` 26
+*unchanged*. Full sweep (`scratch/sweep_full_tasks.txt`): **121 modules discovered, 119 run, 2,925 tests, 115
+green, 4 red, 0 NO_RESULT**, with the two sandbox hangs excluded by name and reason as in every prior sweep. The
+four reds are `test_autonomous_task_integration` (1), `test_stop_signal` (2), `test_verification_turn` (2) and
+`test_verification_adapter` (10) — **all 15 compared by test name against their clean baselines and identical**
+(`scratch/base_*.txt` vs `scratch/tasks_*.txt`). The apparent 6-vs-2 discrepancy in `test_verification_turn` was
+checked rather than explained away: the two extra `ERROR:` lines are the sandbox's own stderr
+(`access denied`, `no ACL state; refusing to reuse it`), not legs, and the baseline capture contains the same
+noise — `grep -E "^(FAIL|ERROR): test_"` settles it at 2 = 2.
+
+**Docs surfaces: the repo prose is clean, the published wiki is not.** Roadmap §4.2 step 6 asks for
+`docs/ARCHITECTURE.md`, the tool-systems wiki page and `README.md` in the same change. Grepping `docs/` and
+`README.md` for all ten retired names returns them only in the roadmap, this spec, the delegation plan/spec and
+the payload dumps — i.e. **0 hits in `ARCHITECTURE.md` and `README.md`**, the same no-op §9.9 recorded for
+`system`. The published wiki is a different story and narrows §11's conclusion: the five ledger spellings are in
+that store across **three pages** — `Task Ledger System` (584 lines), `Verification System` (590) and the
+`Core Components` overview (688) — while the five reminder spellings appear in none. Two surfaces were read to get
+that: a **read-only copy** of
+`~/.qoder/qoder-knowledge/knowledge-AgentBot-40e4b30cd4300549/wiki/wiki.v1.db` (snapshot `d5a79e5d`, 56 sections,
+copied to `%TEMP%\wiki_probe\copy.db` so the live `-wal` is never touched) queried per section
+(`scratch/wiki_task_names.txt`), and the repowiki MCP, whose page line counts match those section row counts line
+for line. **§11's `wiki_not_generated` finding is stale for the `en` partition as of 2026-12-03:**
+`list_wiki("/")` and `list_wiki("/Memory and Context Systems")` both succeed and address those pages today, so the
+store is readable through the product, not only through SQLite. No edit was attempted regardless — hand-writing
+generated prose is §11's out-of-scope ruling and a content conflict is the user's call, which is what §14 item 20
+records.
+
+**Deliberately not changed.** The ten handlers and their docstrings; `todo`'s and `schedule`'s embedded
+mini-languages (the collapse is namespace-level, not semantic); `LEGACY_READ_ONLY_TOOLS`, which still names
+`list_tasks` and is unreachable for it because `call_action` resolves the alias first; and
+`prompt_catalog.build_tools`, which still emits an inert fallback line for each retired name
+(`- add_task: add task`, no `input:` schema) in the *routed* prompt. Subtracting `ALIASES` there would drop
+those lines too, but `screen`/`files`/`system`/`web` all left them standing, so this cluster keeps the tree
+consistent and the cleanup is recorded once in §14 rather than smuggled in here.
+
+**Not verified.** Unchanged from §9.10: the §3.2 selection eval has not been re-run (paid provider calls, needs
+approval), so nothing here measures whether the model *chooses* `tasks(add)` over `tasks(todo)` for a real
+request. §14 item 19 now covers `tasks` as well as `web`, with the fixture counts measured on this tree.
+
 ## 10. Risks and mitigations
 
 | Risk | Mitigation |
@@ -2109,6 +2238,31 @@ commit or push without a new explicit ask.
     and the re-run spends provider calls: §8's "one cluster per commit" does not get an eval run per cluster
     without approval.
 
+
+    **Extended to `tasks` on 2026-12-03 (§9.11), measured in `scratch/eval_fixture_tasks.txt`:** the same debt
+    now has a second domain. In each of the two suites, **7 cases name a retired task tool as `expected_tool`**
+    (`wr_add_task`, `wr_set_reminder`, `wr_set_reminder_at`, `wr_schedule_task`, `wr_todo`, `wr_complete_task`,
+    `wr_list_tasks`) **and 6 of those also forbid one** — and `selection_v1.json` carries **no
+    `expected_action` field at all** (0 of 60, against 13 of 61 in v2), so every graded task case in v1 rides
+    the alias layer. Zero bare-cluster expectations in either suite, so nothing accepts *any* action of the tool
+    it names, and `test_eval_suite` passes **26 legs unchanged** on this tree. A single retargeting pass should
+    cover both domains now that two clusters are in the same position; `focus_task`/`activate_task` are absent
+    from the fixtures entirely (they postdate v1), so they add no case.
+
+20. **The published wiki teaches five retired tool names, and only regeneration removes them** — opened by
+    §9.11, 2026-12-03. §11 checked the 30 retired `screen`/`files`/`system` names against
+    `~/.qoder/qoder-knowledge/knowledge-AgentBot-40e4b30cd4300549/wiki/wiki.v1.db` and found **0**, which is why it
+    concluded the wiki "cannot be stranded by the collapse". That conclusion is scope-limited and now has an
+    exception: the `tasks` cluster's retired ledger spellings are in that same store — **`add_task`,
+    `complete_task`, `focus_task`, `activate_task`, `list_tasks` across the `task-ledger`, `verification-system`
+    and `core-components` sections** (measured read-only against a copy, `scratch/wiki_task_names.txt`; the five
+    reminder spellings are absent). §11's other reason for leaving the store alone — that the repowiki MCP reports
+    `wiki_not_generated` in both language partitions — **no longer holds for `en`**: measured on 2026-12-03,
+    `list_wiki` and `read_wiki` address these pages, so an edit is technically reachable through the product. That
+    makes the choice sharper rather than easier: regenerate (the whole wiki re-derives, and every later cluster
+    changes more names) or hand-edit three pages (drifts from the generator and can be overwritten by the next
+    regeneration). Either way it is the user's call, and Phase 1 takes neither without it.
+
 ## 15. Where this step's evidence lives
 
 Nothing needed to reproduce a number by hand: `scratch/baseline_4a7fa32.txt` +
@@ -2387,3 +2541,22 @@ because each imports `agent` the store was hashed before and after them with
 §14 item 17's three paid provider calls are evidenced by the module itself: the legs that spent them are now
 guarded by `tests/test_autonomous_native.py:38` (`_no_paid_fallback`), and the 8-9 s vs 1.5-2.0 s tell that found
 them is a `-v` timing line, so the spend is deliberately not reproducible from this tree — the guard is.
+
+**Step 6's second cluster (`tasks`) adds:** `tests/test_tasks_cluster.py` (97 legs, committed), the two
+`docs/reports/` dumps `…-post-merge.json` (`de18ecc`, 83 / 26,886 — the like-for-like "before") and
+`…-post-tasks.json` (74 / 24,890, committed), `scratch/payload_step6_tasks.txt` (the name-by-name −1,996
+attribution for all three scenarios) and `scratch/eval_fixture_tasks.txt` (item 19's fixture census),
+`scratch/sweep_full_tasks.txt` (121 discovered / 119 run / 2,925 tests / 4 red / 0 NO_RESULT, two sandbox hangs
+excluded by name), `scratch/base_*.txt` against `scratch/tasks_*.txt` (the four red modules by test name;
+compare with `grep -E "^(FAIL|ERROR): test_"` or the sandbox's own stderr lines join the list),
+`scratch/prompt_step6_tasks.txt` + `scratch/prompt_step6_tasks_diff.txt` (15,316 bare / 15,794 populated and the
+854-out-818-in line accounting) and **`scratch/prompt_head_de18ecc.txt`**, the `de18ecc` prompt copied out of a
+detached worktree created with `git worktree add --detach C:/Users/USER/kestrel-tasks-base HEAD~1` and removed
+without `--force` afterwards, so the −36 figure needs that same command to re-measure. Because each prompt
+measurement imports `agent`, the memory store was hashed before and after a re-run of the probe with
+`%TEMP%\kestrel_probe\hashstore.py` (`scratch/store_before_step6b.txt`, `scratch/store_after_step6b.txt`):
+**20 files, sizes and hashes identical**. The wiki census `scratch/wiki_task_names.txt` was run against a
+read-only copy of Qoder's `wiki.v1.db` in `%TEMP%\wiki_probe\` (mode `ro`, never the live file) and cross-checked
+through the repowiki MCP, so §14 item 20's three page names are reproducible from either surface without writing
+to the store. Each prompt measurement writes only its own dump file, with `AGENTBOT_MOOD_FILE` pointed at
+`%TEMP%` so a tool-result mood write cannot reach the real store.

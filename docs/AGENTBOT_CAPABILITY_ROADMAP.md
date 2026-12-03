@@ -149,7 +149,7 @@ Suggested groupings, derived from the actual `VALID_TOOLS` set:
 | New tool | Absorbs | Effect class |
 | --- | --- | --- |
 | `system` | `open_app`, `lock_pc`, `sleep_pc`, `shutdown_pc`, `restart_pc`, `set_volume`, `media_control`, `system_status`, `check_battery_health`, `notify`, `beep`, `current_time` | ~~`system_control`~~ mixed → per-action class, as landed: `status`/`battery`/`time` `read_only`, the other nine `system_control`; declared class is the worst (spec §9.9, 2026-12-02) |
-| `desktop` | `list_windows`, `focus_window`, `close_window`, `focus_task`*, `activate_task`*, `window_*` | `system_control` |
+| `desktop` | `list_windows`, `focus_window`, `close_window`, `window_*` | `system_control` |
 | `input_control` | `click_coordinates`, `type_text`, `get_pixel_color`, `uia_click`, `uia_type`, `save_macro`, `play_macro` | `system_control` |
 | `screen` | `read_screen`, `describe_screen`, `analyze_screenshot`, `save_screenshot`, `screenshot_background` | ~~`read_only`~~ **mixed → per-action class**, as landed: `read`/`describe`/`dump_tree` `read_only`, `save` `write`, `analyze`/`screenshot` `system_control` (`bc38aef`, `261347e`) |
 | `files` | `find_files`, `read_file`, `write_file`, `patch_file`, `move_files`, `make_folder`, `find_and_open_folder`, `list_symbols`, `repo_map`, `read_artifact` | mixed → per-action class, as landed: five reads `read_only`, `write`/`patch`/`move`/`mkdir` `write`, `open_folder` `system_control`; declared class is the worst |
@@ -157,7 +157,7 @@ Suggested groupings, derived from the actual `VALID_TOOLS` set:
 | `gmail` | `gmail_unread`, `gmail_read`, `gmail_search` (+ Phase 6's `send`/`reply`/`draft`) | mixed |
 | `telegram` | `send_telegram_message`, `telegram_user_send/delete/edit`, `send_image_telegram`, `search_group_chat`, `grep_group_chat` | mixed |
 | `documents` | `edit_document`, `read_word_doc`, `set_word_language`, `inspect_docx`, `edit_docx_safe`, `office_editor` paths | `write` |
-| `tasks` | `add_task`, `complete_task`, `list_tasks`, `todo`, `set_reminder`, `set_reminder_at`, `list_reminders`, `schedule_task` | `write` |
+| `tasks` | `add_task`, `complete_task`, `focus_task`, `activate_task`, `list_tasks`, `todo`, `set_reminder`, `set_reminder_at`, `list_reminders`, `schedule_task` | ~~`write`~~ **mixed → per-action class, as landed (spec §9.11, 2026-12-03)**: `list`/`reminders` `read_only`, the other eight `write`; declared class is the worst (`write`), timeout 10 s from the slowest predecessor |
 | `memory` | `remember`, `forget`, `rag_search`, `list_brains`, `set_name` | `write` |
 | `media` | `youtube_search`, `play_on_youtube`, `queue_on_ytm`, `close_music_tab`, `stream_media`, `get_video_links`, `musicapp_control`, `video_player` paths | `system_control` |
 | `images` | `generate_image`, `describe_image`, `reply_with_gif`, `send_gif`, `gif_*` | mixed |
@@ -166,7 +166,14 @@ Suggested groupings, derived from the actual `VALID_TOOLS` set:
 
 `chat`, `done`, `request_tool`, `finish`, `show_last_result` stay as-is.
 
-\* `focus_task`/`activate_task` were added in the baseline commit (`8267599`) and are referenced by the wiki page `task-ledger`; check whether they belong to `desktop` (window focus) or `tasks` (ledger) by reading the handler, not the name. **Verify before grouping.**
+\* **Ruled 2026-12-03 by reading the handlers, as this table required.** `focus_task` (`agent.py:1195`) and
+`activate_task` (`:1209`) resolve a title with `_task_id_by_title` and mutate the Task Master ledger under
+`ledger._lock`; neither reaches a window or `os_control`, so they are `tasks` actions and the `desktop` row no
+longer lists them. Their difference survives: `TaskLedger.focus_task` (`task_ledger.py:173`) only commits a new
+focused id and leaves status alone, while `activate_task` (`:180`) refuses anything not `planned` and moves it to
+`active`, demoting the previously active task. Pinned by
+`tests/test_tasks_cluster.py::test_focus_and_activate_are_ledger_tools_not_window_tools`. The published wiki's
+`Task Ledger System` page does still teach all five ledger spellings, which is spec §14 item 20's open decision.
 
 ### 4.2 Build steps
 
@@ -187,15 +194,27 @@ Suggested groupings, derived from the actual `VALID_TOOLS` set:
    is *not* finished: **16,443 chars still separate the tree
    from ≤17,857**, and what is left is parameter blocks and per-tool schemas, not adjectives. The §3.2 re-run
    for this slice is still owed.
-3. For each cluster: write the domain tool as a thin dispatcher over the **existing handlers** — do not move handler bodies. Registration stays in the per-tool `ToolSpec(` sites (31 at the baseline, **27** after `files`, **25** after `system`: five of the ten `files` names were registered, five were advertised without a schema, and three of the twelve `system` names were registered, nine advertised without a schema; each cluster adds one). **Three clusters landed this way:** `screen` (spec §9.3, `bc38aef` + `261347e`), `files` (spec §9.7, 2026-12-02): ten actions, ten `ToolSpec` names retired behind eleven `(domain, action)` aliases and replaced by one cluster (net −9 declarations), and `system` (spec §9.9, 2026-12-02): twelve actions, three registered names retired behind thirteen `(domain, action)` aliases — the twelve members plus the pre-existing `get_status` — and replaced by one cluster (net −11 declarations, −2,774 payload chars). No handler body moved in any of the three.
+3. For each cluster: write the domain tool as a thin dispatcher over the **existing handlers** — do not move handler bodies. Registration stays in the per-tool `ToolSpec(` sites (31 at the baseline, **27** after `files`, **25** after `system`: five of the ten `files` names were registered, five were advertised without a schema, and three of the twelve `system` names were registered, nine advertised without a schema; each cluster adds one. Counted the same way on this tree: **25** after `web` — `search_web` was its only registered name — and **21** after `tasks`, whose ten names split five registered / five inline branches — the same −4 sites `files` took). **Five clusters landed this way:** `screen` (spec §9.3, `bc38aef` + `261347e`), `files` (spec §9.7, 2026-12-02): ten actions, ten `ToolSpec` names retired behind eleven `(domain, action)` aliases and replaced by one cluster (net −9 declarations), `system` (spec §9.9, 2026-12-02): twelve actions, three registered names retired behind thirteen `(domain, action)` aliases — the twelve members plus the pre-existing `get_status` — and replaced by one cluster (net −11 declarations, −2,774 payload chars), `web` (spec §9.10, 2026-12-03): eleven actions behind eleven aliases, −2,262 payload chars, and `tasks` (spec §9.11, 2026-12-03): ten actions behind ten aliases, −9 declarations, −1,996 payload chars and — uniquely so far — **−36 static-prompt chars**, because five of its names were single-sentence stubs. No handler body moved in any of the five.
 4. Keep every old name registered as an **alias** (§3.3) that resolves to `(domain, action)` and is marked deprecated in logs.
 5. Update the `AVAILABLE:` prompt text (`agent.py:1186`: *"If a tool is not listed, call request_tool with its name."*) — it already supports the recovery path and needs no change. Confirm the wording still reads correctly with 15 names.
-6. Update `docs/ARCHITECTURE.md`, the tool-systems wiki page, and `README.md:15` (the stale "top 5" claim) in the **same** change. For `system` this step is a no-op on the two prose surfaces: grepping `docs/ARCHITECTURE.md` and `README.md` for all twelve retired names returns **0 matches**. The skill manuals that did name them — `skills/core_tools/SKILL.md` (:250, :261, :553, :604), `skills/play_media/SKILL.md:55`, `skills/stremio/SKILL.md:17` — now spell the cluster (`system[open_app]`, `system(action="open_app", …)`, `system(action="volume")`), and `core_tools` carries the corrected forged-`confirm` contract. The `README.md:15` "top 5" claim from §1.2 is stale for unrelated reasons and stays open for §8 step 9.
+6. Update `docs/ARCHITECTURE.md`, the tool-systems wiki page, and `README.md:15` (the stale "top 5" claim) in the **same** change. For `system` this step is a no-op on the two prose surfaces: grepping `docs/ARCHITECTURE.md` and `README.md` for all twelve retired names returns **0 matches**. The skill manuals that did name them — `skills/core_tools/SKILL.md` (:250, :261, :553, :604), `skills/play_media/SKILL.md:55`, `skills/stremio/SKILL.md:17` — now spell the cluster (`system[open_app]`, `system(action="open_app", …)`, `system(action="volume")`), and `core_tools` carries the corrected forged-`confirm` contract. The `README.md:15` "top 5" claim from §1.2 is stale for unrelated reasons and stays open for §8 step 9. For `tasks` the two repo prose surfaces are a no-op again (0 matches for all ten names), but the published wiki is not: its `Task Ledger System`, `Verification System` and `Core Components` pages teach five retired spellings (spec §9.11, §14 item 20).
 7. Re-run §3.1 and §3.2.
 
 ### 4.3 Gates
 
 - Payload dump shows top-level declarations ≤ 20 and total tool chars **down ≥ 50%** vs §3.1 baseline. Not reachable by collapsing names alone — measured 114 declarations / 35,048 chars at `4a7fa32`, `screen`'s collapse worth 1,156 of the ~17,191 needed (see §4.2 step 2). Re-dumped after the trim slice at **114 / 34,300** (`5018a93`, `docs/reports/tool-payload-2026-12-02.json`): declarations unmoved by a description pass, 16,443 chars still to cut. After `files` (step 4) the same dump reads **105 / 32,268** (default and group chat; 109 / 33,482 for the autonomous loop): ten names retired and one cluster added, **2,032 chars** back, 14,411 short of ≤17,857. After `system` (step 5) it reads **94 / 29,494** (default and group chat; 98 / 30,708 autonomous): twelve names retired and one cluster added, **2,774 chars** back — 3,351 from the retired dozen less the 577 the cluster costs, with zero shared-name size changes — leaving 11,637 short of ≤17,857 and 74 declarations over the ≤20 goal. Name collapse is exhausted as a lever — the three collapses returned 1,156 + 2,032 + 2,774 = **5,962 chars** of the ~17,191 needed, and the remaining mass is per-tool parameter blocks and schemas, not adjectives — so §14 item 12 (coarser advertised schema vs renegotiating ≤17,857) is what moves this gate (spec §9.9). **Ruled 2026-12-02, landed: neither (a) coarser schema nor (b) thinner validation is taken — the advertised payload keeps every constraint the dispatcher enforces, because the model needs the exact schemas to stop hallucinating inputs — and the gate itself moves instead. ≤17,857 is deferred to Phase 2 retrieval, not abandoned; the prompt-size ceiling went 4,100 → 6,100 est tokens (+2,000, four guards) and the full-profile companion 4,500 → 6,500.**
+  Two clusters have landed since that ruling, and the same dump now reads **74 / 24,890** (default and group chat;
+  **78 / 26,104** autonomous, stamped `de18ecc`): `web` at `bc35f49` took it to **84 / 27,243 / 88 / 28,457**
+  (−2,262) and `tasks` took **−1,996** more with nine fewer declarations. Between the two, merging the headless
+  delegation branch moved the tree itself by **−357** (it dropped `delegate_to_qoder`, 442 chars, and grew
+  `delegate_task`, +85), which is why §9.11 compares against a `de18ecc` dump rather than against §9.10's number.
+  Name collapse has now returned 1,156 + 2,032 + 2,774 + 2,262 + 1,996 = **10,220 chars**, and **7,033 chars plus
+  54 declarations** still separate this tree from the ≤17,857 / ≤20 gate — the first figure needs the schema pass
+  §14 item 12 renegotiated for, the second needs the eight remaining clusters. A stale figure in this bullet is
+  corrected here rather than quietly: step 5's working copy measured **94 / 29,494** (98 / 30,708 autonomous) and
+  the committed report of that state, `docs/reports/tool-payload-2026-12-03.json`, carries **94 / 29,505**
+  (98 / 30,719) — §9.10's provenance re-run in a detached `bc35f49` worktree shows the committed file is what that
+  tree really measured, so the 11-char difference sits between the working copy and the commit, not in the dump.
 - Selection accuracy (§3.2) **≥ baseline**. If a cluster *hurts* accuracy (likely candidate: `screen`'s five near-synonyms), split it back out and record why — that is a valid result, not a failure.
 - `python -m pytest tests/ -q` fully green with **no test deleted or weakened**; retarget assertions that name old tools and disclose each retarget. **The one authorized exception, disclosed:** the four prompt-size guards keyed on 4,100 (three on the plan prompt, one on the routed prompt) and the 4,500 full-profile companion were raised to 6,100/6,500 by the user's ruling on 2026-12-02 (spec §14 item 12) to buy room for the remaining collapses. That is a renegotiated target, not an assertion loosened to make a number pass — the tree measured 3,930.5 est, inside the old 4,100, before the raise — and it is reversible: Phase 2 retrieval is where the tight budget comes back. No leg was deleted, and the plan-prompt and routed-prompt guards were each probed with an inflated prompt to prove they still fail.
 - A real GUI smoke: three requests from the eval set executed end-to-end in `agent_gui_qt.py`. **Compile success is not evidence.**
@@ -438,7 +457,9 @@ Ideas in §4-§9.4 were informed by reading the **CC BY-NC 4.0**-licensed *Mark 
 
 **Not verified — check before relying on it:**
 1. Whether the 31 `ToolSpec` count equals the migrated-tool count — `native_tools.py:85` uses `registry.get(name)`, so the registry's own view may differ. Measure via §3.1's dump.
-2. Whether `focus_task`/`activate_task` are window-focus or ledger tools (§4.1).
+2. ~~Whether `focus_task`/`activate_task` are window-focus or ledger tools (§4.1)~~ — **answered 2026-12-03:
+   ledger.** Both handlers (`agent.py:1195`, `:1209`) resolve a title and mutate the Task Master ledger under
+   `ledger._lock` and never reach `os_control`, so they are `tasks` actions (§4.1's footnote, spec §3 and §9.11).
 3. Whether allowlists in `%APPDATA%\AgentBot\config.json` or stored macro files reference tool **names** — if so, §3.3's alias layer must cover them or existing setups break on upgrade.
 4. Whether `evals.py` can drive the turn loop offline (§3.2).
 5. Exact per-turn tool payload (my ~59k-char figure is an upper bound from the 500-char cap × ~119 names, **not a measurement** — §3.1 replaces it).
