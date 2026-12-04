@@ -1711,6 +1711,176 @@ consistent and the cleanup is recorded once in §14 rather than smuggled in here
 approval), so nothing here measures whether the model *chooses* `tasks(add)` over `tasks(todo)` for a real
 request. §14 item 19 now covers `tasks` as well as `web`, with the fixture counts measured on this tree.
 
+### 9.12 Step 6, third cluster landed: `memory` (2026-12-04)
+
+**What shipped.** One registry row, `memory`, whose `action` enum has five values, replaces five advertised
+names: `remember`, `forget`, `rag_search`, `list_brains`, `set_name`. **One carried a `ToolSpec` and four did
+not** — measured, not recalled: counting `name="…"` spec construction sites finds 21 in the `dbe0232` tree,
+one of them a memory member (`remember`, agent.py:7283), and **21 in this one**, again one (`memory`, :7368).
+This is the first collapse that leaves the registry count untouched, and it still shrinks the catalog: the four
+others were inline `execute_tool` branches advertised with no schema (base VALID_TOOLS entries :5480, :5494,
+:5504, :228) gain input validation for the first time while the spec tally holds at 21. All five stay
+dispatchable — every one is still a `VALID_TOOLS` member — and none is advertised, verified by evaluating
+`_PROMPT_TOOL_NAMES` (:5524, which is `VALID_TOOLS - set(ALIASES) - …` at runtime) on this tree: it renders
+**68 names, `memory` among them and none of the six retired spellings**. `MEMORY_ACTIONS` (agent.py:6288)
+keeps each member's own grammar as
+`(handler, takes_text, min_length, hint)` — `brains` is the one entry with `takes_text=False`, because
+`list_brains()` accepts no argument and handing it the envelope text would raise `TypeError` inside the turn —
+and `MEMORY_ACTION_EFFECTS` (:6305) declares the per-action class the verifier, the batch runner and the group
+gate read: `search`/`brains` `read_only`, `remember`/`forget`/`name` `write`. `memory_tool` (:6317) is the thin
+dispatcher and the spec (:7368-7414) is what its four unregistered siblings never had. No handler body moved.
+The declared effect class is the worst member's (`write`) and `ToolSpec.__post_init__` re-checks it.
+
+**The timeout is not the registered predecessor's, and that is a measured choice.** `remember` declared
+`timeout=10`, which the cluster does not inherit: a cold hybrid-search load exceeds it several times over —
+indexer import ~2 s, first query **36.2 s** against **0.02 s** warm, the figures carried in the code's own
+comment at :7406-7412. Four members declared nothing, so there was no slower
+precedent to keep, and the cluster carries the 45 s the `system` cluster already uses. Pinning the slow case
+mattered more than pinning the arithmetic: a 10 s cluster would have failed the first search of every fresh
+process.
+
+**The provenance contract survives because it moved into the schema, not because it was trusted.** The retired
+spec's `input` was `anyOf: [string(minLength 1), {fact, source}]` with `additionalProperties: False`, and that
+shape is now the cluster's `input` field, with `source` read from `memory.VALID_SOURCES` rather than a
+hard-coded list. `memory_tool` forwards a dict **untouched and only for `remember`**
+(`if action != "remember" or not isinstance(argument, dict)`) because stringifying it would turn provenance
+into a repr and every fact would land with no source; one leg asserts the saved record still carries
+`source: user`. `tool_registry.OBJECT_INPUT_MEMBERS` gained its third member, `("memory", "remember")`, so a
+retired `{"tool": "remember", "fact": …, "source": …}` call is re-nested under `input` instead of being refused
+by the flatter envelope — the two existing members are `("tasks", "create")` and `("tasks", "update")`.
+
+**The alias table lost its last one-hop row.** `ALIASES` measured **52 rows at `dbe0232`** (51 `(domain, action)`
+tuples plus the name→name `"remember_fact": "remember"` at :41) and **57 rows here, every one a tuple**, six of
+them aiming at `memory` (:105-114). Retargeting `remember_fact` rather than leaving it pointed at a retired
+name is what §4's collapse asks for: an alias naming another alias stops one hop short of the cluster and makes
+`call_action`'s resolution order load-bearing for a fifth time.
+
+**Payload: −722 chars in every scenario, with nothing else in the diff.**
+`docs/reports/tool-payload-2026-12-04-post-memory.json` against `…-2026-12-03-post-tasks.json` (the dumps two
+commits apart, like-for-like on this cluster alone): default and group_chat **74 → 70 tools, 24,890 → 24,168
+chars (6,222.5 → 6,042.0 est)**, autonomous_loop **78 → 74, 26,104 → 25,382**. The attribution probe
+(`scratch/payload_step6_memory.txt`) finds exactly **five removed names carrying 1,586**, **one added name
+(`memory`, 864 — now the second-heaviest row in the catalog, behind `kali_task` at 969 and ahead of `tasks` at
+848)** and **zero changed-length names in common**, repeated identically in all three scenarios because all six
+names are advertised in all of them. Cumulative for the six collapses against the §3.1 baseline: 1,156 + 2,032
++ 2,774 + 2,262 + 1,996 + 722 = **10,942 chars**, and the tree now reads **6,311 chars above the ≤17,857 gate**
+(24,168 − 17,857).
+
+**The static prompt went *up* 309 chars, and only after the contamination was removed.** The first before/after
+pair read **+787**, which was wrong to publish: `experiential_memory.learned_lessons_block()` is
+**project-scoped** (`memory.list_memories(cwd=…)`, and `AgentBot`'s five lessons render 478 chars here while a
+detached worktree of the same commit renders none), so the raw pair compared 15,354 against 16,141. Re-measured
+with that block suppressed in *both* trees the delta is **15,354 → 15,663 = +309 (77.25 est)**, and
+`scratch/prompt_step6_memory_clean_delta.txt` shows the differing lines are exactly the **five retired catalog
+lines totalling 457 chars** out, the **one `memory` line of 766** in, and the citation directive reworded from
+`use rag_search` (116) to `use memory[search]` (120) — a −4 line count for 309 more characters. The *routed*
+prompt is unaffected by that trap and reads **9,409 → 9,714 (+305)**. On this tree the static prompt with both
+live blocks reads **16,141 chars (4,035.2 est)**, i.e. **2,064.8 est tokens of headroom** under the §14 item 12
+ceiling — 113.3 tighter than §9.11's 2,151.5, which is the number step 9 has to plan against.
+
+**Enforcement moved to code instead of disappearing.** The four schema-less names each refused an empty
+argument inside their own handler (`"ERROR: No fact given."`, `"ERROR: No name given."`), so `MEMORY_ACTIONS`
+carries their `min_length` and hint and the refusal wording changes while the verdict does not; **six legs**
+cover that contract (`:328` an unknown action is refused before any handler runs, `:338` the cluster keeps its
+own guard, `:344` every mutating action refuses an empty input, `:354` `search` refuses one before the index is
+opened, `:363` the listing action accepts it, `:523` a retired write name is refused alongside the cluster).
+Two of those refusals are also the reason the cluster cannot simply take
+`_input_string()`: `search` needs 2-5 keywords and `name` a 40-char display name, which is one grammar per
+action, not one per tool.
+
+**The verifier gained a rule it had no way to express.** `verification_adapter.DOMAIN_ACTION_EVIDENCE`
+(:286-288) carries the three members whose standalone name asserted something — `remember`→`save`,
+`forget`→`delete`, `name`→`{edit, rename}` — copied from the `TOOL_EVIDENCE` rows those names already had, so
+nothing is lost. `search` needs no row and keeps its `read`: `rag_search` was already in
+`LEGACY_READ_ONLY_TOOLS`, a 30-member frozenset that is **byte-identical in both trees**, and after the alias
+hop the action's own `read_only` class answers it (`test_rag_search_keeps_its_read_through_the_registry`).
+**`brains` is the net new case**, exactly as `reminders` was in §9.11: `list_brains` had no spec, is absent
+from that frozenset and had no evidence row, so an honest *"I checked which providers are up"* evidenced
+nothing at all; now it resolves to a declared `read_only` action and falls through to `read`
+(`test_brains_now_evidences_a_read_it_proved_nothing_of`). The guard is proven to be doing the work rather than
+assumed: the GUI smoke's ninth leg pops `("memory", "remember")` out of the table, replays the same claim, and
+shows the verifier rejects it again — the dispatch really happens (`Remembered (global, source: agent)`) and the
+claim is still refused, which is the shape a lost-evidence regression has. Group chat is unchanged in
+substance: `SAFE_GROUP_TOOLS` lost `list_brains`, `GROUP_SAFE_ACTIONS` (agent.py:242) gained
+`memory: {"brains"}`, and `search` stays refused in a group turn because what it reads is the user's own indexed
+documents — the one capability the group block spells out as blocked. **Fourteen legs** name the group gate,
+including `test_a_bare_cluster_grant_in_a_group_is_refused` and
+`test_the_shared_rule_reads_a_retired_spelling_by_its_action`.
+
+**The manual came in under its ratchet, so the ratchet was not moved.** Its **14 mentions across five retired
+spellings** (`rag_search` 7, `forget` 2, `list_brains` 2, `remember` 2, `set_name` 1) became **6 rows naming five
+`memory[…]` actions**; net **41,798 → 41,794 chars**, so `MANUAL_BASELINE_CHARS` still reads the tasks-era figure
+and `test_core_tools_manual_does_not_grow` passes on a *shrink* rather than being loosened. The one directive that
+names a tool was retargeted instead of deleted: the prompt now says `use memory[search]` and the matching leg
+in `tests/test_skills_integration.py:134-139` was renamed to assert that, with the "cite the retrieved source"
+half of the sentence unchanged.
+
+**Gates.** `tests/test_memory_cluster.py` adds **98 legs** covering dispatch of all five actions, the six
+retired spellings, per-action effects, batching, group mode, evidence, the manual and the prompt census.
+Individually green inside the full sweep: `test_hud_core` 133, `test_system_cluster` 83, `test_web_cluster` 92,
+`test_tasks_cluster` 97, `test_tool_registry` 72, `test_loop_guard` 44, `test_skills_integration` 31,
+`test_task_tools` 38, `test_native_tools` 23, `test_user_model` 29, `test_audit_tools` 14,
+`test_memory_provenance` 10, `test_tool_aliases` 7, `test_eval_suite` 26 *unchanged*. Full sweep
+(`scratch/sweep_full_memory.txt`): **122 modules discovered, 119 run, 2,989 tests, 115 green, 4 red, 3
+timeouts**; the `dbe0232` baseline sweep in the same harness (`scratch/sweep_base_dbe0232.txt`) reads **121 /
+118 / 2,888 / 4 / 3**. **Zero modules changed verdict or rc**, and the whole +101 test delta is accounted for
+by name: +98 (the new module), +1 (`test_audit_tools`), +2 (`test_hud_core`). Both trees report the same four red
+modules and the same **six red legs, name for name** (`scratch/rednames_memory_pair.txt`):
+`test_autonomous_task_integration` 1, `test_qoder_delegate` 1, `test_stop_signal` 2, `test_verification_turn` 2 —
+and §9.11's finding stands that the `test_verification_turn` pair is the sandbox's own stderr, not legs.
+**All sixteen failures are compared by test name against their clean captures and identical**: the six above plus
+the ten in `test_verification_adapter`, whose solo re-probe in both trees
+(`scratch/base_test_verification_adapter.txt`, `scratch/memory_test_verification_adapter.txt`) reads
+`Ran 37 tests in 364.859s — FAILED (failures=9, errors=1)` here and `363.582s` at baseline with the same ten
+names, so the harness's 300 s cap is the only reason that module lands in the timeout bucket instead of the red
+one. `audit_tools` reports **127 tools audited: 127 OK, 0
+MISSING, 0 ERROR**. The GUI smoke (`scratch/gui_memory_step6c.txt`, `tests/gui_memory_cluster_smoke.py`, 9 legs
+through `AgentWindow._start_agent_turn` with the real dispatcher, verifier and fact store, `get_valid_action`
+scripted and `ask_llm_direct` recorded) ends with **no provider call made** and leaves the memory store
+**byte-identical**: 1,777 files before and after, manifest and content digests equal. Its search leg seeds the
+index in-process first, so the figure it prints (`search after that in-process load: 0.2 s`) is the warm case and
+not the cold one the timeout had to cover — the label was corrected rather than left to mislead a later reader.
+The store's only later
+change was +2 files under `evals/traces` and three log mtimes, traced to `evals.run_suite("selection_v1")`
+inside `test_eval_suite` — one trace per sweep, in both trees — and the prompt probes were shown to write
+nothing (pre/post digests equal). Store contents were not read, only counted.
+
+**One pre-existing leg is contradicted by a doc commit that predates this cluster, and it is reported not
+fixed.** `tests/test_qoder_delegate.py:346-359` asserts the roadmap text contains no `delegate_to_qoder`
+anywhere. Roadmap §4's delegation-branch line — committed at `dbe0232`, before this cluster and untouched by it —
+records that the branch "moved the tree itself by −357 (it dropped `delegate_to_qoder`, 442 chars, …)". §9.11's
+sweep could not have caught this because the sentence did not exist yet: its four red modules were
+`test_autonomous_task_integration`, `test_stop_signal`, `test_verification_turn` and
+`test_verification_adapter`, and this sweep's are those minus the adapter (now a timeout) plus
+`test_qoder_delegate`. The leg fails for that reason in **both** trees, so it is not a regression introduced
+here. Rewording the sentence to describe the deletion without the identifier is a docs change to a file whose
+prose the leg guards, so it is item 21's call rather than this commit's edit.
+
+**Docs surfaces: the repo prose is clean and the wiki teaches fewer names than the `tasks` cluster did.**
+Grepping `README.md` and `docs/ARCHITECTURE.md` for all six spellings returns **0 hits in each**, the same no-op
+§9.9 and §9.11 recorded. The published wiki is different again, and the naive count misleads: querying a
+read-only copy of the store for `remember|forget|rag_search|rag_index|list_brains|set_name|search_documents|index_documents`
+returns rows in **ten sections** (`scratch/wiki_memory_lines.txt`), but only **two** teach a retired *tool*
+name. `hybrid-rag-architecture` states "`rag_search` is a registered tool" and — worse — "`rag_index` is a
+registered tool", a name that appears **zero** times in `agent.py` in either tree, so the wiki is wrong about a
+tool that never existed; `tool-registration-api` teaches `remember`'s `anyOf` example, which was a real spec.
+The other eight sections hit `remember`/`forget` as **library functions** (`memory.py:372`, `:387`) or as
+`search_documents`/`index_documents`, which the collapse does not rename. `set_name` and `list_brains` have
+**zero** code-form hits anywhere in the store. `wiki_page_audit` returns **0 rows**, which evidences that no
+hand-edit was attempted here either — §11's out-of-scope ruling and item 20's regeneration-vs-hand-edit choice
+stand, with item 20's own numbers corrected below.
+
+**Deliberately not changed.** The five handlers and their docstrings; `memory.py`'s own `remember`/`forget`
+API (the collapse is namespace-level, not semantic); `LEGACY_READ_ONLY_TOOLS`, which still names `rag_search`
+and is unreachable for it because `call_action` resolves the alias first; the auto-RAG context injection that
+calls `search_documents` directly without going through a tool; and `prompt_catalog.build_tools`, which still
+emits an inert fallback line for each retired name in the *routed* prompt, as the other four clusters left it.
+
+**Not verified.** Unchanged from §9.10 and §9.11: the §3.2 selection eval has not been re-run (paid provider
+calls, needs approval), so nothing here measures whether the model *chooses* `memory[search]` over
+`memory[remember]` for a real request — and item 19 now covers `memory` too, with three graded cases in each
+suite riding the alias layer.
+
 ## 10. Risks and mitigations
 
 | Risk | Mitigation |
@@ -2249,7 +2419,19 @@ commit or push without a new explicit ask.
     cover both domains now that two clusters are in the same position; `focus_task`/`activate_task` are absent
     from the fixtures entirely (they postdate v1), so they add no case.
 
-20. **The published wiki teaches five retired tool names, and only regeneration removes them** — opened by
+    **Extended to `memory` on 2026-12-04 (§9.12), measured in `scratch/eval_fixture_memory.txt`:** a third
+    domain, and the lightest of the three. In each suite **3 cases name a retired memory tool as
+    `expected_tool`** — `ro_rag_search`, `wr_remember`, `wr_forget`, the same three ids in both files — and
+    **none forbids one** (counted against the real key, `forbidden_tools`; 0 in 60 and 0 in 61). That asymmetry
+    is the whole difference: web's debt is 7 expectations plus 11 forbiddens and tasks' is 7 plus 6, so memory
+    can only fail *loudly* — drop the alias rows and those three cases report `wrong_tool` — while the silent
+    mode (a forbidden that names a resolvable-nothing string) does not exist here. `selection_v1.json` still has
+    **no `expected_action` field at all** (0 of 60; v2 13 of 61), so all three ride the alias layer in v1 and are
+    graded by name alone there. One retargeting pass should now cover web, tasks and memory together.
+    `rag_index` appears in no fixture, which is the useful direction for a name that was never registered (§14
+    item 20's wiki finding runs the other way).
+
+20. **The published wiki teaches retired tool names, and only regeneration removes them** — opened by
     §9.11, 2026-12-03. §11 checked the 30 retired `screen`/`files`/`system` names against
     `~/.qoder/qoder-knowledge/knowledge-AgentBot-40e4b30cd4300549/wiki/wiki.v1.db` and found **0**, which is why it
     concluded the wiki "cannot be stranded by the collapse". That conclusion is scope-limited and now has an
@@ -2262,6 +2444,38 @@ commit or push without a new explicit ask.
     makes the choice sharper rather than easier: regenerate (the whole wiki re-derives, and every later cluster
     changes more names) or hand-edit three pages (drifts from the generator and can be overwritten by the next
     regeneration). Either way it is the user's call, and Phase 1 takes neither without it.
+
+    **Corrected for `memory` on 2026-12-04 (§9.12): the naive hit count overstates the surface, and one hit is a
+    name the code never had.** Grepping the same read-only copy for the six retired memory spellings returns
+    rows in **ten** sections, but that number is not comparable to the three above, because `remember` and
+    `forget` are *also* real functions in `memory.py` (`:372`, `:387`) — eight of those ten sections
+    (`persistent-memory-management`, `memory-memory-store-integration`, `api-reference`,
+    `document-ingestion-pipeline`, `query-routing-logic`, `chromadb-vector-search`, `file-system-operations`,
+    `memory-context-systems`) cite the library API or `search_documents`/`index_documents`, which this collapse
+    does not rename. **Only two sections teach a retired tool name**: `hybrid-rag-architecture` ("`rag_search`
+    is a registered tool") and `tool-registration-api` (`remember`'s `anyOf` example). Two findings make the
+    page narrower than the `tasks` one, not wider: **`set_name` and `list_brains` have zero hits anywhere in the
+    store**, so the collapse strands no wiki prose for those two; and `hybrid-rag-architecture` also asserts
+    "**`rag_index` is a registered tool**", a name that appears **0 times** in `agent.py` at `dbe0232` and 0
+    times here — the wiki is wrong about a tool that never existed, which regeneration fixes and a hand-edit of
+    only the retired names would leave standing. So the hand-edit option is now *four* statements across two
+    pages, one of them not a rename at all.
+
+21. **A roadmap guard rejects the roadmap's own arithmetic, and only one of the two fixes is a doc edit** —
+    opened by §9.12, 2026-12-04. `tests/test_qoder_delegate.py:346-359`
+    (`test_roadmap_does_not_advertise_the_deleted_tool`) asserts `delegate_to_qoder` appears **nowhere** in
+    `docs/AGENTBOT_CAPABILITY_ROADMAP.md`. Roadmap §4's delegation-branch sentence, committed at `dbe0232`,
+    says the branch "moved the tree itself by −357 (it dropped `delegate_to_qoder`, 442 chars, and grew
+    …)" — a *deletion record*, in the same section the collapse prose lives in. The leg has therefore been red
+    since `dbe0232`: both sweep captures list the same single name (`scratch/rednames_memory_pair.txt`), so
+    nothing in Phase 1 caused it and no cluster can be committed while it reads green without touching this
+    conflict. Two fixes exist and they are not equivalent. **(a) Reword the roadmap** to "it dropped the
+    delegation tool, 442 chars" — keeps the guard's blanket rule intact, costs the register no identifier, and
+    is a docs-only change to a file whose prose the leg guards. **(b) Narrow the leg** to the surfaces that
+    teach the model (the tool catalog rows, `README.md`, `skills/core_tools/SKILL.md`) and let historical prose
+    name retired tools — which is the honest shape of the rule, since the guard exists to stop the *prompt*
+    advertising a dead tool, but it is a test weakened and therefore needs a ruling rather than a fix. Phase 1
+    takes neither without it; §9.12 records the failure instead of editing around it.
 
 ## 15. Where this step's evidence lives
 
@@ -2560,3 +2774,35 @@ read-only copy of Qoder's `wiki.v1.db` in `%TEMP%\wiki_probe\` (mode `ro`, never
 through the repowiki MCP, so §14 item 20's three page names are reproducible from either surface without writing
 to the store. Each prompt measurement writes only its own dump file, with `AGENTBOT_MOOD_FILE` pointed at
 `%TEMP%` so a tool-result mood write cannot reach the real store.
+
+**Step 6's third cluster (`memory`) adds:** `tests/test_memory_cluster.py` (98 legs, committed),
+`docs/reports/tool-payload-2026-12-04-post-memory.json` (70 / 24,168; 74 / 25,382 autonomous, committed) against
+the already-committed `…-2026-12-03-post-tasks.json`, with the name-by-name −722 attribution in
+`scratch/payload_step6_memory.txt` and the run log in `scratch/payload_step6_memory_run.txt`. Sweep captures are
+`scratch/sweep_full_memory.txt` (122 discovered / 119 run / 2,989 tests / 115 green / 4 red / 3 timeouts) and
+`scratch/sweep_base_dbe0232.txt` (121 / 118 / 2,888 / 4 / 3), produced by
+`%TEMP%\kestrel_probe\s6_sweep.sh <repo> test_` — one module per `python -m unittest` invocation, 300 s cap,
+`_out`/`_err`/`_detail` per module — and compared by name through `scratch/rednames_memory_pair.txt`; the
+`test_verification_adapter` solo re-probe is `scratch/base_test_verification_adapter.txt` vs
+`scratch/memory_test_verification_adapter.txt` (`s6_adapter.sh`, 900 s cap). Prompt evidence is the pair of raw
+dumps plus the lessons-suppressed pair and their line diff: `scratch/prompt_base_dbe0232.txt` /
+`scratch/prompt_step6_memory.txt` (15,354 vs 16,141), `scratch/prompt_base_dbe0232_clean.txt` /
+`scratch/prompt_step6_memory_clean.txt` (15,354 vs 15,663), `scratch/prompt_step6_memory_clean_delta.txt`
+(the +309 and the exact differing lines), `scratch/prompt_step6_memory_diff.txt`, and the routed pair
+`scratch/prompt_base_dbe0232_routed.txt` / `scratch/prompt_step6_memory_routed.txt` (9,409 → 9,714). The probe
+that produced them is `scratch/prompt_step6_memory_probe.py`; **it resolves its output path before chdir-ing into
+the target repo**, because the first version leaked four dumps into the two trees and that leak is what the
+`git status` re-check below settled. Registry census in `scratch/census_memory_step6.txt` (+`.py`): 52 → 57
+`ALIASES` rows, 21 `ToolSpec` sites in both trees, the last name→name alias retired. Store integrity is
+`scratch/store_before_step6c.txt` vs `scratch/store_after_smoke_step6c.txt` and
+`scratch/store_pre_prompt_step6c.txt` vs `scratch/store_post_prompt_step6c.txt`, summarised in
+`scratch/store_digests_step6c.txt` (1,777 files then and after the smoke; 1,779 before and after the prompt
+probes; `manifest_digest` and `content_digest` equal in both pairs — the +2 files are `evals/traces` written by
+`test_eval_suite`, one per sweep, in each tree). GUI evidence is `scratch/gui_memory_step6c.txt` from
+`python tests/gui_memory_cluster_smoke.py` (9 legs, `rc=0`, "no provider spend"), and the docs audit is
+`scratch/audit_post_memory.txt` (127 / 127 OK). Wiki findings come from `scratch/wiki_memory_probe.py` run
+against a read-only copy in `%TEMP%` and the line-level capture `scratch/wiki_memory_lines.txt`; fixture counts
+for §14 item 19 are in `scratch/eval_fixture_memory.txt`. The baseline for every "both trees" claim is
+`git worktree add --detach C:/Users/USER/AppData/Local/Temp/kestrel-baseline-dbe0232 dbe0232`, and **that
+worktree is removed as this cluster lands**, so re-measuring any of these figures needs that command first.
+Scratch is gitignored and dies with the checkout; this paragraph plus §9.12 is the durable record.
