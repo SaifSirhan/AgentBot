@@ -7407,8 +7407,10 @@ def _build_tool_registry():
             effect_class="write",
             # Four members declared nothing and `remember` declared 10 seconds,
             # which a cold search exceeds: importing the indexer takes ~2 s and
-            # the first query measured 36.2 s against 0.02 s warm. The limit has
-            # to cover the ordinary slow case, so it carries the figure the
+            # the first query measured 18.7-19.9 s in four fresh processes
+            # against 0.02 s warm. An earlier revision of this comment cited
+            # 36.2 s, which those four runs cannot reproduce. The limit has to
+            # cover the ordinary slow case, so it carries the figure the
             # `system` cluster already uses.
             timeout=45,
             func=memory_tool,

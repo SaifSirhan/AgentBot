@@ -1732,12 +1732,14 @@ dispatcher and the spec (:7368-7414) is what its four unregistered siblings neve
 The declared effect class is the worst member's (`write`) and `ToolSpec.__post_init__` re-checks it.
 
 **The timeout is not the registered predecessor's, and that is a measured choice.** `remember` declared
-`timeout=10`, which the cluster does not inherit: a cold hybrid-search load exceeds it several times over —
-indexer import ~2 s, first query **36.2 s** against **0.02 s** warm, the figures carried in the code's own
-comment at :7406-7412. Four members declared nothing, so there was no slower
+`timeout=10`, which the cluster does not inherit: a cold search exceeds it twice over — indexer import ~2 s,
+first query **18.66 / 19.44 / 19.53 / 19.89 s** in four fresh processes against **0.02 s** warm, the figures now
+carried in the code's own comment at :7408-7414. The first revision of this section said **36.2 s**; four
+re-runs on 2026-12-04 cannot reproduce it and no cause was found, so the range above replaces it. Four members
+declared nothing, so there was no slower
 precedent to keep, and the cluster carries the 45 s the `system` cluster already uses. Pinning the slow case
 mattered more than pinning the arithmetic: a 10 s cluster would have failed the first search of every fresh
-process.
+process, and the 20 s that `telegram_user_send` declares leaves 0.11 s under the slowest run measured here.
 
 **The provenance contract survives because it moved into the schema, not because it was trusted.** The retired
 spec's `input` was `anyOf: [string(minLength 1), {fact, source}]` with `additionalProperties: False`, and that

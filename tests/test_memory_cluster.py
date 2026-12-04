@@ -14,7 +14,7 @@ each is a place this cluster differs from the four that landed before it:
   block is worthless if the source can no longer be given.
 * The timeout is the one number no predecessor can supply. Four members were
   bare `elif` branches with no declared limit, and `remember` was registered at
-  10 seconds — less than a cold search on the real index measures (36.2 s
+  10 seconds — less than a cold search on the real index measures (18.7-19.9 s
   against 0.02 s warm). A guard that refuses the ordinary case is worse than no
   guard, so the cluster carries 45 seconds, the figure the `system` cluster
   already uses for its slowest act.
@@ -152,10 +152,15 @@ class MemoryRegistrationTests(unittest.TestCase):
 
     def test_the_timeout_covers_a_cold_search_not_just_a_fact_write(self):
         # Measured on the real index: importing rag_tool takes ~2 s, the first
-        # search ~36 s, every search after it ~0.02 s. `remember` declared 10 s,
-        # which the ordinary cold path of its own cluster exceeds, and the four
-        # branch members declared nothing. The limit has to be the slowest thing
-        # the cluster can be asked to do, so it carries 45 s.
+        # search 18.7-19.9 s in four fresh processes, every search after it
+        # ~0.02 s. `remember` declared 10 s, which the ordinary cold path of its
+        # own cluster exceeds, and the four branch members declared nothing. The
+        # limit has to be the slowest thing the cluster can be asked to do, so it
+        # carries 45 s. (A first revision of these comments cited 36.2 s; four
+        # re-runs on 2026-12-04 measured 18.66, 19.44, 19.53 and 19.89 s and
+        # cannot reproduce it. The ceiling is unchanged because both figures
+        # exceed the 10 s the retired member declared and leave less than 0.2 s
+        # under the 20 s the telegram cluster's registered member declares.)
         self.assertEqual(_spec().timeout, 45)
 
     def test_an_unlisted_action_falls_back_to_the_worst_class(self):
