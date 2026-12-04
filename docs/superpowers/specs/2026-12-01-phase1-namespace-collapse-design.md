@@ -1744,10 +1744,14 @@ spec's `input` was `anyOf: [string(minLength 1), {fact, source}]` with `addition
 shape is now the cluster's `input` field, with `source` read from `memory.VALID_SOURCES` rather than a
 hard-coded list. `memory_tool` forwards a dict **untouched and only for `remember`**
 (`if action != "remember" or not isinstance(argument, dict)`) because stringifying it would turn provenance
-into a repr and every fact would land with no source; one leg asserts the saved record still carries
-`source: user`. `tool_registry.OBJECT_INPUT_MEMBERS` gained its third member, `("memory", "remember")`, so a
-retired `{"tool": "remember", "fact": …, "source": …}` call is re-nested under `input` instead of being refused
-by the flatter envelope — the two existing members are `("tasks", "create")` and `("tasks", "update")`.
+into a repr and every fact would land with no source; `test_remember_tool_accepts_a_source_object`
+(`tests/test_memory_provenance.py:98`) sends `source: "web"` through the cluster and reads the stored record back.
+`agent.OBJECT_INPUT_MEMBERS` (:5992) is **new in this cluster** — it appears nowhere in `dbe0232` — and holds
+exactly **one** pair, `("memory", "remember")`, so a retired `{"tool": "remember", "fact": …, "source": …}` call
+is re-nested under `input` instead of being refused by the flatter envelope. Every other retired name needs no
+re-nesting because it passed a string, which is what the table's own comment records; an earlier draft of this
+section claimed the table lived in `tool_registry` and already held two `("tasks", …)` members, and both
+statements are wrong — the tasks cluster shipped without it.
 
 **The alias table lost its last one-hop row.** `ALIASES` measured **52 rows at `dbe0232`** (51 `(domain, action)`
 tuples plus the name→name `"remember_fact": "remember"` at :41) and **57 rows here, every one a tuple**, six of
@@ -1807,13 +1811,24 @@ documents — the one capability the group block spells out as blocked. **Fourte
 including `test_a_bare_cluster_grant_in_a_group_is_refused` and
 `test_the_shared_rule_reads_a_retired_spelling_by_its_action`.
 
-**The manual came in under its ratchet, so the ratchet was not moved.** Its **14 mentions across five retired
-spellings** (`rag_search` 7, `forget` 2, `list_brains` 2, `remember` 2, `set_name` 1) became **6 rows naming five
-`memory[…]` actions**; net **41,798 → 41,794 chars**, so `MANUAL_BASELINE_CHARS` still reads the tasks-era figure
+**The manual came in under its ratchet, so the ratchet was not moved.** Its **15 mentions of the five retired
+spellings across 14 lines** (`rag_search` 7, `remember` 3, `forget` 2, `list_brains` 2, `set_name` 1) became
+**five `memory(action=…)` tool-list rows and five `memory[…]` shorthands**; net **41,798 → 41,794 chars**, so
+`MANUAL_BASELINE_CHARS` still reads the tasks-era figure
 and `test_core_tools_manual_does_not_grow` passes on a *shrink* rather than being loosened. The one directive that
 names a tool was retargeted instead of deleted: the prompt now says `use memory[search]` and the matching leg
 in `tests/test_skills_integration.py:134-139` was renamed to assert that, with the "cite the retrieved source"
 half of the sentence unchanged.
+
+An earlier draft of this paragraph read "14 mentions … 6 rows naming five `memory[…]` actions", which miscounted
+both sides. Counted with `grep -o` on `dbe0232:skills/core_tools/SKILL.md`, the five spellings occur 15 times on 14
+lines: base `:256` names `remember` *and* `forget` on one line, and base `:328`'s `remember` is prose English ("…
+sensitive data to remember"), so 14 mentions on 13 lines actually name a tool. On the HEAD side the tool-list rows
+number **five** (`:576` `remember`, `:579` `forget`, `:580` `search`, `:582` `name`, `:583` `brains`) and the
+bracketed shorthands number five too, on four lines (`:64`, `:235`, `:256` ×2, `:262`); `:170` carries the prose
+`memory(action="search")` and `:788` the JSON `{"tool":"memory","action":"search",…}`. Zero bare retired spellings
+survive: `grep -nEw 'rag_search|list_brains|set_name'` is empty, and of the four `remember`/`forget` hits that
+remain, three sit inside the cluster spellings and `:326` is the same prose sentence the base carried.
 
 **Gates.** `tests/test_memory_cluster.py` adds **98 legs** covering dispatch of all five actions, the six
 retired spellings, per-action effects, batching, group mode, evidence, the manual and the prompt census.
