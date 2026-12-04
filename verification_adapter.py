@@ -283,6 +283,16 @@ DOMAIN_ACTION_EVIDENCE = {
     ("tasks", "remind_at"): TOOL_EVIDENCE["set_reminder_at"],
     ("tasks", "schedule"): TOOL_EVIDENCE["schedule_task"],
     ("tasks", "todo"): TOOL_EVIDENCE["todo"],
+    # The `memory` cluster. Three rows, one per action whose standalone name
+    # carried a verb, so the collapse loses none of them. The two reads need no
+    # row: `search` fell through the legacy read-only list before and falls
+    # through the action table now. `brains` is the change, and it is deliberate:
+    # `list_brains` had no spec and no legacy row, so an honest "I checked which
+    # providers are up" evidenced nothing at all until the cluster declared what
+    # the action does.
+    ("memory", "remember"): TOOL_EVIDENCE["remember"],
+    ("memory", "forget"): TOOL_EVIDENCE["forget"],
+    ("memory", "name"): TOOL_EVIDENCE["set_name"],
 }
 
 

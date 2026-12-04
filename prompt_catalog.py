@@ -67,7 +67,6 @@ DESCRIPTIONS = {
         "Delegate the active persistent task to Qoder with one approval and "
         "bounded monitoring; does not complete the task."),
     "capability_health": "Read-only capability health and safe next actions.",
-    "rag_search": "Search the user's indexed documents by keywords.",
     "files": (
         "Work on files with one action: find or read a path, write "
         "'name|content', patch 'path|||old|||new', "
@@ -118,8 +117,11 @@ DESCRIPTIONS = {
     "gmail_unread": "List unread email.",
     "gmail_read": "Read email by UID.",
     "gmail_search": "Search email by keyword.",
-    "remember": "Save a lasting personal fact with provenance: a fact string or {\"fact\": string, \"source\": \"user\"|\"web\"|\"agent\"}.",
-    "forget": "Remove a lasting personal fact.",
+    "memory": (
+        "Work on personal memory with one action: remember 'the fact' or "
+        '{"fact": str, "source": "user"|"web"|"agent"}, forget \'the exact '
+        "fact text\', search '2-5 keywords' across the user's indexed "
+        "documents, name 'the new display name', brains lists the stores."),
     "generate_image": "Generate an AI image from a prompt.",
     "describe_image": "Describe an image with vision.",
     "scan_file": "Hash and scan a file for malware indicators.",
@@ -168,7 +170,6 @@ EXTRA_KEYWORDS = {
                        "desktop"),
     "play_macro": ("macro", "play", "movie", "film", "episode", "stremio"),
     "save_macro": ("macro", "save", "record"),
-    "rag_search": ("search", "documents", "notes", "files", "rag"),
     "weather": ("weather", "forecast", "temperature"),
     "air_quality": ("aqi", "air", "quality", "pollution"),
     "news": ("news", "headlines", "today"),
@@ -187,8 +188,9 @@ EXTRA_KEYWORDS = {
     "telegram_user_send": ("telegram", "send", "message", "user", "text"),
     "telegram_user_delete": ("telegram", "delete", "remove", "message"),
     "telegram_user_edit": ("telegram", "edit", "message"),
-    "remember": ("remember", "save", "memory", "fact"),
-    "forget": ("forget", "delete", "memory", "fact"),
+    "memory": ("search", "documents", "notes", "files", "rag", "remember",
+               "save", "memory", "fact", "forget", "delete", "list", "brains",
+               "set", "name"),
     "generate_image": ("image", "picture", "generate", "draw", "create"),
     "describe_image": ("image", "picture", "describe", "look"),
     "stream_media": ("youtube", "music", "video", "stream", "play"),

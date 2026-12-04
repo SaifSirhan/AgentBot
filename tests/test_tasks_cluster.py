@@ -255,10 +255,14 @@ class TasksAliasTests(unittest.TestCase):
             self.assertEqual(payload.get("input"), "x", old)
 
     def test_the_alias_table_gains_only_domain_rows(self):
+        # The `memory` collapse retired `remember_fact`, the last row that named
+        # a tool instead of a cluster.
         bare = {name for name, target in tool_registry.ALIASES.items()
                 if isinstance(target, str)}
-        self.assertEqual(bare, {"remember_fact"})
-        self.assertEqual(len(tool_registry.ALIASES), 52)
+        self.assertEqual(bare, set())
+        # 42 through the `web` cluster, plus the ten `tasks` names and the five
+        # new `memory` names.
+        self.assertEqual(len(tool_registry.ALIASES), 57)
 
     def test_an_old_name_runs_the_same_handler_as_the_cluster(self):
         seen = []
@@ -386,15 +390,23 @@ class TasksAliasTests(unittest.TestCase):
                 self.assertEqual(result, f"got:{text}")
 
     def test_the_five_branches_are_no_longer_in_the_dispatcher(self):
-        source = inspect.getsource(agent.execute_tool)
+        # These legs read `agent.execute_tool`, a ten-line wrapper with no
+        # branches at all, so they passed whatever the dispatcher did. The
+        # dispatcher is `_execute_tool_impl`. `chat` is the positive control: the
+        # same needle matches a branch the dispatcher really still owns.
+        source = inspect.getsource(agent._execute_tool_impl)
+        self.assertIn("tool == 'chat'", source)
         for old in WAS_BRANCH:
             with self.subTest(name=old):
                 self.assertNotIn(f"tool == '{old}'", source)
 
     def test_every_replaced_branch_is_gone_from_the_dispatcher(self):
         # A branch left behind is a second path around the cluster's guard, and
-        # it keeps the retired name in the prompt census by accident.
-        source = inspect.getsource(agent.execute_tool)
+        # it keeps the retired name in the prompt census by accident. The call
+        # form is the leftover shape here, so `edit_docx_safe(inp)`, which the
+        # dispatcher really does call, shows the needles match this source.
+        source = inspect.getsource(agent._execute_tool_impl)
+        self.assertIn("edit_docx_safe(inp)", source)
         self.assertNotIn("list_reminders()", source)
         self.assertNotIn("set_reminder_at(inp)", source)
         self.assertNotIn("todo(inp)", source)
@@ -485,7 +497,8 @@ class TasksGroupModeTests(unittest.TestCase):
             self.assertNotIn(old, agent.SAFE_GROUP_TOOLS, old)
 
     def test_the_group_permission_is_declared_per_action(self):
-        self.assertEqual(set(agent.GROUP_SAFE_ACTIONS), {"web", "tasks"})
+        self.assertEqual(set(agent.GROUP_SAFE_ACTIONS),
+                         {"web", "tasks", "memory"})
         self.assertEqual(set(agent.GROUP_SAFE_ACTIONS["tasks"]),
                          set(GROUP_ACTIONS))
 

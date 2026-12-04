@@ -38,7 +38,6 @@ _NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 # while only the domain tool is declared.
 ALIASES = {
     "list_files": ("files", "find"),
-    "remember_fact": "remember",
     # The `screen` cluster (roadmap Phase 1 step 2): each retired name performs
     # exactly one action, so the action travels with the alias.
     "read_screen": ("screen", "read"),
@@ -106,6 +105,17 @@ ALIASES = {
     "schedule_task": ("tasks", "schedule"),
     "todo": ("tasks", "todo"),
     "list_reminders": ("tasks", "reminders"),
+    # The `memory` cluster (roadmap Phase 1 step 6). Only `remember` was ever
+    # registered; the other four names were inline dispatcher branches. Aiming
+    # `remember_fact` at the cluster too retires the last name-to-name row in
+    # this table, which is where spec §4's collapse ends: an alias that named
+    # another retired name would stop one hop short of the cluster.
+    "remember": ("memory", "remember"),
+    "remember_fact": ("memory", "remember"),
+    "forget": ("memory", "forget"),
+    "rag_search": ("memory", "search"),
+    "list_brains": ("memory", "brains"),
+    "set_name": ("memory", "name"),
 }
 
 

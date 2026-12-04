@@ -276,12 +276,18 @@ class BatchModeActionAwareTests(unittest.TestCase):
 
 
 class ResolveAliasTargetTests(unittest.TestCase):
-    def test_a_plain_name_alias_returns_the_input_untouched(self):
-        # `list_files` used to be this case and `get_status` was the last one
-        # left; both are cluster aliases now, so `remember_fact` carries the
-        # shape: a name-to-name alias hands the payload back unmodified.
+    def test_a_retired_name_keeps_a_structured_object_under_input(self):
+        # It used to prove the name-to-name case: `remember_fact` was the last
+        # alias that handed its payload back unmodified, and the untouched path a
+        # plain name still needs is `test_an_unknown_name_passes_through`. The
+        # memory collapse retired that shape, so the row carries the live
+        # contract: the provenance object stays nested under `input` instead of
+        # spreading across the envelope the cluster schema checks.
         self.assertEqual(
-            resolve_alias_target("remember_fact", ""), ("remember", ""))
+            resolve_alias_target("remember_fact",
+                                 {"fact": "x", "source": "web"}),
+            ("memory", {"action": "remember",
+                        "input": {"fact": "x", "source": "web"}}))
 
     def test_an_unknown_name_passes_through(self):
         self.assertEqual(
@@ -310,7 +316,7 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         "screen",
         "weather",
         "news",
-        "remember",
+        "memory",
         "telegram_user_send",
         "uia_click",
         "uia_type",
@@ -465,14 +471,20 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         self.assertEqual(result, "Volume set to 42%.")
 
     def test_remember_schema_accepts_source_and_rejects_unknown_values(self):
-        spec = self.agent.TOOL_REGISTRY.get("remember")
+        # A cluster gives one `input` field to five actions, so the provenance
+        # contract the retired `remember` spec advertised is checked inside the
+        # envelope rather than as the whole payload.
+        spec = self.agent.TOOL_REGISTRY.get("memory")
         self.assertIsNotNone(spec)
-        spec.validate("I like green tea.")
-        spec.validate({"fact": "The sky is green.", "source": "web"})
+        spec.validate({"action": "remember", "input": "I like green tea."})
+        spec.validate({"action": "remember",
+                       "input": {"fact": "The sky is green.", "source": "web"}})
         for value in (
-                {"fact": "x", "source": "twitter"},
-                {"source": "web"},
-                {"fact": "x", "source": "web", "extra": 1}):
+                {"action": "remember",
+                 "input": {"fact": "x", "source": "twitter"}},
+                {"action": "remember", "input": {"source": "web"}},
+                {"action": "remember",
+                 "input": {"fact": "x", "source": "web", "extra": 1}}):
             with self.subTest(value=value):
                 with self.assertRaises(InputValidationError):
                     spec.validate(value)
@@ -879,10 +891,11 @@ class PromptCatalogIntegrationTests(unittest.TestCase):
         # _route_prompt returns only the router catalog and its rule sections;
         # agent.CORE_RULES holds this directive and is appended by
         # _build_plan_prompt, so the assembled static prompt is what to guard.
+        # The directive is unchanged; the memory collapse renamed its carrier.
         self.agent._clear_turn_route()
         self.addCleanup(self.agent._clear_turn_route)
         prompt = self.agent._build_plan_prompt("hello", "")
-        self.assertIn("use rag_search and cite the retrieved source", prompt)
+        self.assertIn("use memory[search] and cite the retrieved source", prompt)
 
 
 if __name__ == "__main__":

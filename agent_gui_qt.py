@@ -5791,11 +5791,12 @@ class AgentWindow(QMainWindow):
     # CONTINUOUS, ERROR — leave it plainly awake.
     _PET_BY_STATE = {"THINKING": "thinking", "SPEAKING": "speaking"}
     # Busy normally means the laptop. These are the agent reading rather than
-    # planning, so they swap the pose to the book. A cluster is one name for
-    # many acts, so its lines are keyed on the resolved (tool, action) instead:
-    # the retired spellings resolve to the same pair, so both still work.
-    _PET_READ_TOOLS = frozenset({"rag_search"})
-    _PET_READ_CALLS = frozenset({("files", "read"), ("web", "summarize")})
+    # planning, so they swap the pose to the book. Every read the agent can do
+    # is now an action inside a cluster, so the lines are keyed on the resolved
+    # (tool, action) pair alone: the retired spellings resolve to the same pair,
+    # which is why a pose keyed on the bare name would lose the book mid-turn.
+    _PET_READ_CALLS = frozenset({
+        ("files", "read"), ("web", "summarize"), ("memory", "search")})
     # Step lines arrive as "Action: <tool>[<action>](<input>) -> Result: ...";
     # the bracket is absent for a non-cluster tool and for a line written
     # before the head carried an action.
@@ -5818,8 +5819,7 @@ class AgentWindow(QMainWindow):
     def _pet_state_for(self, name):
         if name == "THINKING":
             last = self._last_step_call()
-            if (last is not None and (last[0] in self._PET_READ_TOOLS
-                                      or last in self._PET_READ_CALLS)):
+            if last is not None and last in self._PET_READ_CALLS:
                 return "reading"
         return self._PET_BY_STATE.get(name, "idle")
 

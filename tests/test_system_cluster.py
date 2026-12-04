@@ -255,13 +255,16 @@ class SystemAliasTests(unittest.TestCase):
         # collapse a bare name would stop on a retired spelling.
         self.assertEqual(tool_registry.ALIASES["get_status"], ("system", "status"))
 
-    def test_only_one_name_to_name_alias_survives(self):
+    def test_no_name_to_name_alias_survives(self):
+        # `remember_fact` was the last one. The memory collapse aimed it at the
+        # cluster, so a bare name no longer stops on a retired spelling.
         bare = {name for name, target in tool_registry.ALIASES.items()
                 if isinstance(target, str)}
-        self.assertEqual(bare, {"remember_fact"})
+        self.assertEqual(bare, set())
         # Every cluster collapse adds its retired spellings here: 31 through the
-        # `system` cluster, plus the eleven web names and the ten tasks names.
-        self.assertEqual(len(tool_registry.ALIASES), 52)
+        # `system` cluster, plus the eleven web names, the ten tasks names and
+        # the five new memory names (`remember_fact` was already counted).
+        self.assertEqual(len(tool_registry.ALIASES), 57)
 
     def test_an_old_name_runs_the_same_handler_as_the_cluster(self):
         seen = []

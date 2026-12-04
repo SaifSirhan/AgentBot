@@ -1969,6 +1969,28 @@ class PetToolPoseTests(unittest.TestCase):
                 self._report(tool)
                 self.assertEqual(self.pet.pet_state, "reading")
 
+    def test_the_book_pose_keys_on_the_resolved_memory_read(self):
+        # The memory cluster owns the read now, so the pose has to follow the
+        # resolved (tool, action) pair. Both spellings land on the same pair; a
+        # pose keyed on the name the model wrote would drop the book the moment
+        # the retired name stopped being a tool.
+        for tool in ("memory[search]", "rag_search"):
+            with self.subTest(tool=tool):
+                self.window._live_steps = []
+                self._report(tool)
+                self.assertEqual(self.pet.pet_state, "reading")
+
+    def test_a_memory_write_keeps_the_laptop(self):
+        # Only the read borrows the book. Before the collapse the cluster's
+        # write actions were separate names, none of them listed here, so the
+        # pose must not widen just because one name now carries all five acts.
+        for tool in ("memory[remember]", "memory[forget]", "memory[name]",
+                     "memory[brains]"):
+            with self.subTest(tool=tool):
+                self.window._live_steps = []
+                self._report(tool)
+                self.assertEqual(self.pet.pet_state, "thinking")
+
     def test_other_tools_keep_the_laptop(self):
         for tool in ("search_web", "web[fetch]", "web[browse]", "write_file",
                      "patch_file", "open_app", "system_status", "chat",

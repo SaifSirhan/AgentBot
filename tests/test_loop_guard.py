@@ -318,10 +318,12 @@ class GuardIdentityTests(unittest.TestCase):
     def test_a_name_alias_canonicalizes_the_key(self):
         # `list_files` used to be this test's case and `get_status` was the last
         # name-to-name alias; both are cluster aliases now, so `remember_fact`
-        # carries the shape: the key is the tool the name resolves to.
-        self.assertEqual(
-            agent._guard_identity({"tool": "remember_fact", "input": "x"}),
-            ("remember", "x"))
+        # carries the shape: the key is the tool the name resolves to, and the
+        # retired spelling shares it with the cluster spelling it aims at.
+        retired = agent._guard_identity({"tool": "remember_fact", "input": "x"})
+        self.assertEqual(retired, ("memory", {"action": "remember", "input": "x"}))
+        self.assertEqual(retired, agent._guard_identity(
+            {"tool": "memory", "action": "remember", "input": "x"}))
 
     def test_an_object_envelope_payload_carries_its_own_action(self):
         self.assertEqual(

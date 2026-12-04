@@ -47,10 +47,22 @@ class AuditToolTests(unittest.TestCase):
         self.assertIn("not callable", detail)
 
     def test_special_targets_resolve_aliases(self):
+        module = fake_agent({"load_skill": None})
+        module.load_skill_tool = lambda name: "ok"
+        self.assertEqual(
+            audit_tools.audit_tool("load_skill", module), ("OK", ""))
+
+    def test_a_name_reaching_a_cluster_needs_no_special_target(self):
+        # The memory members `remember`, `forget` and `rag_search` each had a row
+        # until their cluster answered them: a row overrides the cluster lookup,
+        # so a stale one reports a wired tool as missing.
         module = fake_agent({"remember": None})
-        module.remember_fact = lambda fact: "ok"
+        module.TOOL_REGISTRY = {
+            "memory": types.SimpleNamespace(func=lambda inp: "ok")}
         self.assertEqual(
             audit_tools.audit_tool("remember", module), ("OK", ""))
+        self.assertEqual(
+            audit_tools.audit_wiring("remember", module), ("OK", ""))
 
     def test_registry_wrapped_implementation_is_valid_wiring(self):
         implementation = lambda: None

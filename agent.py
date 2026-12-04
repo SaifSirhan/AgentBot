@@ -225,7 +225,7 @@ GROUP_MODE = False
 SAFE_GROUP_TOOLS = {
     "chat", "web", "weather", "air_quality", "news",
     "show_last_result",
-    "generate_image", "tasks", "list_brains", "load_skill",
+    "generate_image", "tasks", "memory", "load_skill",
 }
 
 # The actions of a partly-safe cluster a group may call. `web` is one name for
@@ -235,10 +235,14 @@ SAFE_GROUP_TOOLS = {
 # was a single name, `list_reminders`, so only its reminder listing crosses over;
 # `list` is a read too, but `list_tasks` was never in the set, and a group reading
 # out the user's task list is not a permission this collapse gets to grant. A tool
-# with no entry here is allowed whole.
+# with no entry here is allowed whole. `memory` is one name for five acts whose
+# allowlist entry was a single name, `list_brains`, so only its provider listing
+# crosses over; `search` reads too, but it reads the user's own indexed documents,
+# which is the one capability the group block spelled out as blocked.
 GROUP_SAFE_ACTIONS = {
     "web": frozenset({"search", "summarize"}),
     "tasks": frozenset({"reminders"}),
+    "memory": frozenset({"brains"}),
 }
 
 
@@ -1549,10 +1553,11 @@ def _build_plan_prompt(user_request, context, correction=None, native=False):
             f"to read the manual, but you are restricted to the following safe "
             f"tools: {_group_safe_names()}.\n\n"
             "BLOCKED in groups:\n"
-            "- rag_search (the user's personal indexed documents)\n"
+            "- memory[search] (the user's personal indexed documents)\n"
             "- files (any action), run_command\n"
             "- screen (any action), clipboard_read\n"
-            "- remember, forget (personal memory writes)\n"
+            "- memory[remember], memory[forget], memory[name] "
+            "(personal memory writes)\n"
             "- telegram_user_send, telegram_user_delete, telegram_user_edit\n"
             "- describe_image, send_image_telegram\n"
             "- web[browse] and every other web action but search/summarize "
@@ -1740,12 +1745,14 @@ def _guard_identity(action):
     A domain tool bundles several actions, and the payloads of two of them can
     be the same string. Keying the guard on the tool name and raw input alone
     would let `files(read)` and `files(write)` count as each other's repeat,
-    so the resolved action has to travel inside the payload.
+    so the resolved action has to travel inside the payload. It is resolved
+    rather than read from the call, because a retired name carries its action in
+    ALIASES and must still share one identity with the cluster spelling.
     """
-    name, payload = resolve_alias_target(action.get("tool"),
-                                         action.get("input", ""))
+    raw = action.get("tool")
+    name, payload = resolve_alias_target(raw, action.get("input", ""))
     if not isinstance(payload, dict):
-        declared = action.get("action")
+        declared = call_action(raw, action)[1] or action.get("action")
         if isinstance(declared, str) and declared.strip():
             payload = {"action": declared.strip(), "input": payload}
     return name, payload
@@ -5458,7 +5465,7 @@ CORE_RULES = r"""NEVER tell the user a task is Done, Saved, Translated, or Opene
 
 When a user provides an exact absolute file path (e.g., C:\Users\USER\Downloads\Log Intern.docx), you must use that EXACT string in your script. Do not search other folders like Telegram Desktop.
 
-For questions about the user's own documents, notes, or past messages, use rag_search and cite the retrieved source.
+For questions about the user's own documents, notes, or past messages, use memory[search] and cite the retrieved source.
 
 If the user says pause, skip, next, or stop the music, you MUST use system[media] (global media keys), NOT play_on_youtube.
 If the user asks to queue a song, use queue_on_ytm, NOT system[media] or play_on_youtube.
@@ -5507,7 +5514,7 @@ VALID_TOOLS = {
     "skill_manage", "load_skill", "browse_web", "sprite_control",
     "musicapp_control",
     "kali_task", "kali_scope",
-    "screen", "files", "web", "tasks",
+    "screen", "files", "web", "tasks", "memory",
 }
 
 
@@ -5979,19 +5986,30 @@ def _is_screen_read_call(action):
     return call_action(action.get("tool"), action) == ("screen", "read")
 
 
+# The (cluster, action) members whose handler takes a structured object instead
+# of text. Only the memory provenance object is one: every other retired name
+# reaching a cluster passed a string, so its flat call needs no re-nesting.
+OBJECT_INPUT_MEMBERS = frozenset({("memory", "remember")})
+
+
 def _domain_payload(raw_tool, action, inp):
     """The object a cluster validates, from any spelling of the call.
 
     The text protocol puts `action` beside `tool`, the native envelope nests it
     in the object, and a retired name carries it in ALIASES. `call_action`
     checks those with the alias first, so `read_screen` can never be talked into
-    a write by a stray sibling key.
+    a write by a stray sibling key. A retired name whose handler took a
+    structured object carried that object as the whole input, so it is re-nested
+    under `input` here rather than spread across the envelope.
     """
     payload = dict(inp) if isinstance(inp, dict) else {"input": inp}
     resolved = call_action(raw_tool, action)
     declared = resolved[1] or payload.get("action")
     if declared:
         payload["action"] = str(declared).strip()
+    if (isinstance(inp, dict) and "input" not in inp
+            and resolved in OBJECT_INPUT_MEMBERS):
+        return {"action": payload["action"], "input": dict(inp)}
     return payload
 
 
@@ -6253,6 +6271,73 @@ def tasks_tool(inp):
                 f'Example: {{"action": "' + action + '", "input": "' + hint + '"}')
     handler = _live_tool_func(globals()[handler_name])
     return handler(text) if takes_text else handler()
+
+
+def search_documents_tool(query):
+    """The `rag_search` branch's deferred import, kept off module load.
+
+    The cluster's action table resolves handler names out of this module, so the
+    branch's lazily imported symbol needs one name here. Indexing stays where it
+    was: `rag_index` was never an advertised tool, and this cluster does not
+    promote it.
+    """
+    from rag_tool import search_documents
+    return search_documents(query)
+
+
+MEMORY_ACTIONS = {
+    # action: (handler name, whether the handler takes the text, minimum input
+    # length, what the input must hold). The `system` shape, not the `files` one:
+    # `list_brains()` takes no argument, and handing it the envelope text would
+    # raise TypeError inside the turn.
+    #
+    # The four that need an argument already refused an empty one inside their own
+    # handler ("ERROR: No fact given.", "ERROR: No name given."), so moving the
+    # check here keeps the verdict and changes only the wording. `remember` was the
+    # exception: its schema already carried minLength 1.
+    "remember": ("remember_fact", True, 1, "the fact to save"),
+    "forget": ("forget_fact", True, 1, "the exact fact text to remove"),
+    "search": ("search_documents_tool", True, 1, "2-5 keywords"),
+    "name": ("set_name", True, 1, "the new display name"),
+    "brains": ("list_brains", False, 0, ""),
+}
+
+MEMORY_ACTION_EFFECTS = {
+    # Two acts only report what is already stored or currently reachable. The
+    # other three change the fact store or the assistant's identity, and none of
+    # them reaches the machine, so the cluster's worst act is a write.
+    "search": "read_only",
+    "brains": "read_only",
+    "remember": "write",
+    "forget": "write",
+    "name": "write",
+}
+
+
+def memory_tool(inp):
+    """Save, remove, search, or list personal facts, and rename the assistant.
+
+    Input: {"action": one of the memory actions, "input": the argument}. The
+    resolved action picks the handler and keeps its own parsing, so `remember`
+    still accepts the legacy {"fact", "source"} object whole — forwarded
+    untouched, because stringifying it would turn provenance into a repr and
+    every fact would land with no source.
+    """
+    data = inp if isinstance(inp, dict) else {"input": inp}
+    action = str(data.get("action", "")).strip().lower()
+    if action not in MEMORY_ACTIONS:
+        return ("ERROR: unknown memory action %r. Use one of: %s."
+                % (action, ", ".join(sorted(MEMORY_ACTIONS))))
+    handler_name, takes_text, min_length, hint = MEMORY_ACTIONS[action]
+    argument = data.get("input")
+    if action != "remember" or not isinstance(argument, dict):
+        argument = _cluster_input_text(data)
+    if len(str(argument if isinstance(argument, str)
+             else argument.get("fact", "")).strip()) < min_length:
+        return (f"ERROR: memory '{action}' needs {hint} in its input. "
+                f'Example: {{"action": "' + action + '", "input": "' + hint + '"}')
+    handler = _live_tool_func(globals()[handler_name])
+    return handler(argument) if takes_text else handler()
 
 
 def click_coordinates(input_str):
@@ -7280,29 +7365,54 @@ def _build_tool_registry():
             func=capability_health_tool,
         ),
         ToolSpec(
-            name="remember",
+            name="memory",
             description=(
-                "Save a lasting personal fact with provenance."),
+                "Work the personal store with one action: remember = a fact "
+                "string or {\"fact\": str, \"source\": \"user\"|\"web\"|\"agent\"}, "
+                "forget = the exact fact text to remove, search = 2-5 keywords "
+                "over indexed documents, name = rename the assistant (40 chars), "
+                "brains = list available AI providers. Input: {\"action\": one of "
+                "those, \"input\": the argument}."),
             input_schema={
-                "anyOf": [
-                    {"type": "string", "minLength": 1},
-                    {
-                        "type": "object",
-                        "properties": {
-                            "fact": {"type": "string", "minLength": 1},
-                            "source": {
-                                "type": "string",
-                                "enum": ["user", "web", "agent"],
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": sorted(MEMORY_ACTIONS)},
+                    # The string form for every action, plus the object form
+                    # `remember` already advertised. A cluster gives one `input`
+                    # field to five actions, so the provenance contract moves
+                    # here rather than narrowing.
+                    "input": {
+                        "anyOf": [
+                            {"type": "string"},
+                            {
+                                "type": "object",
+                                "properties": {
+                                    "fact": {"type": "string",
+                                             "minLength": 1},
+                                    "source": {
+                                        "type": "string",
+                                        "enum": sorted(memory.VALID_SOURCES),
+                                    },
+                                },
+                                "required": ["fact", "source"],
+                                "additionalProperties": False,
                             },
-                        },
-                        "required": ["fact", "source"],
-                        "additionalProperties": False,
+                        ],
                     },
-                ],
+                },
+                "required": ["action"],
+                "additionalProperties": False,
             },
             effect_class="write",
-            timeout=10,
-            func=remember_fact,
+            # Four members declared nothing and `remember` declared 10 seconds,
+            # which a cold search exceeds: importing the indexer takes ~2 s and
+            # the first query measured 36.2 s against 0.02 s warm. The limit has
+            # to cover the ordinary slow case, so it carries the figure the
+            # `system` cluster already uses.
+            timeout=45,
+            func=memory_tool,
+            action_effects=dict(MEMORY_ACTION_EFFECTS),
         ),
         ToolSpec(
             name="telegram_user_send",
@@ -7432,7 +7542,7 @@ def _live_tool_func(func):
 # Tools whose input is a structured envelope rather than a "a|b" string.
 OBJECT_INPUT_TOOLS = frozenset({
     "edit_docx_safe", "sprite_control", "musicapp_control", "kali_task",
-    "screen_copilot", "screen", "files", "system", "web", "tasks",
+    "screen_copilot", "screen", "files", "system", "web", "tasks", "memory",
     "delegate_task",
 })
 
@@ -7457,7 +7567,7 @@ def _execute_tool_impl(action):
             return f"ERROR: Invalid input for {tool}. Expected {expected}."
         return _live_tool_func(spec.func)(inp)
 
-    from rag_tool import index_documents, search_documents
+    from rag_tool import index_documents
 
     if inp is None:
         inp = ""
@@ -7529,9 +7639,6 @@ def _execute_tool_impl(action):
     elif tool == 'queue_on_ytm':           return queue_on_ytm(inp)
     elif tool == 'close_music_tab':        return close_music_tab()
     elif tool == 'stream_media':           return stream_media(inp)
-    elif tool == 'list_brains':            return list_brains()
-    elif tool == 'remember':               return remember_fact(inp)
-    elif tool == 'forget':                 return forget_fact(inp)
     elif tool == 'clipboard_read':         return clipboard_read()
     elif tool == 'clipboard_write':        return clipboard_write(inp)
     elif tool == 'watch_system_condition':
@@ -7550,7 +7657,6 @@ def _execute_tool_impl(action):
     elif tool == 'weather':                return weather(inp)
     elif tool == 'air_quality':            return air_quality(inp)
     elif tool == 'news':                   return news(inp)
-    elif tool == 'set_name':               return set_name(inp)
     elif tool == 'send_telegram_message':  return send_telegram_message(inp)
     elif tool == "telegram_user_send":     return telegram_user_send(action.get("input", ""))
     elif tool == "telegram_user_delete":   return telegram_user_delete(action.get("input", ""))
@@ -7560,7 +7666,6 @@ def _execute_tool_impl(action):
     elif tool == 'send_gif':               return send_gif(inp)
     elif tool == 'whitelist':              return whitelist(inp)
     elif tool == 'send_maps_list':         return send_maps_list(inp)
-    elif tool == 'rag_search':             return search_documents(inp)
     elif tool == 'rag_index':              return index_documents(inp)
     elif tool == 'search_group_chat':      return search_group_chat(inp)
     elif tool == 'grep_group_chat':        return grep_group_chat(inp)

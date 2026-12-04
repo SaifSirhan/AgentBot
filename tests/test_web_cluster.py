@@ -202,11 +202,14 @@ class WebAliasTests(unittest.TestCase):
             self.assertEqual(payload.get("input"), "x", old)
 
     def test_the_alias_table_gains_only_domain_rows(self):
+        # The `memory` collapse retired `remember_fact`, the last row that named
+        # a tool instead of a cluster, so every alias carries an action.
         bare = {name for name, target in tool_registry.ALIASES.items()
                 if isinstance(target, str)}
-        self.assertEqual(bare, {"remember_fact"})
-        # 42 through the `web` cluster, plus the ten `tasks` names.
-        self.assertEqual(len(tool_registry.ALIASES), 52)
+        self.assertEqual(bare, set())
+        # 42 through the `web` cluster, plus the ten `tasks` names and the five
+        # new `memory` names (`remember_fact` was already counted).
+        self.assertEqual(len(tool_registry.ALIASES), 57)
 
     def test_an_old_name_runs_the_same_handler_as_the_cluster(self):
         seen = []
@@ -412,9 +415,9 @@ class WebGroupModeTests(unittest.TestCase):
             self.assertNotIn(old, agent.SAFE_GROUP_TOOLS, old)
 
     def test_the_group_permission_is_declared_per_action(self):
-        # `tasks` joined the narrowed set in its own collapse; the web half of the
-        # rule is unchanged.
-        self.assertEqual(set(agent.GROUP_SAFE_ACTIONS), {"web", "tasks"})
+        # `tasks` joined the narrowed set in its own collapse, then `memory` for
+        # its read-only `brains`; the web half of the rule is unchanged.
+        self.assertEqual(set(agent.GROUP_SAFE_ACTIONS), {"web", "tasks", "memory"})
         self.assertEqual(set(agent.GROUP_SAFE_ACTIONS["web"]), set(GROUP_ACTIONS))
 
     def test_search_still_runs_in_a_group_turn(self):

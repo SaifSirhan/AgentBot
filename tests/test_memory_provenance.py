@@ -122,8 +122,10 @@ class MemoryProvenanceTests(unittest.TestCase):
             })
 
         remember.assert_not_called()
+        # The rejection names the tool whose schema rejected the call, which is
+        # the cluster even when the retired spelling made the call.
         self.assertTrue(result.startswith(
-            "ERROR: Invalid input for remember. Expected "), result)
+            "ERROR: Invalid input for memory. Expected "), result)
 
     def test_plan_prompt_carries_the_rule_and_source_labels(self):
         memory.remember("The sky is green.", source="web")

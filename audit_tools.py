@@ -32,7 +32,11 @@ if str(ROOT) not in sys.path:
 
 import tool_registry
 
-# Tools whose implementation is not simply the same-named agent attribute.
+# Tools whose implementation is not simply the same-named agent attribute. A
+# name that reaches a cluster is not listed here: the cluster's own ToolSpec
+# function is reachable by the canonical name, and a row would hide it (the
+# memory members `remember`, `forget` and `rag_search` were listed until the
+# cluster answered them).
 SPECIAL_TARGETS = {
     "chat": ("agent._execute_tool_impl",),
     "done": ("agent._run_agent_turn_impl",),
@@ -43,15 +47,12 @@ SPECIAL_TARGETS = {
         "document_tools.edit_pptx",
         "document_tools.edit_pdf",
     ),
-    "forget": ("agent.forget_fact",),
     "inspect_docx": ("file_tools.inspect_docx",),
     "list_quarantine": ("security_tools.list_quarantine",),
     "load_skill": ("agent.load_skill_tool",),
     "post_to_social": ("typefully_tool.post_to_social",),
     "quarantine_file": ("security_tools.quarantine_file",),
-    "rag_search": ("rag_tool.search_documents",),
     "read_word_doc": ("office_control.read_word_doc",),
-    "remember": ("agent.remember_fact",),
     "run_recipe": ("recipes.run_recipe",),
     "scan_file": ("security_tools.scan_file",),
     "scan_process": ("security_tools.scan_process",),
