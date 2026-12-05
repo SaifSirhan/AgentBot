@@ -10,13 +10,13 @@ Never refuse an Office task just because rung 1 has no matching tool.
 
 ## 1. Native COM / Office tools (first)
 
-- `read_word_doc("C:\path\file.docx")` — every paragraph of text, read-only.
-  It attaches to the running Word or starts a hidden one, then closes the
-  document without saving.
-- `set_word_language("en-US")` — Word's default language for NEW documents.
-  It changes the Normal template, not the text already in an open file.
-- `edit_document("C:\path\file.xlsx|set cell B2 to 1500")` — python-docx,
-  openpyxl, python-pptx and PDF edits; it backs the file up first.
+- `documents(action="read", input="C:\path\file.docx")` — every paragraph of
+  text, read-only. It attaches to the running Word or starts a hidden one,
+  then closes the document without saving.
+- `documents(action="language", input="en-US")` — Word's default language for
+  NEW documents. It changes the Normal template, not the text in an open file.
+- `documents(action="edit", input="C:\path\file.xlsx|set cell B2 to 1500")` —
+  python-docx, openpyxl, python-pptx and PDF edits; it backs the file up first.
 
 Prefer these when they exist: fast, reversible, and they leave the user's
 screen alone.

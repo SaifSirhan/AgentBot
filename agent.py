@@ -1562,7 +1562,7 @@ def _build_plan_prompt(user_request, context, correction=None, native=False):
             "- describe_image\n"
             "- web[browse] and every other web action but search/summarize "
             "(browser control is disabled in groups)\n"
-            "- execute_python, inspect_docx (local code and file access)\n"
+            "- execute_python, documents[inspect] (local code and file access)\n"
             "- click_coordinates, type_text, get_pixel_color, save_macro, play_macro (OS control)\n"
             "- All system tools (volume, media, lock, shutdown)\n\n"
             "If a user asks for any blocked capability, reply briefly: you "
@@ -5573,6 +5573,7 @@ VALID_TOOLS = {
     "musicapp_control",
     "kali_task", "kali_scope",
     "screen", "files", "web", "tasks", "memory", "telegram", "gmail", "media",
+    "documents",
 }
 
 
@@ -6110,11 +6111,13 @@ def _is_screen_read_call(action):
 
 
 # The (cluster, action) members whose handler takes a structured object instead
-# of text. Two are: the memory provenance object and the MusicApp bridge call,
-# whose retired name carried {"action", "params"} as the whole input. Every other
-# retired name reaching a cluster passed a string, so its flat call needs no
-# re-nesting.
-OBJECT_INPUT_MEMBERS = frozenset({("memory", "remember"), ("media", "musicapp")})
+# of text. Three are: the memory provenance object, the MusicApp bridge call,
+# whose retired name carried {"action", "params"} as the whole input, and the
+# locked Word edit, whose retired name carried {"filepath", "action", "data"}.
+# Every other retired name reaching a cluster passed a string, so its flat call
+# needs no re-nesting.
+OBJECT_INPUT_MEMBERS = frozenset({("memory", "remember"), ("media", "musicapp"),
+                                  ("documents", "edit_safe")})
 
 
 def _domain_payload(raw_tool, action, inp):
@@ -6901,6 +6904,122 @@ def edit_docx_safe(input_value):
             "filepath and action must be strings; data must be an object.")
     import office_editor
     return office_editor.safe_edit_docx(filepath, action, data)
+
+
+def edit_document(input_value):
+    """Edit an existing DOCX, XLSX, PPTX or PDF by plain-language instruction.
+
+    The body is the retired `edit_document` dispatcher arm, moved here unchanged:
+    the extension picks the editor and the `filepath|instruction` split stays the
+    contract the model was already given.
+    """
+    parts = (input_value or "").split("|", 1)
+    if len(parts) < 2:
+        return "ERROR: edit_document needs filepath|instruction."
+    filepath, instruction = parts[0].strip(), parts[1].strip()
+    ext = os.path.splitext(filepath)[1].lower()
+    try:
+        import document_tools as dt
+        if ext == ".docx":
+            return dt.edit_docx(filepath, instruction)
+        elif ext in (".xlsx", ".xlsm", ".csv"):
+            return dt.edit_xlsx(filepath, instruction)
+        elif ext == ".pptx":
+            return dt.edit_pptx(filepath, instruction)
+        elif ext == ".pdf":
+            return dt.edit_pdf(filepath, instruction)
+        return f"ERROR: unsupported format '{ext}'."
+    except ImportError as e:
+        return f"ERROR: missing dependency for {ext}: {e}. Run: pip install python-pptx"
+
+
+def read_word_doc(input_value):
+    """Return all text from a Word file through Word's COM API."""
+    import office_control
+    return office_control.read_word_doc(input_value)
+
+
+def inspect_docx(input_value):
+    """Return a JSON map of a .docx: paragraphs, tables, rows, columns."""
+    import file_tools
+    return file_tools.inspect_docx(input_value)
+
+
+def set_word_language(input_value):
+    """Set Word's default language for new documents.
+
+    The blank default is the retired arm's: an empty argument asked for en-US
+    rather than being refused, and a namespace collapse does not get to turn a
+    tolerance into a refusal.
+    """
+    import office_control
+    return office_control.set_word_language((input_value or "").strip() or "en-US")
+
+
+DOCUMENTS_ACTIONS = {
+    # action: (handler name, minimum input length, what the input must hold).
+    # The `files` shape, not the `media` one: every member takes an argument, so
+    # there is no zero-arg arm to carry. The floors on `edit`, `read` and
+    # `inspect` restate the empty-input checks those handlers already ran, stated
+    # where the model can see them; each handler keeps its own message for a
+    # non-empty argument that its editor rejects.
+    #
+    # `language` has no floor because the retired branch defaulted a blank to
+    # "en-US", and `edit_safe` has none because its envelope is validated key by
+    # key by `edit_docx_safe`, which answers with a better message than a length
+    # check can give.
+    "edit": ("edit_document", 1, "a 'filepath|instruction' pair"),
+    # The one member whose input is an object: {"filepath", "action", "data"}.
+    # Listed in `OBJECT_INPUT_MEMBERS` so a retired structured call is re-nested
+    # under `input` instead of flattened into the envelope.
+    "edit_safe": ("edit_docx_safe", 0, "a filepath, action and data object"),
+    "read": ("read_word_doc", 1, "a Word file path"),
+    "inspect": ("inspect_docx", 1, "a .docx file path"),
+    "language": ("set_word_language", 0, "a locale code such as en-US"),
+}
+
+DOCUMENTS_ACTION_EFFECTS = {
+    # Four acts change a file or an application setting, so the cluster's worst
+    # class is `write`. `inspect` is the one act that was already a read the
+    # verifier believed: `inspect_docx` sat in
+    # `verification_adapter.LEGACY_READ_ONLY_TOOLS`, so folding it into a write
+    # class would make a pure structural read demand evidence it never asked for.
+    # `read` keeps `write` for the same parity reason in the other direction: it
+    # was absent from that legacy set before the cluster existed, and it attaches
+    # to a running Word (or starts a hidden one) to get its text, so the collapse
+    # may not buy it an evidence exemption on the way past.
+    "edit": "write",
+    "edit_safe": "write",
+    "read": "write",
+    "inspect": "read_only",
+    "language": "write",
+}
+
+
+def documents_tool(inp):
+    """Edit, read, inspect an Office document, or set Word's default language.
+
+    Input: {"action": one of the documents actions, "input": the argument}. The
+    resolved action picks the handler and keeps its own parsing, so `edit_safe`
+    still accepts its {"filepath", "action", "data"} object whole — stringifying
+    it would hand the editor a repr. Handlers are looked up by name at call time,
+    so a patched `agent.read_word_doc` still answers.
+    """
+    data = inp if isinstance(inp, dict) else {"input": inp}
+    action = str(data.get("action", "")).strip().lower()
+    if action not in DOCUMENTS_ACTIONS:
+        return ("ERROR: unknown documents action %r. Use one of: %s."
+                % (action, ", ".join(sorted(DOCUMENTS_ACTIONS))))
+    handler_name, min_length, hint = DOCUMENTS_ACTIONS[action]
+    argument = data.get("input")
+    if action != "edit_safe" or not isinstance(argument, dict):
+        argument = _cluster_input_text(data)
+    if (not isinstance(argument, dict)
+            and len(str(argument).strip()) < min_length):
+        return (f"ERROR: documents '{action}' needs {hint} in its input. "
+                f'Example: {{"action": "' + action + '", "input": "' + hint + '"}')
+    handler = _live_tool_func(globals()[handler_name])
+    return handler(argument)
 
 
 def _input_string(min_length=0, max_length=None, pattern=None):
@@ -7721,6 +7840,47 @@ def _build_tool_registry():
             action_effects=dict(MEDIA_ACTION_EFFECTS),
         ),
         ToolSpec(
+            name="documents",
+            description=(
+                "Work on a document with one action: edit applies an "
+                "instruction to a .docx, .xlsx, .pptx or .pdf using "
+                "'filepath|instruction', edit_safe makes one locked Word change "
+                "from a {filepath, action, data} object, read returns a Word "
+                "file's text, inspect reports a .docx's structure, language sets "
+                "Word's default locale. Input: {\"action\": one of those, "
+                "\"input\": the argument}."),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": sorted(DOCUMENTS_ACTIONS)},
+                    # Deliberately unconstrained, unlike the `memory` and `media`
+                    # clusters: `remember` and `musicapp_control` already
+                    # advertised their own strict object schemas, so a cluster arm
+                    # that narrowed them changed nothing. `edit_docx_safe` had no
+                    # schema at all and validated its own envelope, answering a
+                    # bad one with {"ok": false, "retryable": false, "error":
+                    # {"code": "INVALID_DATA"}}. A strict arm here would replace
+                    # that typed answer with a dispatcher string for six input
+                    # shapes the handler used to receive, which is a behavior
+                    # change, not a rename. The per-act shapes are in the
+                    # description; the wrapper still enforces each act's floor.
+                    "input": {},
+                },
+                "required": ["action"],
+                "additionalProperties": False,
+            },
+            effect_class="write",
+            # Four of the five members mutate a file; only `inspect` reads, and
+            # it keeps its own class through action_effects. None of the five
+            # declared a limit, so this is the 45-second label the `memory`,
+            # `system`, `telegram` and `gmail` clusters already carry, printed
+            # in the advertised line and enforced by nothing.
+            timeout=45,
+            func=documents_tool,
+            action_effects=dict(DOCUMENTS_ACTION_EFFECTS),
+        ),
+        ToolSpec(
             name="sprite_control",
             description=(
                 "Move the desktop pet: fly to a point or around, pop in or "
@@ -7822,7 +7982,7 @@ def _live_tool_func(func):
 OBJECT_INPUT_TOOLS = frozenset({
     "edit_docx_safe", "sprite_control", "musicapp_control", "kali_task",
     "screen_copilot", "screen", "files", "system", "web", "tasks", "memory",
-    "telegram", "delegate_task", "gmail", "media",
+    "telegram", "delegate_task", "gmail", "media", "documents",
 })
 
 
@@ -7857,35 +8017,6 @@ def _execute_tool_impl(action):
                 f"{type(inp).__name__}.")
 
     if tool == 'chat':                     return f"AI: {inp}"
-    elif tool == 'edit_document':
-        parts = inp.split("|", 1)
-        if len(parts) < 2:
-            return "ERROR: edit_document needs filepath|instruction."
-        filepath, instruction = parts[0].strip(), parts[1].strip()
-        ext = os.path.splitext(filepath)[1].lower()
-        try:
-            import document_tools as dt
-            if ext == ".docx":
-                return dt.edit_docx(filepath, instruction)
-            elif ext in (".xlsx", ".xlsm", ".csv"):
-                return dt.edit_xlsx(filepath, instruction)
-            elif ext == ".pptx":
-                return dt.edit_pptx(filepath, instruction)
-            elif ext == ".pdf":
-                return dt.edit_pdf(filepath, instruction)
-            return f"ERROR: unsupported format '{ext}'."
-        except ImportError as e:
-            return f"ERROR: missing dependency for {ext}: {e}. Run: pip install python-pptx"
-    elif tool == 'edit_docx_safe':         return edit_docx_safe(inp)
-    elif tool == 'read_word_doc':
-        import office_control
-        return office_control.read_word_doc(inp)
-    elif tool == 'inspect_docx':
-        import file_tools
-        return file_tools.inspect_docx(inp)
-    elif tool == 'set_word_language':
-        import office_control
-        return office_control.set_word_language(inp.strip() or "en-US")
     elif tool == 'click_coordinates':      return click_coordinates(inp)
     elif tool == 'type_text':              return type_text(inp)
     elif tool == 'get_pixel_color':        return get_pixel_color(inp)

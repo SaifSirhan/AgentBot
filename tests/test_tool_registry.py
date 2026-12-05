@@ -325,6 +325,7 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         "screen_copilot",
         "sprite_control",
         "media",
+        "documents",
         "kali_task",
         "kali_scope",
         "tasks",

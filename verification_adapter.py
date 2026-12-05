@@ -314,6 +314,16 @@ DOMAIN_ACTION_EVIDENCE = {
     # read the machine can prove, and `get_video_links` drives Selenium to get it.
     ("media", "play"): TOOL_EVIDENCE["play_on_youtube"],
     ("media", "stream"): TOOL_EVIDENCE["stream_media"],
+    # The `documents` cluster. Two rows, carried by identity from the flat table
+    # for the two members that had a verb at all. The other three need no row and
+    # gain none: `inspect` already fell through the legacy read-only list to
+    # `read`, and neither `read` nor `language` was listed anywhere, so an "I read
+    # the file" or "I set the locale" evidenced nothing before and still does.
+    # `read` is the parity trap worth remembering — the act is named for reading
+    # but opens Word through COM, so it keeps the `write` class its standalone
+    # name had rather than buying a read exemption the machine cannot support.
+    ("documents", "edit"): TOOL_EVIDENCE["edit_document"],
+    ("documents", "edit_safe"): TOOL_EVIDENCE["edit_docx_safe"],
 }
 
 
@@ -657,8 +667,19 @@ def _verified_docx(_arguments, result):
         return False
 
 
-def _tool_succeeded(tool, text):
-    if tool == "edit_docx_safe":
+def _edit_safe_call(tool, tool_input=None):
+    """Whether one recorded call performs the locked Word edit.
+
+    Keyed on the resolved pair rather than the name: `edit_docx_safe` is an alias
+    row now, and an arm that read only `tool` would stop matching as soon as the
+    cluster spelling reached it. That silent miss turns `{"ok": false}` back into
+    a plain non-error string, so a refused edit would count as a success.
+    """
+    return call_action(tool, tool_input) == ("documents", "edit_safe")
+
+
+def _tool_succeeded(tool, text, tool_input=None):
+    if _edit_safe_call(tool, tool_input):
         try:
             payload = json.loads(text)
         except (TypeError, ValueError):
@@ -680,8 +701,8 @@ def build_engine(executions: Iterable[tuple[str, object, object]],
         actions = actions | python_actions
         if not actions:
             continue
-        success = _tool_succeeded(tool, text)
-        if tool == "edit_docx_safe":
+        success = _tool_succeeded(tool, text, tool_input)
+        if _edit_safe_call(tool, tool_input):
             verifier = _verified_docx
         elif tool == "execute_python" and python_actions:
             verifier = _verified_python

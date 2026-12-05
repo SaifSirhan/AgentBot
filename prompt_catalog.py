@@ -8,8 +8,7 @@ import prompt_router
 EXCLUDED = {"chat", "done"}
 
 FILE_TOOLS = frozenset({
-    "files", "execute_python", "edit_document", "inspect_docx",
-    "edit_docx_safe", "read_word_doc", "set_word_language", "scan_file",
+    "files", "execute_python", "documents", "scan_file",
     "quarantine_file", "list_quarantine", "watch_folder", "stop_watching",
 })
 
@@ -69,10 +68,11 @@ DESCRIPTIONS = {
         "'name|content', patch 'path|||old|||new', "
         "move 'src|substr1,substr2|dest' (asks before moving), mkdir, "
         "open_folder, symbols, repo_map, artifact."),
-    "edit_document": "Edit DOCX/XLSX/PPTX/PDF by plain-language instruction.",
-    "inspect_docx": "Map a DOCX's paragraphs, tables, cells before editing.",
-    "edit_docx_safe": "Locked, atomic Word edit; use for every .docx change.",
-    "read_word_doc": "Read all text from a Word file (COM).",
+    "documents": (
+        "Work on a document with one action: edit 'filepath|instruction' for a "
+        ".docx, .xlsx, .pptx or .pdf, edit_safe for a locked atomic Word change, "
+        "read for all Word text, inspect to map a .docx before editing, "
+        "language to set Word's default locale."),
     "execute_python": (
         "Run Python in a fresh, network-blocked sandbox; file writes are "
         "limited to approved roots."
@@ -140,10 +140,8 @@ EXTRA_KEYWORDS = {
     "files": ("file", "files", "read", "open", "edit", "write", "save",
               "create", "patch", "change", "find", "search", "move", "rename",
               "folder", "directory", "artifact"),
-    "edit_docx_safe": ("file", "word", "docx", "document", "edit"),
-    "edit_document": ("file", "document", "edit", "docx", "xlsx", "pptx", "pdf"),
-    "inspect_docx": ("docx", "word", "document"),
-    "read_word_doc": ("word", "docx", "document", "read"),
+    "documents": ("file", "word", "docx", "document", "edit",
+                  "xlsx", "pptx", "pdf", "read"),
     "execute_python": ("python", "script", "run", "code", "docker",
                        "terminal", "server"),
     "system": ("system", "status", "battery", "power", "time", "date", "now",

@@ -372,8 +372,11 @@ class AgentRoutingTests(unittest.TestCase):
         self.assertIn(pr.RULES["python"], prompt)
         self.assertNotIn(pr.RULES["stremio"], prompt)
         self.assertIn("- files:", prompt)
-        for name in ("edit_docx_safe", "load_skill"):
+        # Retargeted with the `documents` collapse: the rule group still has to
+        # reach the prompt, and now the retired spelling must not.
+        for name in ("documents", "load_skill"):
             self.assertIn(name, prompt)
+        self.assertNotIn("edit_docx_safe", prompt)
         # The collapse has to reach the prompt, not only the dispatcher: an
         # advertised retired name would keep the model writing ten tool names.
         for retired in ("read_file", "write_file", "patch_file"):

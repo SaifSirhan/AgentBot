@@ -176,9 +176,12 @@ class SkillIntegrationTests(unittest.TestCase):
 
     def test_core_tools_manual_requires_safe_docx_tool(self):
         manual = " ".join(agent.load_skill_tool("core_tools").split())
+        # Retargeted with the `documents` collapse: the rule (a .docx body edit
+        # goes to the locked act, never to a hand-written script) is unchanged,
+        # the spelling it teaches is not.
         self.assertIn(
-            "NEVER write your own python-docx script. ALWAYS use the "
-            "edit_docx_safe tool to make changes to Word documents. It handles "
+            "NEVER write your own python-docx script. ALWAYS use "
+            "documents[edit_safe] to make changes to Word documents. It handles "
             "locks, atomic saves, and validation.", manual)
         self.assertNotIn("You MUST use from docx import Document", manual)
 

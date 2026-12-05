@@ -41,7 +41,8 @@ _PATH_TOOLS = {
 # A cluster records its own name and carries the acting verb inside the payload,
 # so `_PATH_TOOLS` alone cannot see `web[research]`. Only the actions whose
 # retired name was a path tool appear here; the collapse adds no new evidence.
-_PATH_ACTIONS = {("web", "research"), ("files", "write")}
+_PATH_ACTIONS = {("web", "research"), ("files", "write"),
+                 ("documents", "edit"), ("documents", "edit_safe")}
 _PATH_KEYS = {"path", "filepath", "filename", "output", "output_path", "output_file",
               "destination", "dest", "target"}
 _POLICY = """Audit whether the immutable original goal is demonstrably complete.
@@ -155,7 +156,7 @@ def _tool_paths(tool: str, args: dict) -> list[str]:
     if tool == "execute_python":
         code = args.get("code", args.get("input", ""))
         return _python_paths(code) if isinstance(code, str) else []
-    if tool not in _PATH_TOOLS:
+    if tool not in _PATH_TOOLS and call_action(tool, args) not in _PATH_ACTIONS:
         return []
     payload = args.get("input", args)
     if isinstance(payload, str):
@@ -187,7 +188,8 @@ def _successful(record: RecordedAction) -> bool:
     if record.ok is not True or record.tool in CONTROL_TOOLS:
         return False
     text = record.observation
-    if not isinstance(text, str) or not _tool_succeeded(record.tool, text):
+    if not isinstance(text, str) or not _tool_succeeded(
+            record.tool, text, record.arguments):
         return False
     if text.lstrip().lower().startswith(("aborted:", "cancelled:", "canceled:")):
         return False

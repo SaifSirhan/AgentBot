@@ -42,22 +42,13 @@ SPECIAL_TARGETS = {
     "chat": ("agent._execute_tool_impl",),
     "done": ("agent._run_agent_turn_impl",),
     "crawl_managed": ("crawl_managed.crawl_managed",),
-    "edit_document": (
-        "document_tools.edit_docx",
-        "document_tools.edit_xlsx",
-        "document_tools.edit_pptx",
-        "document_tools.edit_pdf",
-    ),
-    "inspect_docx": ("file_tools.inspect_docx",),
     "list_quarantine": ("security_tools.list_quarantine",),
     "load_skill": ("agent.load_skill_tool",),
     "post_to_social": ("typefully_tool.post_to_social",),
     "quarantine_file": ("security_tools.quarantine_file",),
-    "read_word_doc": ("office_control.read_word_doc",),
     "run_recipe": ("recipes.run_recipe",),
     "scan_file": ("security_tools.scan_file",),
     "scan_process": ("security_tools.scan_process",),
-    "set_word_language": ("office_control.set_word_language",),
 }
 
 

@@ -253,11 +253,12 @@ class MemoryAliasTests(unittest.TestCase):
         bare = {name for name, target in tool_registry.ALIASES.items()
                 if isinstance(target, str)}
         self.assertEqual(bare, set())
-        # 57 after this cluster, plus the seven `telegram` names and the seven
-        # `media` names the later collapses retired. The literal is the point: a
+        # 57 after this cluster, plus the three `gmail` names, the seven
+        # `telegram` names and the seven `media` names the later collapses
+        # retired, and the five `documents` names. The literal is the point: a
         # silent extra row would mean a name was aliased that the roadmap never
         # listed.
-        self.assertEqual(len(tool_registry.ALIASES), 74)
+        self.assertEqual(len(tool_registry.ALIASES), 79)
 
     def test_the_last_name_to_name_alias_now_carries_an_action(self):
         name, payload = tool_registry.resolve_alias_target("remember_fact", "x")

@@ -84,12 +84,18 @@ SAMPLE = {
 
 # Counts this cluster must move, and the counts it must not. `media` is the
 # second step-6 cluster that trades a registration for a cluster row rather than
-# adding one, so the declaration census holds at 22.
-DECLARATIONS = 22
+# adding one, so its own delta is zero; the live census below is 23 because the
+# `documents` cluster added one after `media` landed.
+DECLARATIONS = 23
 ALIASES_BEFORE = 67
-ALIASES_AFTER = 74
+# The table keeps growing after this cluster lands: the `documents` collapse adds
+# five more rows, and the leg below reads the live table, so the figure is the
+# current total rather than the number `media` itself stopped at.
+ALIASES_AFTER = 79
 ADVERTISED_BEFORE = 60
-ADVERTISED_AFTER = 54
+# 54 where `media` left it (seven advertised members out, one cluster back), and
+# 50 now: the `documents` collapse took five advertised names out and added one.
+ADVERTISED_AFTER = 50
 
 # The keyword rows exactly as HEAD carried them, transcribed from
 # `git show HEAD:prompt_catalog.py`. The collapse must reproduce this union and
@@ -145,13 +151,15 @@ class MediaRegistryTests(unittest.TestCase):
     def test_the_cluster_is_registered(self):
         self.assertIsNotNone(_spec())
 
-    def test_the_collapse_is_declaration_neutral(self):
-        # `musicapp_control` was the one registered member, so the cluster row
-        # replaces a declaration instead of adding one. Counted by AST walk,
-        # because the payload dumps carry no declaration field.
+    def test_the_declaration_census_matches_the_recorded_total(self):
+        # Measured live, so it is the current census rather than media's own
+        # delta: `musicapp_control` was the one registered member, so the cluster
+        # row replaced a declaration instead of adding one, and the count has only
+        # moved since because `documents` added one. Counted by AST walk, because
+        # the payload dumps carry no declaration field.
         self.assertEqual(_toolspec_sites(), DECLARATIONS)
 
-    def test_the_registry_name_count_is_unchanged(self):
+    def test_the_registry_name_count_matches_the_census(self):
         self.assertEqual(len(agent.TOOL_REGISTRY.names), DECLARATIONS)
         self.assertIn("media", agent.TOOL_REGISTRY.names)
         self.assertNotIn("musicapp_control", agent.TOOL_REGISTRY.names)
@@ -415,8 +423,11 @@ class MediaMusicappObjectTests(unittest.TestCase):
         self.assertEqual(seen, [({"action": "pause"},)])
 
     def test_object_input_members_gained_exactly_one_pair(self):
+        # `media` contributed one pair; the `documents` cluster contributed the
+        # locked Word edit, so the set grows to three without losing either.
         self.assertEqual(set(agent.OBJECT_INPUT_MEMBERS),
-                         {("memory", "remember"), ("media", "musicapp")})
+                         {("memory", "remember"), ("media", "musicapp"),
+                          ("documents", "edit_safe")})
 
     def test_a_string_input_for_the_musicapp_act_is_not_a_dict(self):
         # The handler answers with its own unknown-action error, so the cluster
@@ -713,9 +724,9 @@ class MediaPromptTests(unittest.TestCase):
         for old in RETIRED:
             self.assertNotIn(old, names, old)
 
-    def test_the_static_prompt_advertises_fifty_four_names(self):
-        # 60 measured at bb40d84, minus seven members plus one cluster. All
-        # seven were advertised, so media removes six names net.
+    def test_the_static_prompt_advertises_fifty_names(self):
+        # 60 measured at bb40d84, minus seven members plus one cluster took it to
+        # 54; the `documents` collapse took it to 50 the same way.
         names = [n.strip() for n in agent._PROMPT_TOOL_NAMES.split(",")]
         self.assertEqual(len(names), ADVERTISED_AFTER)
         self.assertIn("media", names)

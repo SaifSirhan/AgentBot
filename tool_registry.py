@@ -146,6 +146,15 @@ ALIASES = {
     "close_music_tab": ("media", "close"),
     "stream_media": ("media", "stream"),
     "musicapp_control": ("media", "musicapp"),
+    # The `documents` cluster (roadmap Phase 1 step 6). All five names were inline
+    # dispatcher branches with no spec, so each gains its first schema, effect
+    # class and batch verdict here. `edit_docx_safe` is the only member whose
+    # input is a structured object rather than text.
+    "edit_document": ("documents", "edit"),
+    "edit_docx_safe": ("documents", "edit_safe"),
+    "read_word_doc": ("documents", "read"),
+    "inspect_docx": ("documents", "inspect"),
+    "set_word_language": ("documents", "language"),
 }
 
 
