@@ -13,8 +13,7 @@ FILE_TOOLS = frozenset({
 })
 
 OS_TOOLS = frozenset({
-    "system", "list_windows", "focus_window",
-    "close_window", "screen", "click_coordinates", "type_text",
+    "system", "desktop", "screen", "click_coordinates", "type_text",
     "get_pixel_color", "uia_click", "uia_type",
     "screen_copilot", "save_macro", "play_macro",
     "clipboard_read", "clipboard_write", "watch_folder",
@@ -84,9 +83,11 @@ DESCRIPTIONS = {
         "'play|pause|next|prev|stop', notify, beep. Input: "
         '{"action": status|battery|time|open_app|lock|sleep|shutdown|restart|'
         'volume|media|notify|beep, "input": the argument}.'),
-    "list_windows": "List open windows.",
-    "focus_window": "Focus a window by partial title.",
-    "close_window": "Close a window by partial title.",
+    "desktop": (
+        "Work on desktop windows with one action: list returns the open window "
+        "titles, focus activates the first window whose title contains the text, "
+        "close shuts that window. Input: {\"action\": one of those, \"input\": "
+        "a window title}."),
     "screen": (
         "Look at the desktop with one action: read or describe the screen, "
         "capture it for a vision answer, save a PNG, hide the GUI and shoot an "

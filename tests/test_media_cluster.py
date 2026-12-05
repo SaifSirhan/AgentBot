@@ -84,18 +84,20 @@ SAMPLE = {
 
 # Counts this cluster must move, and the counts it must not. `media` is the
 # second step-6 cluster that trades a registration for a cluster row rather than
-# adding one, so its own delta is zero; the live census below is 23 because the
-# `documents` cluster added one after `media` landed.
-DECLARATIONS = 23
+# adding one, so its own delta is zero; the live census below is 24 because the
+# `documents` cluster added one after `media` landed and `desktop` added one more.
+DECLARATIONS = 24
 ALIASES_BEFORE = 67
-# The table keeps growing after this cluster lands: the `documents` collapse adds
-# five more rows, and the leg below reads the live table, so the figure is the
-# current total rather than the number `media` itself stopped at.
-ALIASES_AFTER = 79
+# The table keeps growing after this cluster lands: the `documents` collapse added
+# five rows and the `desktop` collapse three more, and the leg below reads the live
+# table, so the figure is the current total rather than the number `media` itself
+# stopped at.
+ALIASES_AFTER = 82
 ADVERTISED_BEFORE = 60
-# 54 where `media` left it (seven advertised members out, one cluster back), and
-# 50 now: the `documents` collapse took five advertised names out and added one.
-ADVERTISED_AFTER = 50
+# 54 where `media` left it (seven advertised members out, one cluster back), 50
+# after `documents`, and 48 now: the `desktop` collapse took three names out and
+# added one.
+ADVERTISED_AFTER = 48
 
 # The keyword rows exactly as HEAD carried them, transcribed from
 # `git show HEAD:prompt_catalog.py`. The collapse must reproduce this union and

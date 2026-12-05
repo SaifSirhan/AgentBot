@@ -264,9 +264,9 @@ class SystemAliasTests(unittest.TestCase):
         # Every cluster collapse adds its retired spellings here: 31 through the
         # `system` cluster, plus the eleven web names, the ten tasks names, the
         # five new memory names (`remember_fact` was already counted), the three
-        # gmail names, the seven telegram names, the seven media names and the
-        # five documents names.
-        self.assertEqual(len(tool_registry.ALIASES), 79)
+        # gmail names, the seven telegram names, the seven media names, the five
+        # documents names and the three desktop names.
+        self.assertEqual(len(tool_registry.ALIASES), 82)
 
     def test_an_old_name_runs_the_same_handler_as_the_cluster(self):
         seen = []

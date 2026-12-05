@@ -155,6 +155,14 @@ ALIASES = {
     "read_word_doc": ("documents", "read"),
     "inspect_docx": ("documents", "inspect"),
     "set_word_language": ("documents", "language"),
+    # The `desktop` cluster (roadmap Phase 1 step 6). All three names were inline
+    # dispatcher branches with no spec, no description of their own in the
+    # registry and no evidence row, so each gains its first schema, effect class
+    # and batch verdict here. Roadmap §4.1 also spelled a `window_*` fourth member;
+    # no such name exists in `VALID_TOOLS`, so the cluster has three.
+    "list_windows": ("desktop", "list"),
+    "focus_window": ("desktop", "focus"),
+    "close_window": ("desktop", "close"),
 }
 
 

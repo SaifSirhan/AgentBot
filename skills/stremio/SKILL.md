@@ -12,8 +12,8 @@ and TV episodes belong here, in Stremio.
 
 ## Checklist
 
-1. **Focus Stremio. Take a screenshot.** Use `list_windows`; if no title
-   contains "Stremio", launch it with
+1. **Focus Stremio. Take a screenshot.** Use `desktop(action="list")`; if no
+   title contains "Stremio", launch it with
    `system(action="open_app", input="Stremio")`. Then call
    `screen({"action": "screenshot", "input": "Stremio"})` to focus the app and
    capture the screen.

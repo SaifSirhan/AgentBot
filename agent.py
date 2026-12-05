@@ -5573,7 +5573,7 @@ VALID_TOOLS = {
     "musicapp_control",
     "kali_task", "kali_scope",
     "screen", "files", "web", "tasks", "memory", "telegram", "gmail", "media",
-    "documents",
+    "documents", "desktop",
 }
 
 
@@ -7161,6 +7161,54 @@ def media_tool(inp):
     return handler(argument) if takes_text else handler()
 
 
+DESKTOP_ACTIONS = {
+    # action: (handler name, whether the handler takes the input, minimum input
+    # length, what the input must hold). The `media` shape: `list_windows()` takes
+    # no argument, so handing it the envelope text would raise TypeError inside the
+    # turn.
+    #
+    # The two floors are the one place this collapse refuses where the branches did
+    # not, and they are a safety fix rather than a rename: pygetwindow filters by
+    # substring, so `getWindowsWithTitle("")` matched all 27 windows on this machine
+    # and both mutation acts took `matches[0]` — a window the user never named.
+    # `list` has no floor because it takes no input at all.
+    "list": ("list_windows", False, 0, ""),
+    "focus": ("focus_window", True, 1, "a window title to switch to"),
+    "close": ("close_window", True, 1, "a window title to close"),
+}
+
+DESKTOP_ACTION_EFFECTS = {
+    # `focus` and `close` change what the desktop shows and `close` can end a
+    # program, which is the class `system[open_app]` and `media[play]` carry.
+    # `list` only enumerates titles. It was in neither `LEGACY_READ_ONLY_TOOLS` nor
+    # a spec before, so this row is the first time anything states it.
+    "list": "read_only",
+    "focus": "system_control",
+    "close": "system_control",
+}
+
+
+def desktop_tool(inp):
+    """List, activate, or close a desktop window.
+
+    Input: {"action": one of the desktop actions, "input": a window title}. The
+    resolved action picks the handler, and the handler is looked up by name at call
+    time, so a patched `agent.focus_window` still answers.
+    """
+    data = inp if isinstance(inp, dict) else {"input": inp}
+    action = str(data.get("action", "")).strip().lower()
+    if action not in DESKTOP_ACTIONS:
+        return ("ERROR: unknown desktop action %r. Use one of: %s."
+                % (action, ", ".join(sorted(DESKTOP_ACTIONS))))
+    handler_name, takes_text, min_length, hint = DESKTOP_ACTIONS[action]
+    argument = _cluster_input_text(data)
+    if len(argument.strip()) < min_length:
+        return (f"ERROR: desktop '{action}' needs {hint} in its input. "
+                f'Example: {{"action": "' + action + '", "input": "' + hint + '"}')
+    handler = _live_tool_func(globals()[handler_name])
+    return handler(argument) if takes_text else handler()
+
+
 # Mirrors the Kali wrapper's caps; the wrapper enforces all three too.
 KALI_MAX_STEPS = 8
 KALI_MAX_STEP_TIMEOUT = 600
@@ -7881,6 +7929,37 @@ def _build_tool_registry():
             action_effects=dict(DOCUMENTS_ACTION_EFFECTS),
         ),
         ToolSpec(
+            name="desktop",
+            description=(
+                "Work on desktop windows with one action: list returns the open "
+                "window titles, focus activates the first window whose title "
+                "contains the text, close shuts that window. Input: "
+                "{\"action\": one of those, \"input\": a window title}."),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": sorted(DESKTOP_ACTIONS)},
+                    # Unconstrained for the same reason `documents` left it open:
+                    # none of the three branches advertised a schema at all, so a
+                    # typed arm would be a new contract rather than the old one
+                    # moved. The per-act shape is in the description, and the
+                    # wrapper enforces each act's floor.
+                    "input": {},
+                },
+                "required": ["action"],
+                "additionalProperties": False,
+            },
+            effect_class="system_control",
+            # `focus` and `close` are the worst members. None of the three
+            # branches declared a limit, so this is the 45-second label the other
+            # clusters carry; it is printed in the advertised line and enforces
+            # nothing.
+            timeout=45,
+            func=desktop_tool,
+            action_effects=dict(DESKTOP_ACTION_EFFECTS),
+        ),
+        ToolSpec(
             name="sprite_control",
             description=(
                 "Move the desktop pet: fly to a point or around, pop in or "
@@ -7982,7 +8061,7 @@ def _live_tool_func(func):
 OBJECT_INPUT_TOOLS = frozenset({
     "edit_docx_safe", "sprite_control", "musicapp_control", "kali_task",
     "screen_copilot", "screen", "files", "system", "web", "tasks", "memory",
-    "telegram", "delegate_task", "gmail", "media", "documents",
+    "telegram", "delegate_task", "gmail", "media", "documents", "desktop",
 })
 
 
@@ -8049,9 +8128,6 @@ def _execute_tool_impl(action):
         if not isinstance(inp, str) or len(parts := inp.split('|', 2)) != 3:
             return "ERROR: watch_system_condition needs condition|target|message."
         return watch_system_condition(*parts)
-    elif tool == 'list_windows':           return list_windows()
-    elif tool == 'focus_window':           return focus_window(inp)
-    elif tool == 'close_window':           return close_window(inp)
     elif tool == 'watch_folder':           return watch_folder(inp)
     elif tool == 'stop_watching':          return stop_watching()
     elif tool == 'send_maps_url':          return send_maps_url(inp)

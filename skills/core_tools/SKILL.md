@@ -244,7 +244,7 @@ B. WHICH TOOL?
      "play X" on YouTube/YouTube Music → media[play].
      pause/skip/next/stop the music → system[media], NEVER media[play].
      queue/add a song → media[queue] (never claim it without a success).
-     "close the YouTube Music tab" → media[close] (never close_window).
+     "close the YouTube Music tab" → media[close] (never desktop[close]).
   8. Previous search result → show_last_result.
   9. General web search / current or external facts → web(action="search").
  10. Google search and open top result → web(action="google_open").
@@ -252,7 +252,7 @@ B. WHICH TOOL?
  12. PC/system action → the most specific matching PC tool.
  13. Screen/clipboard → screen (read / describe / analyze), clipboard_read,
      or clipboard_write.
- 14. Windows → list_windows, focus_window, or close_window.
+ 14. Windows → desktop[list], desktop[focus] or desktop[close].
  15. Reminder → tasks[add], tasks[remind], tasks[remind_at] or tasks[reminders].
  16. Persistent personal fact → memory[remember] or memory[forget], per
      sensitive-data rules.
@@ -400,7 +400,7 @@ MUSIC & MEDIA
       claim the song was queued.
     close: no input — close the music.youtube.com tab in Opera over CDP. Use
       for "close the YouTube Music tab" or "close the previous music tab";
-      never guess a browser tab's window title and never use close_window.
+      never guess a browser tab's window title and never use desktop[close].
   media(action="musicapp") — control the user's MusicAppDesktop app through
     its local, token-protected bridge. Input is a JSON object with an action
     and an optional params object:
@@ -548,9 +548,9 @@ WINDOWS & APPS
     web app.
   web(action="open", input="url or name") — open a URL, or search a name and
     open it.
-  list_windows() — list open windows.
-  focus_window(input) — focus by partial title.
-  close_window(input) — close by partial title.
+  desktop(action="list") — list open windows.
+  desktop(action="focus", input="partial title") — activate it.
+  desktop(action="close", input="partial title") — close it.
 
 TASKS & REMINDERS
   tasks(action="add", input="title up to 200 chars") — a persistent task.

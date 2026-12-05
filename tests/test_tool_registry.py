@@ -326,6 +326,7 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         "sprite_control",
         "media",
         "documents",
+        "desktop",
         "kali_task",
         "kali_scope",
         "tasks",

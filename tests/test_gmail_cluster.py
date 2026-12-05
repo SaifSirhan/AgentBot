@@ -64,9 +64,10 @@ SAMPLE = {
 # row is a new declaration rather than a trade.
 DECLARATIONS_BEFORE = 21
 DECLARATIONS_AFTER = 22
-# The live census, which `documents` raised by one after gmail landed. The
-# one-row delta credited to gmail stays recorded in the pair above.
-DECLARATIONS_NOW = 23
+# The live census, which `documents` raised by one after gmail landed and the
+# `desktop` cluster raised again. The one-row delta credited to gmail stays
+# recorded in the pair above.
+DECLARATIONS_NOW = 24
 
 
 def _call(action, text=None):
@@ -111,7 +112,8 @@ class GmailRegistryTests(unittest.TestCase):
         # The honest difference from `memory` and `telegram`: none of the three
         # gmail names ever held a ToolSpec, so nothing is traded for the cluster
         # row. This is the first step-6 cluster that raises the count, 21 to 22.
-        # The live census is 23 because `documents` raised it again the same way.
+        # The live census is 24 because `documents` and `desktop` each raised it
+        # again the same way.
         self.assertEqual(len(agent.TOOL_REGISTRY), DECLARATIONS_NOW)
         self.assertEqual(_toolspec_sites(), DECLARATIONS_NOW)
         self.assertEqual(DECLARATIONS_AFTER, DECLARATIONS_BEFORE + 1)
@@ -216,8 +218,9 @@ class GmailAliasTests(unittest.TestCase):
 
     def test_the_alias_table_grew_by_exactly_the_collapsed_names(self):
         # 64 after the telegram cluster, plus three, plus the seven `media`
-        # names and the five `documents` names retired by the next collapses.
-        self.assertEqual(len(tool_registry.ALIASES), 79)
+        # names, the five `documents` names and the three `desktop` names retired
+        # by the next collapses.
+        self.assertEqual(len(tool_registry.ALIASES), 82)
 
     def test_no_name_to_name_row_exists(self):
         for name, value in tool_registry.ALIASES.items():
@@ -634,13 +637,15 @@ class GmailPromptTests(unittest.TestCase):
             self.assertNotIn(old, names, old)
 
     def test_the_static_prompt_advertises_fifty_names(self):
-        # 62 measured in the pre-collapse tree at c8ceabc (verified by running
-        # this leg there), minus three members plus one cluster: 60. gmail is the
-        # first step-6 cluster whose members were *advertised* without ever
-        # being registered, so it removes two names net instead of one. The
-        # media collapse then took the count to 54 and `documents` to 50.
+        # The name is the count `documents` last left behind; the chain below is
+        # the current one. 62 measured in the pre-collapse tree at c8ceabc
+        # (verified by running this leg there), minus three members plus one
+        # cluster: 60. gmail is the first step-6 cluster whose members were
+        # *advertised* without ever being registered, so it removes two names net
+        # instead of one. The media collapse then took the count to 54,
+        # `documents` to 50 and `desktop` to 48.
         names = [n.strip() for n in agent._PROMPT_TOOL_NAMES.split(",")]
-        self.assertEqual(len(names), 50)
+        self.assertEqual(len(names), 48)
         self.assertIn("gmail", names)
         for old in RETIRED:
             self.assertNotIn(old, names, old)
