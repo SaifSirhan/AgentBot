@@ -91,7 +91,7 @@ Counts are existing handler names that will become enum values.
 | `files` | 10 | **mixed** |
 | `web` | 11 | `read_only` mostly |
 | `info` | 3 | `read_only` |
-| `gmail` | 3 | **mixed** |
+| `gmail` | 3 | ~~**mixed**~~ → **`read_only` for all three**, as landed 2026-12-05 (§9.14): the library behind the handlers holds only the `gmail.readonly` scope, so no act can write |
 | `telegram` | 7 | **mixed** |
 | `documents` | 5 | `write` |
 | `tasks` | 8 | `write` |
@@ -141,7 +141,8 @@ class ToolSpec:
 5. a tool with no `action_effects` behaves exactly as today.
 
 An action absent from `action_effects` resolves to the declared worst, which is safe but coarse. For the
-six mixed clusters (`system`, `screen`, `files`, `gmail`, `telegram`, `images`) every `enum` member gets
+five mixed clusters (`system`, `screen`, `files`, `telegram`, `images`) — `gmail` stood in this list and landed
+uniformly `read_only`, so it left it (§9.14) — every `enum` member gets
 an explicit entry: 88 of the 118 advertised names have no `ToolSpec` today, so for those the classification
 in §4's table is newly authored here rather than inherited, and a missing entry would quietly cost
 read-only batching without ever failing a test.
@@ -388,9 +389,9 @@ prompts, skill docs, and stored macros rather than live config.
    twelve times over. **Landed 2026-12-02 — see §9.8.**
 5. **`system`** (12 actions).
 6. `web` (+`read_and_summarize`), `tasks`, `memory`, `telegram`, `gmail`, `media`, `documents`,
-   `desktop`, `input_control`, `images`. **`web` landed 2026-12-03 (§9.10) and `tasks` landed the same day
-   (§9.11)** — two clusters down, eight to go: `memory`, `telegram`, `gmail`, `media`, `documents`, `desktop`,
-   `input_control`, `images`.
+   `desktop`, `input_control`, `images`. **`web` landed 2026-12-03 (§9.10), `tasks` the same day (§9.11),
+   `memory` and `telegram` on 2026-12-04 (§9.12, §9.13) and `gmail` on 2026-12-05 (§9.14)** — five of the ten
+   down, five to go: `media`, `documents`, `desktop`, `input_control`, `images`.
 7. **`security_lab`** — collapse the declaration only; the scope check and two-tier approval
    underneath stay byte-identical.
 8. `info`, then `skills` last, with `capability_health`, `execute_python`, `run_command`,
@@ -2195,6 +2196,245 @@ for a real request — and item 19 now covers `telegram` too. No telegram messag
 the smoke stubs the transport boundary and the outbound wrappers, and `GROUP_EXPORT_ROOT` is repointed at a
 temp directory whose restore is asserted at the end.
 
+### 9.14 Step 6, fifth cluster landed: `gmail` (2026-12-05)
+
+**What shipped.** One registry row, `gmail`, whose `action` enum has three values, replaces three advertised
+names: `gmail_unread`, `gmail_read`, `gmail_search`. **None of the three ever carried a `ToolSpec`** — counted by
+an AST walk of `ToolSpec(` call sites, not recalled: **21 at `c8ceabc`, 22 here** (agent.py:7567). The payload dumps
+carry no declaration field —
+their per-scenario tool counts measure *advertised* names — so the census is the AST walk and nothing else. This is
+therefore the **first cluster of step 6 that raises the
+declaration count** and the first whose members were *advertised without ever being registered*: they were
+`VALID_TOOLS` members (`:5499` at baseline) reached by three inline dispatcher branches (`:7743-7745`, now gone)
+with no schema anywhere. All three stay dispatchable — `VALID_TOOLS` still lists them (:5548),
+`tool_registry.ALIASES` carries the three `(gmail, action)` rows (:135-137), and the three wrappers are untouched
+at :4287/:4296/:4302. `GMAIL_ACTIONS` (:4308) keeps each member's grammar as `(handler, takes_text, min_length,
+hint)`; all three take the envelope string, so like `telegram` there is no `takes_text=False` row and no structured
+arm. `GMAIL_ACTION_EFFECTS` (:4323) declares all three `read_only`, which is also the cluster's declared
+`effect_class` and is re-checked by `ToolSpec.__post_init__`. `gmail_action_tool` (:4334) is the thin dispatcher,
+and it resolves its handler **by name** through `_live_tool_func(globals()[handler_name])`, so a patched
+`agent.gmail_search` still answers. No handler body moved, and `gmail_tool.py` is not in this diff at all.
+
+**§4's effect profile for `gmail` is wrong and the code is not.** The inventory row reads `gmail | 3 | **mixed**`.
+Measured, nothing here writes: the library authenticates with
+`https://www.googleapis.com/auth/gmail.readonly` (`gmail_tool.py:34`) and issues only `messages().list()` (:113,
+:193) and `messages().get()` (:123, :160, :203) — no `patch`, `insert`, `modify` or `delete` call exists in the
+file. The "mixed" label describes the docstring's roadmap, not its behaviour: `:32-33` says *"Change to
+`gmail.modify` if you want to mark read / move to trash in the future."* Declaring the cluster anything above
+`read_only` would assert a capability the code cannot perform, and `ToolSpec.__post_init__` would then *raise*,
+because the worst member class is `read_only`. So the deviation is recorded rather than quietly rewritten: both
+§4 surfaces keep `mixed` visible under a strikethrough with `read_only` as landed beside it, and
+`test_the_library_itself_is_limited_to_reads` pins the grep rather than the prose. **§14 item 26**
+carries why the two documents are left disagreeing on purpose: the code is `read_only` today, Phase 6 plans
+`send`/`reply`/`draft`, and adding a write act moves the cluster's class, not just its enum. If `gmail.modify` is
+ever added, that is a new act with a new class, not this cluster re-labelled.
+
+**Three refusals appeared and one tolerance was deliberately not tightened.** No member had enforcement to move,
+because no member had a schema: `read` and `search` refused an empty argument inside themselves
+(`ERROR: gmail_read needs a UID.` at :4298, `ERROR: gmail_search needs a keyword.` at :4304) and `unread` parsed
+its count and clamped anything out of range to its documented default of 5. The cluster gives `read` and `search`
+a declared `min_length` and a hint; **`unread` stays at `min_length: 0` on purpose** — a floor there would turn a
+handler tolerance into a refusal, which a namespace collapse does not get to do (`test_the_cluster_does_not_second
+_guess_a_bad_count`, `test_the_unread_row_carries_no_minimum`). The wrappers' own wording survives unchanged, so
+the manual now says an id while `gmail_read`'s error still says "UID"; that asymmetry is pinned
+(`test_a_retired_read_still_reaches_its_own_error`) rather than smoothed over.
+
+**The alias table grew by exactly the collapsed names, and no member needed re-nesting.** `ALIASES` measured
+**64 at `c8ceabc`** and **67 here**: three additions, zero changes, zero removals, every addition a
+`(gmail, action)` tuple aiming at the cluster. No one-hop name→name row was reintroduced
+(`test_no_name_to_name_row_exists`). `OBJECT_INPUT_MEMBERS` (:6107) still holds exactly **one** pair,
+`("memory", "remember")` — no gmail member ever passed an object, so `input` is a plain string for all three acts
+and the table grows by nothing (`test_no_gmail_member_takes_an_object_input`). `OBJECT_INPUT_TOOLS` grows by the
+cluster alone: 13 → 14 (`"gmail"` at :7715).
+
+**Payload: −254 chars in every scenario, −2 advertised tools, nothing else in the diff.**
+`docs/reports/tool-payload-2026-12-05-post-gmail.json` (this tree, `generated_at 2026-12-05T14:43:38+00:00`)
+against `scratch/payload_step6_gmail_base.json`, the copy of
+`kestrel_head_gmail/docs/reports/tool-payload-2026-12-05.json`
+rendered in the detached worktree twelve seconds later at the same commit. That baseline reproduces §9.13's
+committed **64 / 22,650** and **68 / 23,864** exactly and still lists all three `gmail_*` rows, so the pair is
+like-for-like across clusters — and unlike the prompt, a payload dump has no project-scoped block to drift, so the
+cross-tree capture is sound here: default and group_chat **64 → 62 tools, 22,650 → 22,396 chars** (5,662.5 →
+**5,599.0** est), autonomous_loop **68 → 66, 23,864 → 23,610**. The attribution probe
+(`scratch/payload_step6_telegram.py`, reused for this cluster) finds exactly **three removed names carrying 805
+chars**, **one added name (`gmail`, 551 — the ninth-heaviest row, behind `kali_task` 969, `memory` 864, `tasks` 848,
+`files` 726, `web` 725, `telegram` 621, `sprite_control` 602, `system` 577)** and **zero changed-length names in
+common**, repeated identically in
+all three scenarios. Both dumps stamp `commit: c8ceabc` — the field names the checkout, not the diff, as §9.13
+already established, and the "after" dump ran while the collapse was still uncommitted. Cumulative for the eight
+collapses
+against the §3.1 baseline: 12,460 + 254 = **12,714 chars** returned, and **4,539 chars plus 42 declarations**
+still separate this tree from the ≤17,857 / ≤20 gate.
+
+**The static prompt went up 382 chars, attributed to one line.** Measured with both live blocks suppressed in
+*both* trees, and — because §9.12's project-scoped-lessons trap is still live — measured in *this* checkout rather
+than a detached one: the WIP was snapshotted (`scratch/gmail_wip.patch`, 14,641 B, plus byte-exact copies of the
+ten touched files in `scratch/gmail_backup/`), the ten files were reverted, the baseline prompt was rendered from
+the same path, and the snapshot was restored and re-proven green. **15,808 → 16,190 bare**, and with both live
+blocks **16,286 → 16,668 chars (4,071.5 → 4,167.0 est)** — **+382 either way**, because the live blocks add the
+same 478 chars to both. The line-level diff of the two dumps (`scratch/prompt_step6_gmail_diff.py`, re-checked
+opcode by opcode in `scratch/gmail_prompt_recount.py`) is **one replace region**: **three catalog lines totalling
+109 chars out** (`- gmail_read: Read email by UID.` 33, `- gmail_search: Search email by keyword.` 41,
+`- gmail_unread: List unread email.` 35 — 106 chars of text plus the newline each line carries) against
+**one `gmail` line of 491 chars in** (490 of text plus its newline), so **491 − 109 = 382** closes on the measured
+delta. The only other opcode is the rendered timestamp, whose minute digit changed and whose length did not
+(85 chars both sides), so **no character outside the cluster is in the delta**.
+Headroom under the 6,100 est-token ceiling is now **1,933.0 est** — 119.8 est tighter than §9.13's 2,052.8, and
+the figure step 9 plans against. A cross-session comparison of the same pair looks like **+479** (16,286 here
+against the 15,807-era telegram capture) and is not a cluster delta: only docs landed between `da106ad` and
+`c8ceabc`, so same-session, same-path captures are the only comparable pair.
+`agent._PROMPT_TOOL_NAMES` renders **62 → 60 names**: gmail is the first step-6 cluster that removes **two**
+advertised names net rather than one, for the reason this section opens with — three members advertised, one
+cluster registered.
+
+**The manual grew for the first time in step 6 and landed exactly on its ratchet.** Three retired rows totalling
+**133 chars** come out and two replacement rows totalling **140** go in — each figure counting the newline its row
+carries, the way `read_text` does — so the block costs **+7** and the file reads **41,791 → 41,798**, measured the
+way the guard measures it (`read_text`, universal newlines, *not* `wc -c`, which over-counts this CRLF file):
+`git show` gives 41,798 at `dbe0232`, 41,794 at `fbd95a3`, **41,791 at `c8ceabc`**. `MANUAL_BASELINE_CHARS`
+(`tests/test_skills_integration.py:40`) is `assertLessEqual`, so the leg now passes on **equality with zero
+headroom**, and `test_the_manual_stays_under_its_ratchet` imports that constant rather than restating it. **No
+assertion was touched.** The compression that got there is the disclosure: the `telegram` style §9.13 established
+— one `name(action="…")` row per act — measures **75 to 80 chars per row** on the seven act rows that style has in
+the manual today (75, 75, 75, 78, 78, 79, 80; telegram's eighth `(action=` line is a continuation, and all eight
+come to 620 chars; across all **80** `(action=` rows in the file the mean is 73.1, min 37, max 83). Three gmail
+rows in that shape would cost about **231** against the **133** the retired block occupied — a
+**+98** bill against **7** chars of headroom — so the row names the three action tokens inline on two lines and
+keeps the read-only promise. The next cluster
+starts from a **negative** budget, which is §14 item 24.
+
+**The verifier widened, and this time on every act of the cluster.** The mechanism is read off the code:
+`tool_is_read_only` (:87-104) resolves the alias first and then asks the **registry**, so at `c8ceabc` a gmail
+name had no spec and fell through to `tool in LEGACY_READ_ONLY_TOOLS`; `_actions_for` (:329-338) has no
+`TOOL_EVIDENCE` row and no `DOMAIN_ACTION_EVIDENCE` row for it either — and `verification_adapter.py` contains
+**zero** occurrences of the substring "gmail" in *either* tree (baseline and this one), so no gmail case was
+special-cased in or out; the widening is entirely structural — so it reached `return frozenset()`. Here the alias
+resolves to
+`("gmail", action)`, the spec exists, `effective_effect_class` answers `read_only`, and line 337 returns
+`frozenset({READ_ACTION})`. `scratch/gmail_widen_probe.py` corroborates both halves at runtime, one probe file
+copied byte-identical into both trees so the two outputs are the same measurement
+(`%TEMP%\kestrel_probe\widen_base.txt`, `widen_dirty.txt`, `rc=0` each): every retired spelling and the cluster
+itself print **`-> frozenset()` at `c8ceabc`** against **`-> frozenset({'read'})` here**, and `tool_is_read_only`
+flips `False → True`. The probe carries a **positive control** — `telegram` reads `(True, True)` in *both* trees —
+because this file's first version answered "cluster registered: False" identically in both, which was a broken text
+window over `agent.py` rather than a result, and a census that cannot tell a registered tool from an absent one
+cannot prove a change. The corrected census reads `agent.VALID_TOOLS` membership and the split of
+`agent._PROMPT_TOOL_NAMES` (a joined string; `set()` over it yields characters and silently reports every name
+absent): **baseline** `gmail` `(False, False)` with all three retired names `(True, True)`, `VALID_TOOLS` **128**,
+prompt set **62**, `ALIASES` **64** with no gmail row; **here** `gmail` `(True, True)` with all three retired names
+`(True, False)` — still dispatchable, no longer advertised — `VALID_TOOLS` **129**, prompt set **60**, `ALIASES`
+**67** carrying exactly the three gmail rows. `DOMAIN_ACTION_EVIDENCE` reports **NONE** in both trees. So an honest
+*"I checked your unread mail"* now satisfies a read requirement with no artifact behind it. **No evidence row was
+added** — a row
+would be a second source of truth for the same verdict, and
+`test_no_gmail_row_was_added_to_the_evidence_tables` asserts the gmail slice of `DOMAIN_ACTION_EVIDENCE` is empty.
+Retired spellings answer identically because `call_action` resolves the alias first
+(`test_a_retired_spelling_answers_the_same_verdict`), and a bare `gmail` call with no action key falls to the
+declared worst, which for a uniform cluster is still the read (`test_the_bare_cluster_call_is_still_a_read`). This
+is the third instance of the widening after §9.12's `brains` and §9.13's `search`/`grep`, and the **first where
+every member of the cluster is affected** — the one place this collapse is not behaviour-preserving, on a tool
+whose subject is somebody's mailbox. It is §14 item 25, recorded and not fixed.
+
+**Group chat is a verified no-op on both sides, with one pre-existing gap named.** `SAFE_GROUP_TOOLS` and
+`GROUP_SAFE_ACTIONS` name no gmail spelling in either tree, so the collapse grants nothing and revokes nothing,
+and `agent._group_call_allowed` refuses all three actions under both spellings
+(`test_every_action_is_refused_in_a_group_turn`, `test_a_bare_cluster_grant_in_a_group_is_refused`,
+`test_a_retired_name_grants_nothing_in_a_group`). What the group prompt *says* did not move: the BLOCKED-in-groups
+list (`agent.py:1555-1568`) is **byte-identical in the two trees** and names no gmail tool even though a gmail call
+in a group turn is refused — so the prose under-reports the blocklist in the baseline just as it does here.
+`test_the_group_block_list_does_not_name_gmail` pins that state of affairs so a future fix is a disclosed change
+rather than a silent one, and unlike `telegram` this cluster cannot claim it *improved* the list.
+
+**The timeout is sized from call counts, not from a mailbox.** No member declared one, so nothing was inherited:
+`check_unread` issues one `list` plus one `get` per message, up to twenty (`gmail_tool.py:113-131`), which is why
+the cluster takes the 45 s `memory`, `system` and `telegram` already use rather than the single round trip
+`weather` and `news` are sized for. The comment at :7587-7591 says plainly that sizing it against a live mailbox
+was not done here.
+
+**Gates.** `tests/test_gmail_cluster.py` adds **76 legs** in eleven classes covering registration, the AST
+declaration census, per-action effects, the alias table, dispatch of all three actions and all three retired
+spellings, the unread count path, batching, group refusals, guard identity, evidence, the manual, the prompt
+census and the static docs surfaces. Red-first, before any production line existed: **76 tests, 44 failures and
+46 errors** (`scratch/gmail_red.log`) — 90 red events from 76 methods, because 28 `subTest` blocks report each
+action and each retired name separately. `scratch/gmail_red2.log` is an empty 0-byte re-run shell, kept so the gap
+is traceable rather than tidy. Full sweep of this tree (`%TEMP%\kestrel_probe\sweep_dirty_gmail.log`, one
+subprocess per module, `cap=600`, `discovered=124 running=122`, `test_execute_python` and `test_python_sandbox`
+excluded by name, machine held awake with `prev_execution_state=0x80000000`): **122 modules run, 3,176 tests,
+5 red modules carrying 16 named red legs, `NO_RESULT none`, `IDLE_GAPS none`, one module over 120 s
+(`test_verification_adapter`: 407 s)**. Baseline sweep of `c8ceabc` without the cluster
+(`%TEMP%\kestrel_probe\sweep_base_c8ceabc.log`, detached worktree `C:/Users/USER/kestrel_head_gmail`, same harness
+and same two exclusions): **121 modules run, 3,100 tests, 5 red modules carrying 16 named red legs,
+`NO_RESULT none`, `IDLE_GAPS none`, one module over 120 s (`test_verification_adapter`: 447 s)**. Before the
+baseline ran, one contaminant was removed from that worktree: a copy of `tests/test_gmail_cluster.py` left there
+during the 62-name measurement, quarantined to
+`%TEMP%\kestrel_probe\quarantine_baseline\test_gmail_cluster.copied-from-baseline.py`, so the pair differs by
+**exactly one module** (124 → 123 discovered, 122 → 121 run) and **exactly the 76 tests that one module carries**
+(3,176 − 3,100 = 76, the same 76 legs §9.14 reports as the new suite).
+Compared by failing *test name* rather than by module summary, the two logs are **identical**: 16 legs in each,
+and `comm` in both directions returns the empty set — nothing appeared and nothing disappeared. The 16 are the
+ten `test_verification_adapter` python-receipt legs, the two `test_verification_turn` receipt legs, the two
+`test_stop_signal` legs, `test_real_python_creates_docx_and_host_inspects_its_contents`, and
+`test_roadmap_does_not_advertise_the_deleted_tool`. That last leg deserves its own sentence because it is the only
+one a reader could blame on this cluster: it is red in the **baseline** tree at `c8ceabc`, so it predates gmail
+entirely, and its cause is the earlier docs commit `dbe0232` spelling a retired delegation name in roadmap §4.3 —
+the file edit that removes that spelling is in the second commit of this pair, and `python -m unittest
+tests.test_qoder_delegate` then reports **Ran 22 tests | OK**, measured after the edit rather than asserted. The
+other two §4 gates came in measured too:
+`scratch/audit_post_gmail.txt` **129 tools / 129 OK, 0 MISSING, 0 ERROR**, and `scratch/gui_gmail_step6b.txt` —
+`python tests/gui_gmail_cluster_smoke.py`, **10 legs, `rc=0`, `blocked-claim autonomous fallbacks: 0`**, over
+6 `list` calls, 10 `get` calls and 8 clients built, with the real `check_unread`/`read_email`/`search_emails`
+bodies running against a synthetic API resource and `LOCALAPPDATA` repointed at a throwaway store.
+
+**The smoke nearly spent a real OAuth flow, and what that taught is in the test.** The first attempt
+(`scratch/gui_gmail_step6.txt`) failed with `ERROR: write() argument must be str, not Mock`, and the reason was
+not the Mock: **a stored token JSON with no `expiry` key is treated as expired by google-auth**, so
+`_get_service()` went past `creds.valid`, called `creds.refresh(Request())` — a live HTTPS request — and then
+`InstalledAppFlow.from_client_secrets_file(...).run_local_server()`, which would have **opened a browser against
+the real `credentials.json` that sits gitignored in this repo** (404 B, `.gitignore:6`, untracked, contents never
+read here). A synthetic `token.json` is therefore written into the throwaway store with
+`"expiry": "2999-01-01T00:00:00Z"`, and the two network boundaries are not mocks but tripwires: `_NoRefresh`
+raises `AssertionError("the smoke tried to refresh a token over the network")` from `__init__`, and `_NoOAuth`
+returns a flow whose `run_local_server` raises. The leg that runs first asserts the fail-closed path: an unknown
+action is refused *before* any client is built.
+
+**The published wiki strands nothing here, and that is measured rather than assumed.** §4's step 6 claims the
+collapse "cannot strand the wiki", which the earlier clusters disproved — `tasks` strands five tool names across
+three sections, `memory` two sections, `telegram` two code-form hits (spec §14 item 20). gmail is different, and
+the difference is worth naming precisely: a word-boundary grep of all **56** sections of the `en` partition
+(baseline commit `8267599`, still 55+ commits stale as of this capture) returns **0 occurrences of
+`gmail_unread`, `gmail_read` and `gmail_search`**, and only **two** backticked tokens in the whole store contain
+the substring "gmail" — a prose fragment and `config.memory_path('gmail_token.json')`, neither a tool name. What
+the `gmail-integration` section *does* document is the library: `check_unread`, `read_email`, `search_emails`,
+`_get_service`, `_decode_body`, all of which this cluster leaves in place. So the store never carried gmail's
+advertised tool surface at all, which means two things at once: this collapse stranded no wiki text, **and** the
+wiki still has no record of the `gmail` cluster that now exists. That is not health — it is a page about a module
+rather than a tool surface, on a store the same item 20 says nobody has regenerated in 55 commits. Probe on a
+copy, opened read-only, never the live `-wal`: `%TEMP%\kestrel_probe\wiki_gmail_names.py`,
+`wiki_gmail_tokens.py`, `wiki_gmail_context.py`. `wiki_page_audit` has **0 rows**, so nobody has hand-edited it.
+
+**Deliberately not changed.** The three wrappers and their docstrings, including `gmail_read`'s "needs a UID"
+wording; `gmail_tool.py` itself — its scopes, its `_decode_body` recursion, and its 3,000-char body truncation;
+`LEGACY_READ_ONLY_TOOLS`, which never named a gmail tool and still does not; the `gmail → mail.google.com` entry
+at `agent.py:298`, which is a site map and not a tool; and `prompt_catalog.build_tools`, which still emits an
+inert fallback line for each retired name in the *routed* prompt, as the other four clusters left it.
+
+**Not verified.** Unchanged from §9.10–§9.13: the §3.2 selection eval has not been re-run (paid provider calls,
+needs approval), so nothing here measures whether the model *chooses* `gmail[search]` over `gmail[unread]` for a
+real request. **Item 19 does extend here, and only after a wrong answer was corrected**: this section's first draft
+claimed a grep returned 0 hits, which grepped `evals/` — a directory that holds the runner, not the fixtures. The
+suites live in `evals_suites/`, and measuring them (`scratch/eval_fixture_gmail.txt`) finds **2 cases in each of
+the two suites that name a retired gmail tool** (`ro_gmail_unread` expects `gmail_unread`, `ro_gmail_search`
+expects `gmail_search`), `gmail_read` in no fixture, **0** gmail entries in any `forbidden_tools` list (the single
+forbidden on `ro_gmail_search` is `search_web`, already counted in web's eleven), **0** bare `gmail` mentions, and
+`expected_action` rows at 0/60 in v1 against 13/61 in v2. Those rows still score, because `evals.py:193-204`
+canonicalizes both sides through `tool_registry.call_action` → `_alias_target`, so `gmail_unread` and
+`("gmail", "unread")` are the same answer — which is why `test_eval_suite`'s **26 legs** are unchanged and no
+fixture needed retargeting. The open question item 19 already carries is untouched: nobody has re-run §3.2 to see
+whether the model still *picks* the right action. Two things this cluster specifically leaves open:
+**no live mailbox was touched**, so the 45 s ceiling is arithmetic over `list`+`get` counts rather than a measured
+worst case, and whether the `read_only` widening changes any real verdict sequence has only been measured at the
+`_actions_for` boundary, not end-to-end against a provider transcript.
+
 ## 12. Out of scope, restated
 
 Phase 2 retrieval exposure, Phase 3 `brief`/`tier` budgeting, Phase 4 outcome/undo (except keeping the
@@ -2645,6 +2885,16 @@ commit or push without a new explicit ask.
     `rag_index` appears in no fixture, which is the useful direction for a name that was never registered (§14
     item 20's wiki finding runs the other way).
 
+    **Extended to `gmail` on 2026-12-05 (§9.14), measured in `scratch/eval_fixture_gmail.txt`:** a fourth domain,
+    tied with memory for the lightest. In each suite **2 cases name a retired gmail tool as `expected_tool`** —
+    `ro_gmail_unread` → `gmail_unread` and `ro_gmail_search` → `gmail_search`, the same two ids in both files —
+    **`gmail_read` appears in no fixture at all**, and **no case forbids a gmail name** (the one forbidden entry on
+    the search row is `search_web`, already counted in web's 11). Both rows are graded through the alias layer, and
+    in v1 by name alone: `expected_action` is present on **0 of 60** v1 cases against 13 of 61 in v2, unchanged from
+    the memory reading. **0 bare-`gmail` expectations** in either suite, so no case silently accepts any action of
+    the cluster, and `test_eval_suite` passes **26 legs unchanged** on this tree (§8's sweep, `test_eval_suite |
+    Ran 26 tests | OK`). One retargeting pass now covers web, tasks, memory and gmail.
+
 20. **The published wiki teaches retired tool names, and only regeneration removes them** — opened by
     §9.11, 2026-12-03. §11 checked the 30 retired `screen`/`files`/`system` names against
     `~/.qoder/qoder-knowledge/knowledge-AgentBot-40e4b30cd4300549/wiki/wiki.v1.db` and found **0**, which is why it
@@ -2719,6 +2969,79 @@ commit or push without a new explicit ask.
     growth elsewhere in the table; **(c)** keep one owner of the total — `test_tool_registry.py` — and drop the
     count from the per-cluster modules. Phase 1 takes **(a)**, because §4's gate depends on the total being pinned;
     the next cluster is where (b) or (c) starts paying for itself.
+
+    **Extended to `gmail` on 2026-12-05 (§9.14):** the population is **six** modules now, because the new
+    `test_gmail_cluster.py:215` pins the same total, and the cluster cost **five** disclosed literal repoints
+    (64 → 67 in `test_web_cluster.py:213`, `test_tasks_cluster.py:265`, `test_memory_cluster.py:259`,
+    `test_system_cluster.py:268`, `test_telegram_cluster.py:210`) rather than the "~3" projected above — the total is
+    asserted once per cluster module, so the cost grows with the number of clusters, not with the size of this one.
+    Two of this item's own citations were stale when re-read: `test_web_cluster.py:212` → `:213` and
+    `test_memory_cluster.py:256` → `:259`, each moved by an earlier cluster editing that file. Five clusters remain
+    in step 6, so (a) now prices at five to six edits per cluster and the case for (b) or (c) is stronger than when
+    this item opened; Phase 1 still takes neither without a ruling.
+
+24. **The manual ratchet is exhausted: `gmail` landed on it, and the next cluster starts negative** —
+    opened by §9.14, 2026-12-05. `tests/test_skills_integration.py:40` pins `MANUAL_BASELINE_CHARS = 41_798` and
+    `ManualNoGrowthTests.test_core_tools_manual_does_not_grow` (:379-384) asserts
+    `assertLessEqual(len(read_text()), 41_798)` on `skills/core_tools/SKILL.md`. Measured commit by commit
+    (`scratch/manual_length_series.txt`, `read_text` not `wc -c` — the file is CRLF): **41,459** at `a59fb8e`,
+    **41,798** at `dbe0232` — the `tasks` cluster cost +339 and the ceiling moved to meet it — **41,794** at
+    `405b365` (`memory` shrank 4), **41,791** at `da106ad` (`telegram` shrank 3), and **41,798** in this working
+    tree. `gmail` is the first step-6 cluster whose manual edit **grew** the file (+7), and it passes on equality
+    with **zero headroom**; the constant itself was not touched. The compression that got there is the warning
+    sign: §9.13's style — one `name(action="…")` row per act — measures 75 to 80 chars on the seven act rows that
+    style has in the manual today, so three acts would cost about 231 chars, and
+    `gmail`'s row names all three action tokens inline on two lines instead (140 chars against the 133 the retired
+    three-line block used). The five clusters still to collapse have **4 to 7 actions each** (`media` 7,
+    `documents` 5, `desktop` 5, `input_control` 7, `images` 4), so every one of them needs more manual room than the
+    ratchet has left, and each will either shrink unrelated prose or fail the leg. Three ways out, none of them
+    Phase 1's to pick: **(a)** keep compressing, and accept that the manual gets terser with each cluster — the
+    user-facing cost is real detail removed; **(b)** re-anchor `MANUAL_BASELINE_CHARS` with a measured
+    justification, the way the prompt guards moved 4,100 → 6,100 under §14 item 12 — that is a renegotiated target,
+    so it needs the same kind of explicit ruling plus a probe proving the leg still fails on growth; **(c)**
+    retarget the leg to what it actually guards (the manual must not *accrete* retired rows) by asserting the
+    retired-name count and the tool-list line count instead of the byte total. Phase 1 takes none of them here:
+    `gmail` fit inside (a), no assertion was touched, and §9.14 records the squeeze rather than relieving it.
+
+25. **A `read_only` declaration converts claims that proved nothing into claims that pass — and `gmail` is the
+    first cluster where that is true of every member** — opened by §9.14, 2026-12-05. The mechanism is in the code,
+    not in this collapse: `verification_adapter._actions_for` (:323-341) returns `frozenset({READ_ACTION})` at
+    :336-337 for a name with no evidence row as soon as `tool_is_read_only` says yes, and `tool_is_read_only`
+    (:87-104) resolves the alias at :97 and then answers from the **registry spec's declared class** at :102-103. So
+    declaring a cluster `read_only` is also the act of accepting any first-person read claim about it with no
+    artifact behind it. This has happened three times: §9.12's `memory[brains]`, §9.13's
+    `telegram[search]`/`telegram[grep]`, and now **all three** `gmail` acts, on a tool whose subject is the user's
+    mailbox. It is a genuine loosening and it is *not* a bug in the collapse — the alternative is to refuse every
+    read claim for a tool that cannot mutate anything, which is a worse behaviour change. The fix §14 item 15
+    already established the shape of is a **self-evidence row**: the four opt-in no-artifact rows prove a system
+    action from the return string it produced, and a `gmail` row could do the same — accept *"I checked your unread
+    mail"* only when the recorded output actually carries message lines, and refuse it when the output is empty or
+    an `ERROR:`. That is verifier semantics, not a namespace change, so Phase 1 records it and takes neither side.
+    What is on the record and reproducible: the cluster module asserts no evidence row was added
+    (`test_gmail_cluster.py:554`), that the retired spellings give the same verdict as the cluster (:567), and that
+    the widening really happened (`:542`), with both halves of the before/after measured rather than argued
+    (`scratch/gmail_widen_probe.py` run in both trees, plus the zero-`gmail`-hits grep of
+    `git show c8ceabc:verification_adapter.py`).
+
+26. **`gmail` is declared read-only while the roadmap plans write acts for it, so the label is temporary in two
+    places at once** — opened by §9.14, 2026-12-05. Roadmap §4's row read
+    `| gmail | gmail_unread, gmail_read, gmail_search (+ **Phase 6's** send/reply/draft) | mixed |`, and
+    `gmail_tool.py:32-33` says the same thing: *"Change to `gmail.modify` if you want to mark read / move to trash
+    in the future."* Measured today there is nothing mixed about it — the library authenticates with
+    `gmail.readonly` (:34) and issues only `messages().list()` (:113, :193) and `messages().get()` (:123, :160,
+    :203). The cluster therefore declares `effect_class="read_only"` (`agent.py:7586`), which is what the code can
+    do, and `ToolSpec.__post_init__` would **raise** on any higher class because the worst member class is
+    `read_only`. Three consequences need a ruling rather than a note: **(1)** the cluster `description` tells the
+    model *"Read-only: no act sends, replies, or drafts"* — a sentence Phase 6 must edit, not merely extend, and the
+    kind of promise that silently becomes false if a `send` act is added without touching it; **(2)** adding any
+    write act later raises the cluster's declared class, which changes batching, the group gate, and the verifier's
+    answer for `unread`/`read`/`search` all at once, so Phase 6 cannot treat it as adding an enum value; **(3)**
+    item 25's self-evidence question gets harder at that moment, because a mixed cluster's read acts stop being
+    distinguishable from its write acts by class alone. Both documents are annotated rather than overwritten:
+    roadmap §4's cell now reads "~~mixed~~ → `read_only`, as landed" with the Phase 6 forecast kept in its Absorbs
+    column, §4's table row here is struck through the same way, and §5.1's "six mixed clusters" list lost `gmail`
+    because it turned out uniform. **The code is `read_only` today and the plan is `mixed` in Phase 6**, and the two
+    statements are now reconcilable on the page instead of contradicting it.
 
 ## 15. Where this step's evidence lives
 
