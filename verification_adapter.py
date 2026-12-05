@@ -306,6 +306,14 @@ DOMAIN_ACTION_EVIDENCE = {
     ("telegram", "edit"): TOOL_EVIDENCE["telegram_user_edit"],
     ("telegram", "image"): TOOL_EVIDENCE["send_image_telegram"],
     ("telegram", "delete"): TOOL_EVIDENCE["telegram_user_delete"],
+    # The `media` cluster. Two rows, carried by identity from the flat table for
+    # the only two members that had a verb at all. The other five need no row and
+    # gain none: none of them was listed as read-only, so an "I queued it" or an
+    # "I closed the tab" evidenced nothing before the collapse and still does.
+    # `links` is the near-miss worth remembering — reading a search page is not a
+    # read the machine can prove, and `get_video_links` drives Selenium to get it.
+    ("media", "play"): TOOL_EVIDENCE["play_on_youtube"],
+    ("media", "stream"): TOOL_EVIDENCE["stream_media"],
 }
 
 

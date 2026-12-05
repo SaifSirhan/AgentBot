@@ -281,37 +281,50 @@ class ToolTests(unittest.TestCase):
 
 
 class SchemaTests(unittest.TestCase):
-    def test_the_tool_is_advertised_everywhere_it_must_be(self):
+    def test_the_bridge_reaches_the_model_through_the_media_cluster(self):
+        # The retired spelling still dispatches, so it stays in VALID_TOOLS, but
+        # every registration surface now names the cluster: the retired row is
+        # an ALIASES entry, not a ToolSpec.
         self.assertIn("musicapp_control", agent.VALID_TOOLS)
-        self.assertIn("musicapp_control", agent.OBJECT_INPUT_TOOLS)
-        self.assertIn("musicapp_control", prompt_catalog.MUSIC_TOOLS)
-        self.assertIn("musicapp_control", prompt_catalog.DESCRIPTIONS)
-        self.assertIn("musicapp_control", prompt_catalog.EXTRA_KEYWORDS)
-        self.assertIsNotNone(agent.TOOL_REGISTRY.get("musicapp_control"))
+        self.assertNotIn("musicapp_control", agent.TOOL_REGISTRY.names)
+        self.assertIn("media", agent.OBJECT_INPUT_TOOLS)
+        self.assertIn("media", prompt_catalog.MUSIC_TOOLS)
+        self.assertIn("media", prompt_catalog.DESCRIPTIONS)
+        self.assertIn("media", prompt_catalog.EXTRA_KEYWORDS)
+        self.assertIsNotNone(agent.TOOL_REGISTRY.get("media"))
 
     def test_the_schema_accepts_every_documented_action(self):
-        spec = agent.TOOL_REGISTRY.get("musicapp_control")
+        spec = agent.TOOL_REGISTRY.get("media")
         for action in sorted(musicapp_bridge.ACTIONS):
             with self.subTest(action=action):
-                spec.validate({"action": action})
+                spec.validate({"action": "musicapp",
+                               "input": {"action": action}})
 
     def test_the_schema_requires_an_action_and_object_params(self):
-        spec = agent.TOOL_REGISTRY.get("musicapp_control")
-        spec.validate({"action": "seek", "params": {"seconds": 30}})
+        spec = agent.TOOL_REGISTRY.get("media")
+        spec.validate({"action": "musicapp",
+                       "input": {"action": "seek",
+                                 "params": {"seconds": 30}}})
         for value in ({}, [], {"action": "seek", "params": 30}):
             with self.subTest(value=value):
                 with self.assertRaises(InputValidationError):
-                    spec.validate(value)
+                    spec.validate({"action": "musicapp", "input": value})
 
     def test_native_callers_get_action_and_params(self):
-        specs = native_tools.build_specs(["musicapp_control"],
-                                         agent.TOOL_REGISTRY)
+        # The contract `musicapp_control` used to advertise on its own survives
+        # as the object arm of the cluster's `input`, which is what a native
+        # caller has to fill for this act.
+        specs = native_tools.build_specs(["media"], agent.TOOL_REGISTRY)
         parameters = specs[0]["function"]["parameters"]
         self.assertEqual(parameters["type"], "object")
-        self.assertEqual(parameters["properties"]["action"]["type"], "string")
-        self.assertEqual(parameters["properties"]["params"]["type"], "object")
         self.assertEqual(parameters["required"], ["action"])
         self.assertIs(parameters["additionalProperties"], False)
+        arms = parameters["properties"]["input"]["anyOf"]
+        bridge = next(arm for arm in arms if arm.get("type") == "object")
+        self.assertEqual(bridge["properties"]["action"]["type"], "string")
+        self.assertEqual(bridge["properties"]["params"]["type"], "object")
+        self.assertEqual(bridge["required"], ["action"])
+        self.assertIs(bridge["additionalProperties"], False)
 
 
 if __name__ == "__main__":

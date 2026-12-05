@@ -98,9 +98,10 @@ class RoutingTests(unittest.TestCase):
     def test_music_rules_and_tools_are_exposed_together(self):
         # The fixture uses the names the live catalog advertises; a retired
         # spelling here would pass without proving the model is offered the
-        # cluster that answers "pause the music".
+        # cluster that answers "pause the music". Since the media collapse that
+        # carrier is `media`, which answers both retired members.
         tools = pc.build_tools(frozenset({
-            "youtube_search", "play_on_youtube", "system",
+            "media", "system",
         }))
         for request in ("find songs from Frank Ocean", "play some music"):
             with self.subTest(request=request):
@@ -382,8 +383,8 @@ class AgentRoutingTests(unittest.TestCase):
     def test_artist_song_prompt_exposes_music_tools(self):
         prompt = self.agent._build_plan_prompt(
             "find songs from Frank Ocean", "")
-        self.assertIn("youtube_search", prompt)
-        self.assertIn("play_on_youtube", prompt)
+        self.assertIn("- media:", prompt)
+        self.assertIn("media[search]", prompt)
         self.assertIn(pr.RULES["music"], prompt)
         self.assertNotIn(pr.RULES["stremio"], prompt)
 

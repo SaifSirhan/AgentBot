@@ -253,10 +253,11 @@ class MemoryAliasTests(unittest.TestCase):
         bare = {name for name, target in tool_registry.ALIASES.items()
                 if isinstance(target, str)}
         self.assertEqual(bare, set())
-        # 57 after this cluster, plus the seven `telegram` names the next
-        # collapse retired. The literal is the point: a silent extra row would
-        # mean a name was aliased that the roadmap never listed.
-        self.assertEqual(len(tool_registry.ALIASES), 67)
+        # 57 after this cluster, plus the seven `telegram` names and the seven
+        # `media` names the later collapses retired. The literal is the point: a
+        # silent extra row would mean a name was aliased that the roadmap never
+        # listed.
+        self.assertEqual(len(tool_registry.ALIASES), 74)
 
     def test_the_last_name_to_name_alias_now_carries_an_action(self):
         name, payload = tool_registry.resolve_alias_target("remember_fact", "x")
@@ -648,6 +649,17 @@ class MemoryGuardTests(unittest.TestCase):
         identities = {_identity("memory", "x", action)
                       for action in ALL_ACTIONS}
         self.assertEqual(len(identities), len(ALL_ACTIONS))
+
+    def test_two_acts_over_one_object_do_not_share_a_guard_identity(self):
+        # `remember` is this cluster's structured member. While the guard folded
+        # the resolved act only into non-dict payloads, an object input reached
+        # the key bare, so `remember` and `forget` of one fact were the same
+        # streak and each sheltered the other's repeats. The media cluster's
+        # guard fix (spec §9.15) is what closes this; the leg stays here because
+        # the collision is memory's.
+        shared = {"fact": "a"}
+        self.assertNotEqual(_identity("memory", shared, "remember"),
+                            _identity("memory", shared, "forget"))
 
     def test_a_retired_name_and_the_cluster_share_one_guard_identity(self):
         for old, action in RETIRED.items():

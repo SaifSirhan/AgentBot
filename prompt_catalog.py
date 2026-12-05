@@ -29,9 +29,7 @@ STREMIO_TOOLS = frozenset({
 
 WEATHER_TOOLS = frozenset({"weather"})
 AIR_QUALITY_TOOLS = frozenset({"air_quality"})
-MUSIC_TOOLS = frozenset({
-    "youtube_search", "play_on_youtube", "musicapp_control",
-})
+MUSIC_TOOLS = frozenset({"media"})
 
 # On-demand tools: only a security turn carries them, so the static prompt
 # stays under budget.
@@ -46,15 +44,14 @@ DESCRIPTIONS = {
         "open the top result, browse = 'https://site | task', recipe = a saved "
         "browser recipe. Input: {\"action\": one of those, \"input\": the "
         "argument}."),
-    "youtube_search": "Search YouTube and open the top result.",
-    "get_video_links": "YouTube result links without opening them.",
-    "play_on_youtube": "Play a song on YouTube Music.",
-    "queue_on_ytm": "Queue a song on YouTube Music via the browser UI.",
-    "musicapp_control": (
-        "Control MusicAppDesktop playback, volume, queue, search, video "
-        "loading, and page navigation."),
-    "close_music_tab": "Close the YouTube Music tab in Opera via CDP.",
-    "stream_media": "Play YouTube/music/direct video URLs in mpv/VLC.",
+    "media": (
+        "Play media with one action: search = find on YouTube and open the "
+        "first result, links = result links without opening one, play = a song "
+        "on YouTube Music in Opera, queue = add a song to that tab, close = shut "
+        "the music tab, stream = play a URL or query in mpv/VLC, musicapp = "
+        "drive MusicAppDesktop with an object. Pause, skip and stop the system "
+        "player are system[media]. Input: {\"action\": one of those, "
+        "\"input\": the argument}."),
     "weather": "Current weather for a place.",
     "air_quality": "Air quality index for a place.",
     "news": "Current headlines by topic.",
@@ -195,16 +192,12 @@ EXTRA_KEYWORDS = {
                "set", "name"),
     "generate_image": ("image", "picture", "generate", "draw", "create"),
     "describe_image": ("image", "picture", "describe", "look"),
-    "stream_media": ("youtube", "music", "video", "stream", "play"),
-    "play_on_youtube": ("youtube", "music", "song", "songs", "play",
-                        "artist", "album", "track"),
-    "youtube_search": ("youtube", "search", "song", "songs", "music",
-                       "artist", "album", "track"),
-    "queue_on_ytm": ("queue", "add", "music", "youtube", "song"),
-    "musicapp_control": ("musicapp", "music", "app", "desktop", "player",
-                         "queue", "volume", "seek", "shuffle", "repeat",
-                         "library", "playlist", "navigate"),
-    "close_music_tab": ("close", "music", "youtube", "tab", "opera"),
+    # The union of the six retired rows. `get_video_links` never had one, so
+    # folding the members in adds no keyword for it: parity, not improvement.
+    "media": ("youtube", "music", "video", "stream", "play", "song", "songs",
+              "artist", "album", "track", "search", "queue", "add", "musicapp",
+              "app", "desktop", "player", "volume", "seek", "shuffle", "repeat",
+              "library", "playlist", "navigate", "close", "tab", "opera"),
     "load_skill": ("skill", "manual", "instructions", "format", "tool"),
     "sprite_control": ("pet", "sprite", "bird", "kestrel", "fly", "flying",
                        "bigger", "smaller", "shrink", "resize", "pop",

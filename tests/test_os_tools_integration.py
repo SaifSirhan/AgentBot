@@ -142,12 +142,11 @@ class OSToolRegistryTests(unittest.TestCase):
             ("screen", "save"), agent.FAST_PATH_GUARD_EXEMPT_TOOLS)
         self.assertNotIn("click_coordinates", agent.FAST_PATH_GUARD_EXEMPT_TOOLS)
 
-    def test_stream_media_is_constrained_to_urls_and_music(self):
+    def test_media_stream_is_constrained_to_urls_and_music(self):
         text = " ".join(agent.load_skill_tool("core_tools").split())
         self.assertIn(
-            "ONLY use stream_media for YouTube videos, music, or direct video "
-            "URLs. NEVER use stream_media to search for full movies or TV "
-            "shows.",
+            "ONLY use media[stream] for YouTube videos, music, or direct video "
+            "URLs. NEVER use it to search for full movies or TV shows.",
             text,
         )
 

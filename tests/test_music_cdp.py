@@ -267,12 +267,14 @@ class MusicCdpTests(unittest.TestCase):
 
         self.assertTrue(agent.close_music_tab().startswith("ERROR:"))
 
-    def test_router_exposes_close_music_tab_for_tab_requests(self):
+    def test_router_exposes_the_media_cluster_for_tab_requests(self):
+        # The retired name is still callable through ALIASES, but it is no
+        # longer advertised, so the router can only answer with the cluster.
         with mock.patch.object(
                 agent, "_classify_unmatched_intents", return_value=[]):
             _prompt, tools = agent._route_prompt(
                 "close the previous youtube music tab")
-        self.assertIn("close_music_tab", [tool.name for tool in tools])
+        self.assertIn("media", [tool.name for tool in tools])
 
     def test_router_exposes_the_system_cluster_for_playback_commands(self):
         for request in ("pause the music", "skip this song",
@@ -346,11 +348,11 @@ class MusicCdpTests(unittest.TestCase):
                 "Queued 'x' on YouTube Music.")
         queue.assert_called_once_with("x")
 
-    def test_router_exposes_queue_on_ytm_for_queue_requests(self):
+    def test_router_exposes_the_media_cluster_for_queue_requests(self):
         with mock.patch.object(
                 agent, "_classify_unmatched_intents", return_value=[]):
             _prompt, tools = agent._route_prompt("queue the strokes")
-        self.assertIn("queue_on_ytm", [tool.name for tool in tools])
+        self.assertIn("media", [tool.name for tool in tools])
 
     # ------------------------------------------------------------------
     # play_on_youtube integration

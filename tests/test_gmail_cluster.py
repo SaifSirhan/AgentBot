@@ -211,8 +211,9 @@ class GmailAliasTests(unittest.TestCase):
                 self.assertEqual(tool_registry.ALIASES[old], ("gmail", action))
 
     def test_the_alias_table_grew_by_exactly_the_collapsed_names(self):
-        # 64 after the telegram cluster, plus three.
-        self.assertEqual(len(tool_registry.ALIASES), 67)
+        # 64 after the telegram cluster, plus three, plus the seven `media`
+        # names retired by the next collapse.
+        self.assertEqual(len(tool_registry.ALIASES), 74)
 
     def test_no_name_to_name_row_exists(self):
         for name, value in tool_registry.ALIASES.items():
@@ -628,13 +629,15 @@ class GmailPromptTests(unittest.TestCase):
         for old in RETIRED:
             self.assertNotIn(old, names, old)
 
-    def test_the_static_prompt_advertises_sixty_names(self):
+    def test_the_static_prompt_advertises_fifty_four_names(self):
         # 62 measured in the pre-collapse tree at c8ceabc (verified by running
-        # this leg there), minus three members plus one cluster. gmail is the
+        # this leg there), minus three members plus one cluster: 60. gmail is the
         # first step-6 cluster whose members were *advertised* without ever
-        # being registered, so it removes two names net instead of one.
+        # being registered, so it removes two names net instead of one. The
+        # media collapse then took the count to 54 (seven members advertised,
+        # one cluster added back).
         names = [n.strip() for n in agent._PROMPT_TOOL_NAMES.split(",")]
-        self.assertEqual(len(names), 60)
+        self.assertEqual(len(names), 54)
         self.assertIn("gmail", names)
         for old in RETIRED:
             self.assertNotIn(old, names, old)

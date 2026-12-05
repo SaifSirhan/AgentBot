@@ -324,7 +324,7 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         "uia_type",
         "screen_copilot",
         "sprite_control",
-        "musicapp_control",
+        "media",
         "kali_task",
         "kali_scope",
         "tasks",

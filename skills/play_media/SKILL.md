@@ -3,9 +3,9 @@ name: play_media
 description: Play music, movies, or anime from a URL or search in mpv/VLC with no site ads.
 ---
 
-# Playing media with stream_media
+# Playing media with media[stream]
 
-`stream_media` resolves anything yt-dlp supports into a direct stream and
+`media(action="stream")` resolves anything yt-dlp supports into a direct stream and
 plays it in a native window (mpv, then VLC). Use it instead of opening a site
 in the browser when the user wants to actually watch or listen.
 
@@ -16,16 +16,17 @@ in the browser when the user wants to actually watch or listen.
 - Any direct media link (`https://.../movie.m3u8`, `.mp4`).
 - When the user complains about ads, popups, or wants a normal player window.
 
-Use `play_on_youtube` instead when the user specifically wants the YouTube
-Music web player left running in Opera. Use `stream_media` when the request is
+Use `media(action="play")` instead when the user specifically wants the
+YouTube Music web player left running in Opera. Use `media[stream]` when the
+request is
 to watch or listen in a real player.
 
 ## Calls
 
-- `stream_media("one piece episode 1")` — searches and plays the best match.
-- `stream_media("lofi hip hop radio")` — same for music.
-- `stream_media("https://www.youtube.com/watch?v=...")` — exact video.
-- `stream_media("https://site.example/path/master.m3u8")` — direct stream.
+- `media(action="stream", input="one piece episode 1")` — plays the best match.
+- `media(action="stream", input="lofi hip hop radio")` — same for music.
+- `media(action="stream", input="https://www.youtube.com/watch?v=...")` — exact video.
+- `media(action="stream", input="https://site.example/path/master.m3u8")` — stream.
 
 Nothing is downloaded; playback streams from the source.
 
@@ -46,7 +47,7 @@ Nothing is downloaded; playback streams from the source.
 - Quote the reply: "Playing in mpv: <title>" tells the user where it went.
 - If the reply starts with ERROR, report it as a failure. Never claim
   something is playing when the tool returned an error.
-- If the wrong video was picked, ask for the URL and call `stream_media` with
+- If the wrong video was picked, ask for the URL and call `media[stream]` with
   it instead of searching again.
 
 ## Limits

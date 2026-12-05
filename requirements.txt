@@ -37,7 +37,7 @@ imageio
 imageio-ffmpeg       # bundles an ffmpeg binary; no system install needed
 
 # --- Media streaming ---
-yt-dlp               # stream_media: resolves page/search URLs to direct streams
+yt-dlp               # media[stream]: resolves page/search URLs to direct streams
 
 # --- Voice (TTS / STT) & audio ---
 kokoro

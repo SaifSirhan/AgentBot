@@ -1751,10 +1751,18 @@ def _guard_identity(action):
     """
     raw = action.get("tool")
     name, payload = resolve_alias_target(raw, action.get("input", ""))
+    declared = call_action(raw, action)[1] or action.get("action")
+    declared = declared.strip() if isinstance(declared, str) else None
     if not isinstance(payload, dict):
-        declared = call_action(raw, action)[1] or action.get("action")
-        if isinstance(declared, str) and declared.strip():
-            payload = {"action": declared.strip(), "input": payload}
+        if declared:
+            payload = {"action": declared, "input": payload}
+    elif declared and str(payload.get("action") or "").strip() != declared:
+        # A structured member — `memory(remember)`, `media(musicapp)` — carries
+        # its own argument object, and that object's keys are not the cluster's
+        # act. Without the wrap here the two spellings of one call get different
+        # guard keys, so alternating between them resets the streak the guard is
+        # meant to count.
+        payload = {"action": declared, "input": payload}
     return name, payload
 
 
@@ -5517,9 +5525,9 @@ When a user provides an exact absolute file path (e.g., C:\Users\USER\Downloads\
 
 For questions about the user's own documents, notes, or past messages, use memory[search] and cite the retrieved source.
 
-If the user says pause, skip, next, or stop the music, you MUST use system[media] (global media keys), NOT play_on_youtube.
-If the user asks to queue a song, use queue_on_ytm, NOT system[media] or play_on_youtube.
-NEVER say a song is queued, paused, or playing unless you have successfully run system[media], play_on_youtube, or queue_on_ytm and verified the result. Do not guess.
+If the user says pause, skip, next, or stop the music, you MUST use system[media] (global media keys), NOT media[play].
+If the user asks to queue a song, use media[queue], NOT system[media] or media[play].
+NEVER say a song is queued, paused, or playing unless you have successfully run system[media], media[play], or media[queue] and verified the result. Do not guess.
 
 NEVER name the tools you have or lack. If you cannot see an image, say so — never describe colors or layout from its source code.
 
@@ -5564,7 +5572,7 @@ VALID_TOOLS = {
     "skill_manage", "load_skill", "browse_web", "sprite_control",
     "musicapp_control",
     "kali_task", "kali_scope",
-    "screen", "files", "web", "tasks", "memory", "telegram", "gmail",
+    "screen", "files", "web", "tasks", "memory", "telegram", "gmail", "media",
 }
 
 
@@ -6102,9 +6110,11 @@ def _is_screen_read_call(action):
 
 
 # The (cluster, action) members whose handler takes a structured object instead
-# of text. Only the memory provenance object is one: every other retired name
-# reaching a cluster passed a string, so its flat call needs no re-nesting.
-OBJECT_INPUT_MEMBERS = frozenset({("memory", "remember")})
+# of text. Two are: the memory provenance object and the MusicApp bridge call,
+# whose retired name carried {"action", "params"} as the whole input. Every other
+# retired name reaching a cluster passed a string, so its flat call needs no
+# re-nesting.
+OBJECT_INPUT_MEMBERS = frozenset({("memory", "remember"), ("media", "musicapp")})
 
 
 def _domain_payload(raw_tool, action, inp):
@@ -6964,6 +6974,74 @@ def musicapp_control(inp):
     return musicapp_bridge.describe(action, result)
 
 
+MEDIA_ACTIONS = {
+    # action: (handler name, whether the handler takes the input, minimum input
+    # length, what the input must hold). The `memory` shape, not the `files` one:
+    # `close_music_tab()` takes no argument, and handing it the envelope text
+    # would raise TypeError inside the turn.
+    #
+    # `search` and `links` carry no floor because neither handler had one: an
+    # empty query used to open YouTube and submit an empty search box. Adding a
+    # minimum here would turn a tolerance into a refusal, which a namespace
+    # collapse does not get to do. The three floors on `play`, `queue` and
+    # `stream` are the empty-query checks the handlers already ran themselves,
+    # stated where the model can see them. `musicapp` keeps the retired spec's
+    # action check: its inner object must name a MusicApp act.
+    "search": ("youtube_search", True, 0, "what to search YouTube for"),
+    "links": ("get_video_links", True, 0, "what to search YouTube for"),
+    "play": ("play_on_youtube", True, 1, "a song name"),
+    "queue": ("queue_on_ytm", True, 1, "a song name"),
+    "close": ("close_music_tab", False, 0, ""),
+    "stream": ("stream_media", True, 1, "a URL or a search query"),
+    # The one member whose input is an object: {"action": ..., "params": {...}}.
+    # Listed in `OBJECT_INPUT_MEMBERS` so a retired structured call is re-nested
+    # under `input` instead of flattened into the envelope.
+    "musicapp": ("musicapp_control", True, 1, "a MusicApp action object"),
+}
+
+MEDIA_ACTION_EFFECTS = {
+    # Six acts reach a browser or spawn a player, which is the class `open_app`
+    # and `web[open]` already carry. `musicapp` keeps the `write` its own spec
+    # declared: it talks to one user-owned desktop app over a loopback port and
+    # never touches the OS media surface, so folding it in may not raise it.
+    # `links` looks like a read but is not one — `get_video_links` starts a
+    # Selenium session, navigates youtube.com and types the query.
+    "search": "system_control",
+    "links": "system_control",
+    "play": "system_control",
+    "queue": "system_control",
+    "close": "system_control",
+    "stream": "system_control",
+    "musicapp": "write",
+}
+
+
+def media_tool(inp):
+    """Search, play, queue, stream, or close YouTube media, or drive MusicApp.
+
+    Input: {"action": one of the media actions, "input": the argument}. The
+    resolved action picks the handler and keeps its own parsing, so `musicapp`
+    still accepts its {"action", "params"} object whole — forwarded untouched,
+    because stringifying it would hand the bridge a repr. The handler is looked
+    up by name at call time, so a patched `agent.play_on_youtube` still answers.
+    """
+    data = inp if isinstance(inp, dict) else {"input": inp}
+    action = str(data.get("action", "")).strip().lower()
+    if action not in MEDIA_ACTIONS:
+        return ("ERROR: unknown media action %r. Use one of: %s."
+                % (action, ", ".join(sorted(MEDIA_ACTIONS))))
+    handler_name, takes_text, min_length, hint = MEDIA_ACTIONS[action]
+    argument = data.get("input")
+    if action != "musicapp" or not isinstance(argument, dict):
+        argument = _cluster_input_text(data)
+    if len(str(argument if isinstance(argument, str)
+             else argument.get("action", "")).strip()) < min_length:
+        return (f"ERROR: media '{action}' needs {hint} in its input. "
+                f'Example: {{"action": "' + action + '", "input": "' + hint + '"}')
+    handler = _live_tool_func(globals()[handler_name])
+    return handler(argument) if takes_text else handler()
+
+
 # Mirrors the Kali wrapper's caps; the wrapper enforces all three too.
 KALI_MAX_STEPS = 8
 KALI_MAX_STEP_TIMEOUT = 600
@@ -7594,6 +7672,55 @@ def _build_tool_registry():
             action_effects=dict(GMAIL_ACTION_EFFECTS),
         ),
         ToolSpec(
+            name="media",
+            description=(
+                "Play media with one action: search finds YouTube results and "
+                "opens the first, links returns them without opening a video, "
+                "play starts a song on YouTube Music in Opera, queue adds a song "
+                "to that tab, close shuts the music tab, stream plays a URL or "
+                "search in mpv/VLC, musicapp drives MusicAppDesktop with an "
+                "object. Pause, skip, next and stop the system player are "
+                "system[media], not this tool. Input: {\"action\": one of "
+                "those, \"input\": the argument}."),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": sorted(MEDIA_ACTIONS)},
+                    # Text for six acts. The object arm is the whole contract
+                    # `musicapp_control` used to advertise on its own: one
+                    # cluster gives a single `input` field to seven acts, so that
+                    # shape moves here rather than narrowing.
+                    "input": {
+                        "anyOf": [
+                            {"type": "string"},
+                            {
+                                "type": "object",
+                                "properties": {
+                                    "action": {"type": "string"},
+                                    "params": {"type": "object",
+                                               "additionalProperties": True},
+                                },
+                                "required": ["action"],
+                                "additionalProperties": False,
+                            },
+                        ],
+                    },
+                },
+                "required": ["action"],
+                "additionalProperties": False,
+            },
+            effect_class="system_control",
+            # Six members declared no limit at all and `musicapp_control`
+            # declared 15 seconds. The number is printed in the advertised line
+            # (`tool_registry.py:410`); nothing enforces it, so this is the
+            # 45-second label the `memory`, `system`, `telegram` and `gmail`
+            # clusters already carry rather than a new ceiling.
+            timeout=45,
+            func=media_tool,
+            action_effects=dict(MEDIA_ACTION_EFFECTS),
+        ),
+        ToolSpec(
             name="sprite_control",
             description=(
                 "Move the desktop pet: fly to a point or around, pop in or "
@@ -7616,23 +7743,6 @@ def _build_tool_registry():
             effect_class="write",
             timeout=10,
             func=sprite_control,
-        ),
-        ToolSpec(
-            name="musicapp_control",
-            description="Control MusicAppDesktop playback, queue, search, pages.",
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "action": {"type": "string"},
-                    "params": {"type": "object",
-                               "additionalProperties": True},
-                },
-                "required": ["action"],
-                "additionalProperties": False,
-            },
-            effect_class="write",
-            timeout=15,
-            func=musicapp_control,
         ),
         ToolSpec(
             name="kali_scope",
@@ -7712,7 +7822,7 @@ def _live_tool_func(func):
 OBJECT_INPUT_TOOLS = frozenset({
     "edit_docx_safe", "sprite_control", "musicapp_control", "kali_task",
     "screen_copilot", "screen", "files", "system", "web", "tasks", "memory",
-    "telegram", "delegate_task", "gmail",
+    "telegram", "delegate_task", "gmail", "media",
 })
 
 
@@ -7802,12 +7912,6 @@ def _execute_tool_impl(action):
     elif tool == 'run_command':            return run_command(inp)
     elif tool == 'execute_python':         return execute_python(inp)
     elif tool == 'show_last_result':       return show_last_result()
-    elif tool == 'youtube_search':         return youtube_search(inp)
-    elif tool == 'get_video_links':        return get_video_links(inp)
-    elif tool == 'play_on_youtube':        return play_on_youtube(inp)
-    elif tool == 'queue_on_ytm':           return queue_on_ytm(inp)
-    elif tool == 'close_music_tab':        return close_music_tab()
-    elif tool == 'stream_media':           return stream_media(inp)
     elif tool == 'clipboard_read':         return clipboard_read()
     elif tool == 'clipboard_write':        return clipboard_write(inp)
     elif tool == 'watch_system_condition':

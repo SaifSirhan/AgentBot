@@ -7,7 +7,7 @@ description: "Watch movies and TV shows on the Desktop Stremio app with OS Contr
 
 ## Scope
 
-`stream_media` covers trailers, songs, and specific YouTube URLs. Full movies
+`media[stream]` covers trailers, songs, and specific YouTube URLs. Full movies
 and TV episodes belong here, in Stremio.
 
 ## Checklist

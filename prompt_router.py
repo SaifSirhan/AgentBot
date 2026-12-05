@@ -35,8 +35,8 @@ RULES = {
     ),
     "music": (
         "Music: to find or play an artist, album, track, or song, use "
-        "youtube_search and play_on_youtube. For the user's MusicAppDesktop "
-        "app, use musicapp_control. For pause, skip, or stop use "
+        "media[search] and media[play]. For the user's MusicAppDesktop app, use "
+        "media[musicapp]. For pause, skip, or stop use "
         "system[media]. Never claim a song was found, queued, or played "
         "without a successful tool result."
     ),

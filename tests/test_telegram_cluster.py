@@ -209,9 +209,10 @@ class TelegramAliasTests(unittest.TestCase):
             self.assertEqual(payload.get("input"), "x", old)
 
     def test_the_alias_table_grew_by_exactly_the_collapsed_names(self):
-        # 57 after the memory cluster, plus these seven. A silent extra row would
-        # mean a name was aliased that the roadmap never listed.
-        self.assertEqual(len(tool_registry.ALIASES), 67)
+        # 57 after the memory cluster, plus these seven, plus the seven `media`
+        # names retired later. A silent extra row would mean a name was aliased
+        # that the roadmap never listed.
+        self.assertEqual(len(tool_registry.ALIASES), 74)
         self.assertEqual(
             {n for n, t in tool_registry.ALIASES.items() if t[0] == "telegram"},
             set(RETIRED))
@@ -700,11 +701,12 @@ class TelegramPromptTests(unittest.TestCase):
         for old in RETIRED:
             self.assertNotIn(old, names, old)
 
-    def test_the_static_prompt_lists_sixty_names(self):
+    def test_the_static_prompt_lists_fifty_four_names(self):
         # 62 after this cluster (68 after memory, minus seven members plus one
-        # cluster), then the gmail collapse took it to 60.
+        # cluster), 60 after gmail, and 54 after the media collapse took six
+        # advertised members out and added one cluster name.
         names = [n.strip() for n in agent._PROMPT_TOOL_NAMES.split(",")]
-        self.assertEqual(len(names), 60)
+        self.assertEqual(len(names), 54)
         self.assertIn("telegram", names)
         for old in RETIRED:
             self.assertNotIn(old, names, old)

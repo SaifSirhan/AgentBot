@@ -10,7 +10,8 @@ Prints one line per tool:
 Most tools map to a same-name function in agent.py; a cluster maps instead to
 the function on its ToolSpec. The exceptions are listed in SPECIAL_TARGETS. set_volume and media_control also get a safe,
 read-only probe so a pycaw/pyautogui API break is caught even when the
-function still exists; stream_media probes that yt-dlp imports, and the
+function still exists; media's `stream` act probes that yt-dlp imports (that
+row stays keyed by the retired name, which VALID_TOOLS still carries), and the
 office tools probe that pywin32 imports.
 No API keys are used and no tool is executed.
 

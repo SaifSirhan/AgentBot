@@ -208,9 +208,9 @@ class WebAliasTests(unittest.TestCase):
                 if isinstance(target, str)}
         self.assertEqual(bare, set())
         # 42 through the `web` cluster, plus the ten `tasks` names, the five
-        # new `memory` names (`remember_fact` was already counted) and the
-        # seven `telegram` names.
-        self.assertEqual(len(tool_registry.ALIASES), 67)
+        # new `memory` names (`remember_fact` was already counted), the seven
+        # `telegram` names and the seven `media` names.
+        self.assertEqual(len(tool_registry.ALIASES), 74)
 
     def test_an_old_name_runs_the_same_handler_as_the_cluster(self):
         seen = []

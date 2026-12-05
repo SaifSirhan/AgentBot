@@ -135,6 +135,17 @@ ALIASES = {
     "gmail_unread": ("gmail", "unread"),
     "gmail_read": ("gmail", "read"),
     "gmail_search": ("gmail", "search"),
+    # The `media` cluster (roadmap Phase 1 step 6). Six of these seven names were
+    # inline dispatcher branches with no spec and no description of their own;
+    # `musicapp_control` was the one registration, and it is the only member
+    # whose input is a structured object rather than text.
+    "youtube_search": ("media", "search"),
+    "get_video_links": ("media", "links"),
+    "play_on_youtube": ("media", "play"),
+    "queue_on_ytm": ("media", "queue"),
+    "close_music_tab": ("media", "close"),
+    "stream_media": ("media", "stream"),
+    "musicapp_control": ("media", "musicapp"),
 }
 
 

@@ -139,26 +139,31 @@ class SkillIntegrationTests(unittest.TestCase):
         self.assertIn("cite the retrieved source", prompt)
 
     def test_prompt_enforces_the_system_cluster_and_music_honesty(self):
+        # The three sentences keep their substance; only the spellings moved when
+        # the media cluster absorbed the seven retired names.
         prompt = agent._build_plan_prompt("hello", "")
         self.assertIn(
             "If the user says pause, skip, next, or stop the music, you MUST "
-            "use system[media] (global media keys), NOT play_on_youtube.",
+            "use system[media] (global media keys), NOT media[play].",
             prompt)
         self.assertIn(
             "NEVER say a song is queued, paused, or playing unless you have "
-            "successfully run system[media], play_on_youtube, or queue_on_ytm "
+            "successfully run system[media], media[play], or media[queue] "
             "and verified the result. Do not guess.", prompt)
         self.assertIn(
-            "If the user asks to queue a song, use queue_on_ytm, NOT "
-            "system[media] or play_on_youtube.", prompt)
+            "If the user asks to queue a song, use media[queue], NOT "
+            "system[media] or media[play].", prompt)
 
     def test_core_tools_manual_documents_music_controls_and_queue(self):
         manual = " ".join(agent.load_skill_tool("core_tools").split())
-        self.assertIn("close_music_tab()", manual)
-        self.assertIn("queue_on_ytm(input)", manual)
+        self.assertIn("close: no input — close the music.youtube.com tab",
+                      manual)
+        self.assertIn("queue: song and/or artist — queue the first result",
+                      manual)
+        self.assertIn('media(action="musicapp")', manual)
         self.assertIn("no queue API", manual)
         self.assertIn(
-            "If the user asks to queue a song, use queue_on_ytm. If they ask "
+            "If the user asks to queue a song, use media[queue]. If they ask "
             "to skip or pause, use system(action=\"media\"). NEVER claim you "
             "queued or paused a song unless you actually ran one of these "
             "tools.", manual)
