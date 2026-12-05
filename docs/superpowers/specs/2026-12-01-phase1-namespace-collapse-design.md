@@ -2651,6 +2651,183 @@ inherited from `memory`/`system`/`telegram` rather than measured against a real 
 `tool_registry.py:421` renders it into the catalog line, nothing enforces it), and the mpv/VLC spawn is proven only
 by the `import yt-dlp` check in `audit_tools.py`.
 
+### 9.16 Step 6, seventh cluster landed: `documents` (2026-12-06)
+
+**What shipped.** Five inline dispatcher arms became one `ToolSpec`:
+
+| retired name | act | input floor | effect class | input shape |
+|---|---|---|---|---|
+| `edit_document` | `documents[edit]` | 1 | `write` | `'filepath\|instruction'` text |
+| `edit_docx_safe` | `documents[edit_safe]` | none | `write` | `{filepath, action, data}` object |
+| `read_word_doc` | `documents[read]` | 1 | `write` | a Word path |
+| `inspect_docx` | `documents[inspect]` | 1 | `read_only` | a `.docx` path |
+| `set_word_language` | `documents[language]` | none | `write` | a locale, blank defaults to `en-US` |
+
+None of the five had a spec at `c1bbfef` — the census found **0** `name="documents"` sites and the only carriers were
+dispatcher `elif` branches plus `OBJECT_INPUT_TOOLS` — so, like `gmail` and unlike `media`, the collapse **adds** a
+registration: `ToolSpec` declarations **22 → 23**, `tool_registry.ALIASES` **74 → 79** (five rows,
+`tool_registry.py:153-157`), `VALID_TOOLS` **130 → 131** (the retired names stay, so stored macros still resolve), and
+`OBJECT_INPUT_MEMBERS` **2 → 3** with `OBJECT_INPUT_TOOLS` **15 → 16** so a retired structured call is re-nested under
+`input` instead of flattened into the envelope. The wrappers keep their own bodies moved verbatim
+(`agent.py:6886`, `:6909`, `:6936`, `:6942`, `:6948`) and `documents_tool` (`agent.py:6999`) resolves them by **name**
+through `_live_tool_func`, so a patched `agent.read_word_doc` still answers.
+
+**The prompt cost, measured on one deterministic pair.** Captured with `scratch/docs_census.py` in this tree and in a
+detached `c1bbfef` worktree, and reproducible because two runs of the same tree agreed exactly (17,097 chars, 67
+catalog lines, identical payload map): the per-turn native payload loses the **5** retired rows totalling **1,584**
+chars and gains the cluster row at **656**, so **56 → 52 rows** and **21,134 → 20,206 chars (−928)** with **0**
+shared rows' text changed — the arithmetic closes: 21,134 − 1,584 + 656 = 20,206. The static prompt's catalog window
+loses 5 lines (**304** chars) and gains 1 (**590**), i.e. **−4 rows, +286 chars**, and `_PROMPT_TOOL_NAMES` goes
+**54 → 50**. The `windows-office` manual ratchet has room again: **41,788 → 41,748** against the pinned **41,798**, so
+**50 characters** of headroom where gmail left zero and `media` left ten.
+
+**The raw whole-prompt pair delta decomposes exactly, and the catalog figure survives it.** The two captures
+(`scratch/docs_prompt_pre.txt` 02:35, `scratch/docs_prompt_post.txt` 03:25) differ by **+377** characters. Diffing them
+by line (`kestrel_probe/prompt_diff.py`, which quotes only lines traceable to repo source) gives five hunks and closes
+the arithmetic to the character: **catalog +282** (five retired-name rows out = 309 chars including newlines, the one
+`- documents: [write, 5 actions, 45s]` row in = 591) **+ 95** (a mood-directive line plus its blank, present only in the
+post capture) **+ 0** (the `CURRENT DATE AND TIME` line changed value but not width: 83 → 83). So the earlier "+377 is
+not the figure of record" is now more than an assertion — the 282 is *isolated* inside it, by an independent method from
+the AST census that produced the same number. The five removed rows were identified by name, not by count:
+`edit_document`, `edit_docx_safe`, `inspect_docx`, `read_word_doc`, `set_word_language`.
+
+**The facts-store line is a constant, not a contaminant — and an earlier draft of this section had that backwards.**
+`memory.get_facts_block()` **is** cwd-sensitive: `list_memories` filters through `scope_matches`, and `scope_matches`
+(`memory.py:142`) matches on an ancestor-path test against `current_dir()`, so a fact scoped to
+`C:\Users\USER\AgentBot` would not be visible from the baseline worktree. It does not matter here, because every
+visible fact is **global**-scoped: measured in both trees back-to-back after the sweeps, each sees **3 records, a
+359-char / 5-line block, byte-identical** (the base worktree is not a descendant of the main tree, but global records
+match unconditionally). The two captures carry that same block whole — `LIVE in pre` and `LIVE in post` are both true,
+5/5 lines, same sha1 — so the block cannot explain any part of the pair delta. A first draft of this section attributed
+the delta to this line, and before that to a cwd-relative lessons file; both were wrong and are corrected here. The
+probe needed only `import memory`, not `import agent`, so the "deferred until no sweep is in flight" note is now
+closed: nothing about the facts store is outstanding.
+
+**What that leaves as genuinely uncontrolled between captures is the mood directive alone** — `agent.py:969`
+`FRUSTRATION_DIRECTIVE`, gated on live `mood.json`, whose mtime moves while a sweep runs turns that can rewrite it. It
+is why the catalog-line and payload-row figures remain the figures of record: they are derived from tables, not from a
+prompt string, and the one capture-derived number that could be contaminated (+377) has now been split so the
+contaminated part (+95) is named and excluded.
+
+**Two acts carry evidence; three gain none, and `read` is the trap.** `verification_adapter.DOMAIN_ACTION_EVIDENCE`
+gained exactly **2** rows, carried by identity from the flat table: `("documents","edit")` and
+`("documents","edit_safe")`. `inspect` needed none — it fell through `LEGACY_READ_ONLY_TOOLS` to `read` before and
+still does, which is why its member class is `read_only` while the cluster's is `write`. `read` and `language`
+evidenced nothing standalone and evidence nothing now. `read` is the parity trap worth remembering: the verb says
+"read" but `office_control.read_word_doc` attaches to a running Word (or starts a hidden one), so the collapse must
+not hand it a read exemption it cannot support. The second-order defect was in `_tool_succeeded`, which keyed on
+`tool == "edit_docx_safe"`: once the cluster spelling arrives, a name-only arm **stops matching**, and a
+`{"ok": false, …}` refusal would be scored as a plain non-error string — a claimed edit the machine calls success. It
+now takes `tool_input` and keys on `call_action(tool, tool_input) == ("documents", "edit_safe")`
+(`verification_adapter.py:670`), with the same predicate at both `build_engine` sites. `goal_verification` had the
+identical shape: `_PATH_ACTIONS` gained `("documents","edit")` and `("documents","edit_safe")`, and `_tool_paths` now
+tests the resolved pair, because `_PATH_TOOLS` alone cannot see a cluster act.
+
+**Batching widened, as it did for every cluster.** Before, an unregistered retired name in a batch hit
+`BATCH_UNKNOWN_ERROR` — fail closed — so no two `documents` calls could batch at all. Now two `inspect` calls run
+`BATCH_PARALLEL` even when one is spelled `inspect_docx` and the other `documents[inspect]`, while `edit`,
+`edit_safe`, `read` and `language` force `BATCH_SEQUENTIAL` through the worst-member class. `spec.timeout=45` is
+**advertised only**: `catalog_description` renders it into the `[write, 5 actions, 45s]` prefix and nothing enforces
+it, the same as `media`'s ceiling.
+
+**`input` is deliberately unconstrained, which is a new decision rather than a copy of the last cluster.** The
+`memory` and `media` arms narrowed fields whose members already advertised strict object schemas, so nothing changed
+for the model. `edit_docx_safe` declared **no** schema: it validates its own envelope and answers a bad one with
+`{"ok": false, "retryable": false, "error": {"code": "INVALID_DATA"}}` before touching Word or disk. A typed arm
+would swap that typed refusal for a dispatcher string on six shapes the handler used to receive — a behaviour change
+dressed as a rename. So `documents` ships `"input": {}`, which `_validate_node` treats as no constraint, and each
+act's floor stays enforced in the wrapper. This is the first cluster where the schema language was the limiting
+factor rather than the choice being free: **§14 item 31** asks whether to extend `_validate_node` with per-action
+arms.
+
+**Surfaces that moved with the names.** `prompt_catalog` shrank by one row in each of its three tables, measured on
+both trees without importing (`scratch/catalog_counts.py`): `FILE_TOOLS` **12 → 8** names, `DESCRIPTIONS`
+**43 → 40**, `EXTRA_KEYWORDS` **34 → 31**. The deltas are not all −4 because the five members were never carried
+evenly: `set_word_language` had **no** description row and **no** keyword row at `c1bbfef`, so it lost nothing from
+those two tables and gained its first routing presence as an enum value inside one union row. The cluster's keyword
+tuple is exactly the union of the four retired rows it replaced (`file, word, docx, document, edit, xlsx, pptx, pdf,
+read`) — asserted by equality, not by spot-checking, at `test_documents_cluster.py:796`. The group-mode exemption
+prose in `_build_plan_prompt` (`agent.py:1565`) now reads `documents[inspect]` where it read `inspect_docx`. `audit_tools.SPECIAL_TARGETS` lost
+**4 rows / 9 lines**, which retires **7** attribute-existence probes (`document_tools.edit_docx/edit_xlsx/edit_pptx/
+edit_pdf`, `file_tools.inspect_docx`, `office_control.read_word_doc`, `office_control.set_word_language`); the audit
+now reports **131 tools, 131 OK, 0 MISSING, 0 ERROR** (was 130) with those handlers covered instead through the
+cluster's `func=documents_tool` — so the four `document_tools` methods are no longer probed individually at all, and a
+missing `edit_pdf` would now surface only when the act is called. Both manuals moved: **10** retired-name lines
+(7 in `core_tools`, 3 in `windows-office`) → **0**, replaced by **6** cluster-spelling lines (3 bracket, 3
+`documents(action=…)`). `README.md`, `docs/ARCHITECTURE.md` and `TESTING.md` named none of the five in either tree.
+
+**Three legs retargeted, none deleted.** `test_the_input_field_is_left_to_the_handler` replaced the `anyOf` shape leg
+the untyping removed; `test_a_malformed_envelope_still_reaches_the_handler_both_ways` replaced a smoke leg that had
+asserted a dispatcher string; and `test_skills_integration`'s manual ratchet constant moved with the manual. The new
+module is **104** methods, `Ran 104 tests in 0.898s | OK` inside the sweep itself (position 21), and the offline smoke
+`scratch/docs_smoke.py` reports **26/26 legs**.
+
+**Sweep pair, one variable.** Same runner (`sweep_names2.py`), same 600 s per-module cap, one subprocess per module,
+`test_execute_python` and `test_python_sandbox` excluded on both sides by the recorded `prev_execution_state=0x80000000`.
+Baseline = a detached worktree checked out at `c1bbfef` with none of this cluster's files present; dirty = this tree at
+that same HEAD plus the uncommitted change. Logs: `sweep_base_docs.txt`, `sweep_dirty_docs.txt`.
+
+| | baseline | dirty |
+| --- | --- | --- |
+| root | `C:\Users\USER\AgentBot_base_docs` | `C:\Users\USER\AgentBot` |
+| discovered / ran | 125 / 123 | 126 / 124 |
+| total tests | 3,265 | 3,369 |
+| red modules | 4 | 5 |
+| named failures | 15 | 16 |
+| `no_ran` / `NO_RESULT` / `IDLE_GAPS` | 0 / none / none | 0 / none / none |
+| slow (>120 s) | `test_verification_adapter` 364 s | `test_verification_adapter` 399 s |
+| wall clock | 03:59:09 → 04:14:02 (14 m 53 s) | 03:39:09 → 03:56:48 (17 m 39 s) |
+
+Aligned by module name, the two passes share **123 modules and 3,265 tests each**; `base_only` is empty and `dirty_only`
+is exactly `['test_documents_cluster']` at 104 tests / 0.898 s, so 3,265 + 104 = 3,369 and 123 + 1 = 124 close without
+anything else moving. (A first version of that tally reported 122 shared modules and 3,264 shared tests because the
+parser required the plural `"Ran N tests"` and silently skipped `test_build_specs`, whose line reads `"Ran 1 test"`;
+both logs were short by exactly one test. Fixed, and the shared figures are stated twice here because of that.)
+
+**Red sets, compared by failing test name.** Fifteen of the dirty pass's sixteen names appear verbatim in the baseline
+log: `test_autonomous_task_integration.test_real_python_creates_docx_and_host_inspects_its_contents` (1),
+`test_stop_signal.test_cancelled_python_does_not_count_as_a_failed_run` + `…test_stop_terminates_a_running_python_process`
+(2), `test_verification_adapter` (10 = 9 failures + 1 error), `test_verification_turn` (2 errors). The sixteenth is
+`test_tool_registry.AgentRegistryIntegrationTests.test_the_core_tools_are_registered` — red in the dirty pass
+(`Ran 72 tests in 4.753s | FAILED (failures=1)`), green at baseline (`Ran 72 tests in 4.707s | OK`). Same test count on
+both sides, so this is **one leg caused by the cluster, not a pre-existing red surfacing differently**: that leg asserts
+strict set equality between the live registry and the frozen `CORE_TOOLS` census, and a new cluster must *join* the
+census. `tests/test_tool_registry.py:328` adds `"documents"` immediately after `"media"` — an addition, with the
+equality and the `assertNotIn`-style retired-spelling checks untouched — and the module alone then reports
+`Ran 72 tests in 4.724s | OK`. Both sweep logs predate that one-line fix, so each tree's `test_tool_registry` line in
+them is the before picture, which is exactly what makes the baseline `OK` the proof of causation.
+
+**Durations are not a controlled comparison, and no duration claim is made.** The dirty pass ran while read-only census
+scripts and greps were being submitted to the same machine; the baseline pass ran while nothing else was. Summed module
+seconds are 624.5 → 724.2 (+99.7 s), of which the new module is +0.9 s. The remainder concentrates in modules the rename
+does not touch (`test_crash_logging` +14.6 s, `test_voice_pipeline` +11.6 s, `test_drag_drop` +4.0 s) and in
+`test_verification_adapter` (+34.4 s) — the one slow module whose file *is* edited here, where `_tool_succeeded` now
+resolves a `call_action` pair per evidence row. One run per side cannot separate a per-row tuple lookup from process
+scheduling noise on a 364-second module, so the +34.4 s is recorded as unexplained rather than dismissed; see
+*Not verified*.
+
+**Deliberately not changed.** The five handlers and their docstrings; `office_editor.safe_edit_docx` and its envelope
+contract; `LEGACY_READ_ONLY_TOOLS`; the flat `TOOL_EVIDENCE` table; the dispatcher's legacy `OBJECT_INPUT_TOOLS`
+membership for the retired spelling; `tool_registry.py:62`'s group comment, which says "these twelve names" over
+**thirteen** `("system", …)` rows because `restart_pc` was added without updating it — adjacent, wrong, and left
+alone because the other half of that sentence ("nine … were never registered") is not re-derivable from the tree.
+
+**Not verified.** No real document was opened or written: `office_editor.safe_edit_docx` is patched to raise in every
+leg, and the malformed-envelope lists deliberately exclude a complete `{filepath, action, data}` envelope so no test
+can reach the editor with a valid one. That means the collapse is proven for routing, payload shape, refusal text,
+guard identity and verdict parity — **not** for an actual `.docx` edit. §4.3's "three requests from the eval set
+executed end-to-end in `agent_gui_qt.py`" is **not met for this cluster**, and `tasks`, `media` and now `documents`
+have all shipped without it. The §3.2 selection eval has still not been re-run (paid provider calls, needs approval),
+so whether the model prefers `documents[edit_safe]` over `documents[edit]` for "fix this in Word" is unmeasured.
+Neither is `documents[language]`'s discoverability, and here the shape of the gap is measurable: the tokens
+`language` and `locale` appear in `prompt_catalog.py` **only** inside prose (2 + 1 occurrences, none in any
+`EXTRA_KEYWORDS` tuple, in either tree), so a "set Word to Malay" turn reaches the act through the description
+sentence alone — the same structure §14 item 29 records for `mpv`/`vlc`, and **§14 item 32** owns the ruling.
+Sweep **durations** are likewise not established: the two passes were not timing-controlled (the dirty pass overlapped
+with read-only measurement scripts), so `test_verification_adapter`'s +34.4 s against a 364 s baseline module is
+recorded as unexplained, and no claim is made that the cluster's `verification_adapter.py` edit costs nothing. Only the
+red *sets* are compared, and only by failing test name.
+
 ## 12. Out of scope, restated
 
 Phase 2 retrieval exposure, Phase 3 `brief`/`tier` budgeting, Phase 4 outcome/undo (except keeping the
@@ -3318,6 +3495,64 @@ commit or push without a new explicit ask.
     three generic tokens, or restore the baseline's narrower reach. Nothing pins the answer — the suite asserts
     membership only (`test_media_cluster.py:707`, `test_musicapp_bridge.py:291`) — and like items 27 and 29, the
     real test of whether the wider reach helps or just costs is the paid §3.2 selection re-run.
+
+31. **One `input` field cannot carry five shapes, so `documents` ships with its least-constrained schema arm** —
+    opened by §9.16, 2026-12-06. `ToolSpec.input_schema` is validated by `_validate_node`, which understands
+    `type`, `enum`, `anyOf`, string length, numeric bounds, object properties and array constraints — but every arm is
+    evaluated against one value with no knowledge of the sibling `action`. The `documents` cluster has one text-taking
+    act pair with a `|` separator, one object-taking act, one path act and one free-form locale act, all behind that
+    one field. `memory` and `media` avoided the wall only because the members they folded (`remember`,
+    `musicapp_control`) already advertised strict object schemas, so typing the cluster's `input` described what the
+    handler enforced. Here the only sound arm is `{}`, which the validator treats as "no constraint", leaving each
+    handler as gatekeeper. **The question is whether to extend the schema language** — a per-action arm
+    (`action_input_schemas={"edit_safe": {...}}`, validated after `action` is read) is the shape that fits, and it is
+    cheap because `_execute_tool_impl` already resolves `action` before calling `spec.validate`. It is not free either:
+    it adds validator surface used by exactly one cluster today, and the three clusters still standing in step 6
+    (`desktop`, `input_control`, `images`) are the ones roadmap §4 describes as multi-shape, so the same decision
+    arrives three more times within this step whether or not it is made now. Ruling asked: extend the validator, or
+    keep per-act shapes in the description and the wrapper (as landed).
+
+32. **No routing keyword in either tree mentions `language` or `locale`, so `documents[language]` is reachable only
+    through prose** — opened by §9.16, 2026-12-06. Measured with a token grep of `prompt_catalog.py` in both trees:
+    `language` occurs **2** times and `locale` **1** time, all three inside description text, none inside any
+    `EXTRA_KEYWORDS` tuple. This is not a regression — `set_word_language` had **no** keyword row and **no**
+    description row at `c1bbfef` either (§9.16's table counts) — but the collapse made it *structural* rather than
+    merely absent: the retired name contained the word, so a tokenizer that matched tool names could find it, and the
+    act name `language` now lives one level inside an enum. The same shape is §14 item 29's (`mpv`/`vlc` never appear
+    as keywords), and the same trade applies with a sharper edge: adding `language` to the `documents` union row pulls
+    that tool group into turns like "what language is this code in", which is item 30's cost in a new place. Ruling
+    asked: add narrow tokens (`set language`, `locale`, the codes themselves), leave it to prose and let the paid
+    §3.2 eval judge, or give the locale act its own keyword row and accept a second `documents` carrier.
+
+33. **`documents[language]` writes Word's Normal template, which no file-snapshot undo model can invert, and the
+    roadmap's dispatch list names a retired spelling** — opened by §9.16, 2026-12-06.
+    `office_control.set_word_language` mutates `word.NormalTemplate` (`office_control.py:81`), i.e. the template that
+    seeds *future* documents, not the file the user named; the manual says so in plain words
+    (`skills/windows-office/SKILL.md:16-17`). Roadmap §4.3 plans `push_undo` calls at "the write-class dispatch points
+    (`write_file`, `patch_file`, `move_files`, `edit_docx_safe`, `set_volume`, `system` actions)" and **`undo_stack.py`
+    does not exist** (`ls` and a repo-wide grep for `push_undo` both return nothing outside that paragraph), so the
+    sentence is a forecast, not a caller to update. Two defects are waiting in it: the list keys on a name that is now
+    an alias row — the exact silent-miss shape that §9.16's `_tool_succeeded` fix is about — and it omits the locale
+    act entirely, whose inverse is not a file restore. Worse, the tree already contains two *different* ad hoc
+    reversibility mechanisms: `document_tools._backup` (`document_tools.py:10-15`, called at `:25`, `:66`, `:109`)
+    writes a timestamped `.bak_YYYYmmdd_HHMMSS` copy next to the original with **no pruning anywhere in the repo**,
+    while `edit_docx_safe` relies on being "locked, atomic" and creates no backup at all. So of the four mutating acts,
+    one has a copy nobody cleans up, one has an atomicity guarantee, one has nothing, and one modifies application
+    state. **The question is which model Phase 4 adopts**: centralise on the stack and give `language` an
+    app-setting inverse (capture the previous locale, restore it), or declare `language` irreversible-with-warning and
+    reclassify it, and in either case whether the ad hoc `.bak_` files are folded in or deleted. Recorded here because
+    Phase 1 must not silently teach the model that `documents[language]` is as reversible as `documents[edit]`.
+
+34. **The keyword union is now frozen by an equality leg, which is a deliberate difference from `media`** — opened by
+    §9.16, 2026-12-06. `test_documents_cluster.py:796` asserts
+    `set(pc.EXTRA_KEYWORDS["documents"]) == union(RETIRED_KEYWORDS.values())`, so the nine tokens are pinned as a set,
+    not spot-checked. §9.15's `media` cluster recorded the opposite posture (item 30: "nothing pins the answer — the
+    suite asserts membership only"), and that asymmetry is the thing to notice: this leg makes a future routing
+    *improvement* require editing a test, which is the friction that keeps keyword tables from being tuned. It is
+    worth having for a namespace collapse — the whole claim is "a rename, not a behaviour change" — but the next
+    contributor who adds `mpv`-style tokens to `documents` will meet a red equality assertion whose message says
+    "wrong set", not "you changed routing policy". If item 32 lands, this leg is the one that must be retargeted, and
+    the retarget is the disclosure that the freeze was broken on purpose.
 
 ## 15. Where this step's evidence lives
 
