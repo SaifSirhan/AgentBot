@@ -116,6 +116,18 @@ ALIASES = {
     "rag_search": ("memory", "search"),
     "list_brains": ("memory", "brains"),
     "set_name": ("memory", "name"),
+    # The `telegram` cluster (roadmap Phase 1 step 6). Six of these seven names
+    # were inline dispatcher branches and only `telegram_user_send` carried a
+    # spec. The two group-chat reads are here as well as in the schema: they were
+    # routed by name alone, with no description and no evidence row, so the
+    # cluster row is the first place either says what it does.
+    "send_telegram_message": ("telegram", "notify"),
+    "telegram_user_send": ("telegram", "send"),
+    "telegram_user_delete": ("telegram", "delete"),
+    "telegram_user_edit": ("telegram", "edit"),
+    "send_image_telegram": ("telegram", "image"),
+    "search_group_chat": ("telegram", "search"),
+    "grep_group_chat": ("telegram", "grep"),
 }
 
 

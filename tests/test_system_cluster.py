@@ -262,9 +262,10 @@ class SystemAliasTests(unittest.TestCase):
                 if isinstance(target, str)}
         self.assertEqual(bare, set())
         # Every cluster collapse adds its retired spellings here: 31 through the
-        # `system` cluster, plus the eleven web names, the ten tasks names and
-        # the five new memory names (`remember_fact` was already counted).
-        self.assertEqual(len(tool_registry.ALIASES), 57)
+        # `system` cluster, plus the eleven web names, the ten tasks names, the
+        # five new memory names (`remember_fact` was already counted) and the
+        # seven telegram names.
+        self.assertEqual(len(tool_registry.ALIASES), 64)
 
     def test_an_old_name_runs_the_same_handler_as_the_cluster(self):
         seen = []
@@ -471,8 +472,8 @@ class SystemManualApprovalContractTests(unittest.TestCase):
         flat = self.manual()
         self.assertIn(
             'system(action="shutdown"), system(action="restart"), and '
-            "telegram_user_delete are executed only by a desktop approval, "
-            "never by a word in the tool input.", flat)
+            "telegram(action=\"delete\") are executed only by a desktop "
+            "approval, never by a word in the tool input.", flat)
 
     def test_the_delete_spelling_matches_the_refusal(self):
         flat = self.manual()

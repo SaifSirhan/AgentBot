@@ -303,9 +303,10 @@ class ResolveAliasTargetTests(unittest.TestCase):
 
 
 class AgentRegistryIntegrationTests(unittest.TestCase):
-    # The registry holds what a model can be shown. The retired `files` and `web`
-    # names are dispatchable aliases, not declarations, so they are absent here
-    # and represented by the one cluster that answers them.
+    # The registry holds what a model can be shown. The retired spellings the
+    # namespace collapses left behind are dispatchable aliases, not
+    # declarations, so they are absent here and represented by the one cluster
+    # that answers them.
     CORE_TOOLS = {
         "execute_python",
         "system",
@@ -317,7 +318,7 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         "weather",
         "news",
         "memory",
-        "telegram_user_send",
+        "telegram",
         "uia_click",
         "uia_type",
         "screen_copilot",

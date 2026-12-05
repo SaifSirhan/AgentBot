@@ -260,9 +260,9 @@ class TasksAliasTests(unittest.TestCase):
         bare = {name for name, target in tool_registry.ALIASES.items()
                 if isinstance(target, str)}
         self.assertEqual(bare, set())
-        # 42 through the `web` cluster, plus the ten `tasks` names and the five
-        # new `memory` names.
-        self.assertEqual(len(tool_registry.ALIASES), 57)
+        # 42 through the `web` cluster, plus the ten `tasks` names, the five
+        # new `memory` names and the seven `telegram` names.
+        self.assertEqual(len(tool_registry.ALIASES), 64)
 
     def test_an_old_name_runs_the_same_handler_as_the_cluster(self):
         seen = []

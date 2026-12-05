@@ -1558,8 +1558,8 @@ def _build_plan_prompt(user_request, context, correction=None, native=False):
             "- screen (any action), clipboard_read\n"
             "- memory[remember], memory[forget], memory[name] "
             "(personal memory writes)\n"
-            "- telegram_user_send, telegram_user_delete, telegram_user_edit\n"
-            "- describe_image, send_image_telegram\n"
+            "- telegram (any action)\n"
+            "- describe_image\n"
             "- web[browse] and every other web action but search/summarize "
             "(browser control is disabled in groups)\n"
             "- execute_python, inspect_docx (local code and file access)\n"
@@ -5190,15 +5190,16 @@ def telegram_user_delete(input_str):
     tokens = [p.lower() for p in parts]
     if "confirm" in tokens:
         return ("ERROR: 'confirm' from a tool call is not user approval; nothing "
-                "was deleted. To request deletion, call telegram_user_delete("
-                "'Contact|text|execute'); the user will be asked to approve.")
+                'was deleted. To request deletion, call telegram(action="delete", '
+                "input='Contact|text|execute'); the user will be asked to approve.")
     try:
         import telegram_user
         if "execute" not in tokens:
             return _agent_facing_preview(telegram_user.delete_tool(input_str))
         clean = [p for p in parts if p.lower() != "execute"]
         if len(clean) < 2:
-            return "ERROR: telegram_user_delete needs 'Contact|text' plus 'execute'."
+            return ("ERROR: telegram(action=\"delete\") needs "
+                    "'Contact|text' plus 'execute'.")
         objective = (f"Delete Telegram message(s) matching '{clean[1]}' "
                      f"in '{clean[0]}'")
         if not kali_bus.request_action_approval(
@@ -5514,7 +5515,7 @@ VALID_TOOLS = {
     "skill_manage", "load_skill", "browse_web", "sprite_control",
     "musicapp_control",
     "kali_task", "kali_scope",
-    "screen", "files", "web", "tasks", "memory",
+    "screen", "files", "web", "tasks", "memory", "telegram",
 }
 
 
@@ -5775,7 +5776,8 @@ def search_group_chat(input_str):
     date_filter = parts[1].strip() if len(parts) > 1 else None
 
     if not query:
-        return "ERROR: search_group_chat needs a search query. Use 'query' or 'query|2023'."
+        return ("ERROR: telegram(action=\"search\") needs a search query. "
+                "Use 'query' or 'query|2023'.")
 
     rag = get_rag()
     if rag.collection.count() == 0:
@@ -5862,6 +5864,70 @@ def grep_group_chat(input_str):
 
     header = f"Found {len(matches)} exact match(es) for '{keyword}':\n\n"
     return header + "\n".join(matches)
+
+
+TELEGRAM_ACTIONS = {
+    # action: (handler name, whether the handler takes the text, minimum input
+    # length, what the input must hold). The `memory` shape: all seven take one
+    # string, and each keeps its own parsing of the `Contact|text` envelope.
+    #
+    # Only `telegram_user_send` ever carried a schema, and it carried minLength 3
+    # plus `^[^|]+\|[\s\S]+$`. The 3 moves here. The pattern does not: it belongs
+    # to four of the seven acts and not to `notify`, which takes plain text, so a
+    # cluster-wide schema would have widened what `notify` accepts in a way no
+    # member ever asked for. `telegram_user.send_telegram_tool` refuses a
+    # pipe-less input before any connection opens, so the verdict is unchanged.
+    #
+    # The other six floors are new but narrow: `search_group_chat` and
+    # `grep_group_chat` already refused an empty query inside themselves, and an
+    # empty argument to the other four asks Telegram to send, delete, or edit
+    # nothing at all.
+    "notify": ("send_telegram_message", True, 1, "the message text"),
+    "send": ("telegram_user_send", True, 3, "'Contact|message'"),
+    "delete": ("telegram_user_delete", True, 1, "'Contact|text' or 'Contact|text|execute'"),
+    "edit": ("telegram_user_edit", True, 1, "'Contact|old text|new text'"),
+    "image": ("send_image_telegram", True, 1, "'Contact|image_path'"),
+    "search": ("search_group_chat", True, 1, "the words to search for"),
+    "grep": ("grep_group_chat", True, 1, "the exact text to find"),
+}
+
+TELEGRAM_ACTION_EFFECTS = {
+    # Two acts read a local export of the group chat. The other five put a
+    # message, an image, or a deletion in front of another person, which is the
+    # same class `telegram_user_send` already declared: it cannot be undone from
+    # here. So the cluster's worst act is system_control, not write.
+    "search": "read_only",
+    "grep": "read_only",
+    "notify": "system_control",
+    "send": "system_control",
+    "delete": "system_control",
+    "edit": "system_control",
+    "image": "system_control",
+}
+
+
+def telegram_tool(inp):
+    """Send, edit, delete, or search Telegram messages as the user or the bot.
+
+    Input: {"action": one of the telegram actions, "input": the argument}. The
+    resolved action picks the handler, so `delete` still reaches
+    `telegram_user_delete` and keeps the model-facing confirmation contract: the
+    wrapper previews unless the input says `execute`, and only an approved
+    `execute` opens the desktop dialog. Reaching `telegram_user.delete_tool` from
+    here would skip both.
+    """
+    data = inp if isinstance(inp, dict) else {"input": inp}
+    action = str(data.get("action", "")).strip().lower()
+    if action not in TELEGRAM_ACTIONS:
+        return ("ERROR: unknown telegram action %r. Use one of: %s."
+                % (action, ", ".join(sorted(TELEGRAM_ACTIONS))))
+    handler_name, takes_text, min_length, hint = TELEGRAM_ACTIONS[action]
+    argument = _cluster_input_text(data)
+    if len(str(argument).strip()) < min_length:
+        return (f"ERROR: telegram '{action}' needs {hint} in its input. "
+                f'Example: {{"action": "' + action + '", "input": "' + hint + '"}')
+    handler = _live_tool_func(globals()[handler_name])
+    return handler(argument) if takes_text else handler()
 
 
 # ---------------------------
@@ -7417,14 +7483,36 @@ def _build_tool_registry():
             action_effects=dict(MEMORY_ACTION_EFFECTS),
         ),
         ToolSpec(
-            name="telegram_user_send",
+            name="telegram",
             description=(
-                "Send a Telegram message as the user: 'Contact|message'."),
-            input_schema=_input_string(
-                min_length=3, pattern=r"^[^|]+\|[\s\S]+$"),
+                "Work Telegram with one action: notify = plain text through the "
+                "bot, send 'Contact|message', edit 'Contact|old|new', image "
+                "'Contact|path', delete 'Contact|text' (a preview; add "
+                "'|execute' for an approval dialog), search or grep the exported "
+                "group chat. Input: {\"action\": one of those, \"input\": the "
+                "argument}."),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": sorted(TELEGRAM_ACTIONS)},
+                    # A string for all seven: none of the retired members took a
+                    # structured input, so no object arm is carried over.
+                    "input": {"type": "string"},
+                },
+                "required": ["action"],
+                "additionalProperties": False,
+            },
             effect_class="system_control",
-            timeout=20,
-            func=telegram_user_send,
+            # `telegram_user_send` was the only member with a limit, 20 seconds,
+            # and it fitted: a send is one round trip. `search` is the outlier —
+            # it loads the RAG index on first use, which measured 18.94-21.46 s
+            # cold across three fresh processes against 0.09-0.10 s warm. A 20 s
+            # ceiling would put an ordinary cold search within a second of a
+            # timeout, so the cluster carries the 45 s `memory` and `system` use.
+            timeout=45,
+            func=telegram_tool,
+            action_effects=dict(TELEGRAM_ACTION_EFFECTS),
         ),
         ToolSpec(
             name="sprite_control",
@@ -7545,7 +7633,7 @@ def _live_tool_func(func):
 OBJECT_INPUT_TOOLS = frozenset({
     "edit_docx_safe", "sprite_control", "musicapp_control", "kali_task",
     "screen_copilot", "screen", "files", "system", "web", "tasks", "memory",
-    "delegate_task",
+    "telegram", "delegate_task",
 })
 
 
@@ -7659,18 +7747,11 @@ def _execute_tool_impl(action):
     elif tool == 'weather':                return weather(inp)
     elif tool == 'air_quality':            return air_quality(inp)
     elif tool == 'news':                   return news(inp)
-    elif tool == 'send_telegram_message':  return send_telegram_message(inp)
-    elif tool == "telegram_user_send":     return telegram_user_send(action.get("input", ""))
-    elif tool == "telegram_user_delete":   return telegram_user_delete(action.get("input", ""))
-    elif tool == "telegram_user_edit":     return telegram_user_edit(action.get("input", ""))
-    elif tool == "send_image_telegram":    return send_image_telegram(action.get("input", ""))
     elif tool == "reply_with_gif":         return reply_with_gif(action.get("input", ""))
     elif tool == 'send_gif':               return send_gif(inp)
     elif tool == 'whitelist':              return whitelist(inp)
     elif tool == 'send_maps_list':         return send_maps_list(inp)
     elif tool == 'rag_index':              return index_documents(inp)
-    elif tool == 'search_group_chat':      return search_group_chat(inp)
-    elif tool == 'grep_group_chat':        return grep_group_chat(inp)
     elif tool == 'hardware_scan':          return hardware_scan()
     elif tool == 'recommend_models':       return recommend_models()
     elif tool == 'scan_file':              return security_tools.scan_file(inp)

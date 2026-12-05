@@ -1992,9 +1992,13 @@ class PetToolPoseTests(unittest.TestCase):
                 self.assertEqual(self.pet.pet_state, "thinking")
 
     def test_other_tools_keep_the_laptop(self):
+        # `telegram[search]` and `telegram[grep]` read the exported chat but were
+        # never book poses, so the collapse must not hand them one just because
+        # the cluster now carries read actions.
         for tool in ("search_web", "web[fetch]", "web[browse]", "write_file",
                      "patch_file", "open_app", "system_status", "chat",
-                     "find_files", "grep_group_chat"):
+                     "find_files", "grep_group_chat", "telegram[search]",
+                     "telegram[grep]", "telegram[notify]"):
             with self.subTest(tool=tool):
                 self.window._live_steps = []
                 self._report(tool)

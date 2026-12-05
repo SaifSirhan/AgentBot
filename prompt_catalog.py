@@ -106,11 +106,11 @@ DESCRIPTIONS = {
     "save_macro": "Save a reusable click/type/hotkey macro.",
     "play_macro": "Run a saved macro by name.",
     "watch_system_condition": "Notify once when battery, CPU or RAM crosses a threshold. Input: condition|target_percent|message.",
-    "send_telegram_message": "Notify the user via their own Telegram bot.",
-    "telegram_user_send": "Send a Telegram message as the user.",
-    "telegram_user_delete": "Preview or delete the user's Telegram messages.",
-    "telegram_user_edit": "Edit a recent Telegram message as the user.",
-    "send_image_telegram": "Send an image on Telegram as the user.",
+    "telegram": (
+        "Work Telegram with one action: notify 'text' through the bot, send "
+        "'Contact|message', edit 'Contact|old|new', image 'Contact|path', "
+        "delete 'Contact|text' (previews; '|execute' asks for approval), "
+        "search or grep the exported group chat."),
     "send_gif": "Send a GIF to a named contact as the user.",
     "send_maps_url": "Build and send one Google Maps link.",
     "send_maps_list": "Build and send several Google Maps links.",
@@ -184,10 +184,9 @@ EXTRA_KEYWORDS = {
     "capability_health": ("health", "status", "capabilities", "capability",
                           "preflight", "diagnostic", "diagnostics",
                           "degraded", "unavailable"),
-    "send_telegram_message": ("telegram", "message", "send", "notify", "text"),
-    "telegram_user_send": ("telegram", "send", "message", "user", "text"),
-    "telegram_user_delete": ("telegram", "delete", "remove", "message"),
-    "telegram_user_edit": ("telegram", "edit", "message"),
+    "telegram": ("telegram", "message", "send", "notify", "text", "user",
+                 "delete", "remove", "edit", "image", "photo", "picture",
+                 "group", "chat", "search", "grep", "export"),
     "memory": ("search", "documents", "notes", "files", "rag", "remember",
                "save", "memory", "fact", "forget", "delete", "list", "brains",
                "set", "name"),

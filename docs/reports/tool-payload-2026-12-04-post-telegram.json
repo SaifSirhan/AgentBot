@@ -1,0 +1,813 @@
+{
+  "generated_at": "2026-12-04T03:30:16+00:00",
+  "commit": "fbd95a3",
+  "interpreter": "3.11.9",
+  "counter": "chars = len(json.dumps(spec, ensure_ascii=False)); est tokens = chars / 4",
+  "scenarios": {
+    "default": {
+      "tool_count": 64,
+      "total_chars": 22650,
+      "est_tokens_chars_div_4": 5663,
+      "tools": [
+        {
+          "name": "kali_task",
+          "chars": 969
+        },
+        {
+          "name": "memory",
+          "chars": 864
+        },
+        {
+          "name": "tasks",
+          "chars": 848
+        },
+        {
+          "name": "files",
+          "chars": 726
+        },
+        {
+          "name": "web",
+          "chars": 725
+        },
+        {
+          "name": "telegram",
+          "chars": 621
+        },
+        {
+          "name": "sprite_control",
+          "chars": 602
+        },
+        {
+          "name": "system",
+          "chars": 577
+        },
+        {
+          "name": "delegate_task",
+          "chars": 510
+        },
+        {
+          "name": "screen",
+          "chars": 462
+        },
+        {
+          "name": "watch_system_condition",
+          "chars": 435
+        },
+        {
+          "name": "click_coordinates",
+          "chars": 339
+        },
+        {
+          "name": "edit_document",
+          "chars": 338
+        },
+        {
+          "name": "edit_docx_safe",
+          "chars": 337
+        },
+        {
+          "name": "inspect_docx",
+          "chars": 337
+        },
+        {
+          "name": "musicapp_control",
+          "chars": 331
+        },
+        {
+          "name": "load_skill",
+          "chars": 327
+        },
+        {
+          "name": "queue_on_ytm",
+          "chars": 327
+        },
+        {
+          "name": "stream_media",
+          "chars": 325
+        },
+        {
+          "name": "close_music_tab",
+          "chars": 322
+        },
+        {
+          "name": "skill_manage",
+          "chars": 321
+        },
+        {
+          "name": "get_video_links",
+          "chars": 316
+        },
+        {
+          "name": "scan_file",
+          "chars": 314
+        },
+        {
+          "name": "send_maps_list",
+          "chars": 313
+        },
+        {
+          "name": "send_gif",
+          "chars": 309
+        },
+        {
+          "name": "uia_type",
+          "chars": 309
+        },
+        {
+          "name": "youtube_search",
+          "chars": 309
+        },
+        {
+          "name": "save_macro",
+          "chars": 307
+        },
+        {
+          "name": "execute_python",
+          "chars": 306
+        },
+        {
+          "name": "quarantine_file",
+          "chars": 306
+        },
+        {
+          "name": "read_word_doc",
+          "chars": 304
+        },
+        {
+          "name": "send_maps_url",
+          "chars": 302
+        },
+        {
+          "name": "generate_image",
+          "chars": 301
+        },
+        {
+          "name": "close_window",
+          "chars": 293
+        },
+        {
+          "name": "focus_window",
+          "chars": 293
+        },
+        {
+          "name": "describe_image",
+          "chars": 291
+        },
+        {
+          "name": "play_on_youtube",
+          "chars": 290
+        },
+        {
+          "name": "air_quality",
+          "chars": 288
+        },
+        {
+          "name": "uia_click",
+          "chars": 288
+        },
+        {
+          "name": "capability_health",
+          "chars": 281
+        },
+        {
+          "name": "scan_process",
+          "chars": 281
+        },
+        {
+          "name": "play_macro",
+          "chars": 279
+        },
+        {
+          "name": "gmail_search",
+          "chars": 277
+        },
+        {
+          "name": "kali_scope",
+          "chars": 271
+        },
+        {
+          "name": "type_text",
+          "chars": 271
+        },
+        {
+          "name": "set_word_language",
+          "chars": 268
+        },
+        {
+          "name": "gmail_unread",
+          "chars": 265
+        },
+        {
+          "name": "list_windows",
+          "chars": 265
+        },
+        {
+          "name": "recommend_models",
+          "chars": 265
+        },
+        {
+          "name": "show_last_result",
+          "chars": 265
+        },
+        {
+          "name": "gmail_read",
+          "chars": 263
+        },
+        {
+          "name": "clipboard_write",
+          "chars": 262
+        },
+        {
+          "name": "get_pixel_color",
+          "chars": 262
+        },
+        {
+          "name": "list_quarantine",
+          "chars": 262
+        },
+        {
+          "name": "clipboard_read",
+          "chars": 259
+        },
+        {
+          "name": "post_to_social",
+          "chars": 259
+        },
+        {
+          "name": "reply_with_gif",
+          "chars": 259
+        },
+        {
+          "name": "hardware_scan",
+          "chars": 256
+        },
+        {
+          "name": "stop_watching",
+          "chars": 256
+        },
+        {
+          "name": "watch_folder",
+          "chars": 253
+        },
+        {
+          "name": "run_command",
+          "chars": 250
+        },
+        {
+          "name": "news",
+          "chars": 249
+        },
+        {
+          "name": "weather",
+          "chars": 246
+        },
+        {
+          "name": "whitelist",
+          "chars": 244
+        }
+      ]
+    },
+    "group_chat": {
+      "tool_count": 64,
+      "total_chars": 22650,
+      "est_tokens_chars_div_4": 5663,
+      "tools": [
+        {
+          "name": "kali_task",
+          "chars": 969
+        },
+        {
+          "name": "memory",
+          "chars": 864
+        },
+        {
+          "name": "tasks",
+          "chars": 848
+        },
+        {
+          "name": "files",
+          "chars": 726
+        },
+        {
+          "name": "web",
+          "chars": 725
+        },
+        {
+          "name": "telegram",
+          "chars": 621
+        },
+        {
+          "name": "sprite_control",
+          "chars": 602
+        },
+        {
+          "name": "system",
+          "chars": 577
+        },
+        {
+          "name": "delegate_task",
+          "chars": 510
+        },
+        {
+          "name": "screen",
+          "chars": 462
+        },
+        {
+          "name": "watch_system_condition",
+          "chars": 435
+        },
+        {
+          "name": "click_coordinates",
+          "chars": 339
+        },
+        {
+          "name": "edit_document",
+          "chars": 338
+        },
+        {
+          "name": "edit_docx_safe",
+          "chars": 337
+        },
+        {
+          "name": "inspect_docx",
+          "chars": 337
+        },
+        {
+          "name": "musicapp_control",
+          "chars": 331
+        },
+        {
+          "name": "load_skill",
+          "chars": 327
+        },
+        {
+          "name": "queue_on_ytm",
+          "chars": 327
+        },
+        {
+          "name": "stream_media",
+          "chars": 325
+        },
+        {
+          "name": "close_music_tab",
+          "chars": 322
+        },
+        {
+          "name": "skill_manage",
+          "chars": 321
+        },
+        {
+          "name": "get_video_links",
+          "chars": 316
+        },
+        {
+          "name": "scan_file",
+          "chars": 314
+        },
+        {
+          "name": "send_maps_list",
+          "chars": 313
+        },
+        {
+          "name": "send_gif",
+          "chars": 309
+        },
+        {
+          "name": "uia_type",
+          "chars": 309
+        },
+        {
+          "name": "youtube_search",
+          "chars": 309
+        },
+        {
+          "name": "save_macro",
+          "chars": 307
+        },
+        {
+          "name": "execute_python",
+          "chars": 306
+        },
+        {
+          "name": "quarantine_file",
+          "chars": 306
+        },
+        {
+          "name": "read_word_doc",
+          "chars": 304
+        },
+        {
+          "name": "send_maps_url",
+          "chars": 302
+        },
+        {
+          "name": "generate_image",
+          "chars": 301
+        },
+        {
+          "name": "close_window",
+          "chars": 293
+        },
+        {
+          "name": "focus_window",
+          "chars": 293
+        },
+        {
+          "name": "describe_image",
+          "chars": 291
+        },
+        {
+          "name": "play_on_youtube",
+          "chars": 290
+        },
+        {
+          "name": "air_quality",
+          "chars": 288
+        },
+        {
+          "name": "uia_click",
+          "chars": 288
+        },
+        {
+          "name": "capability_health",
+          "chars": 281
+        },
+        {
+          "name": "scan_process",
+          "chars": 281
+        },
+        {
+          "name": "play_macro",
+          "chars": 279
+        },
+        {
+          "name": "gmail_search",
+          "chars": 277
+        },
+        {
+          "name": "kali_scope",
+          "chars": 271
+        },
+        {
+          "name": "type_text",
+          "chars": 271
+        },
+        {
+          "name": "set_word_language",
+          "chars": 268
+        },
+        {
+          "name": "gmail_unread",
+          "chars": 265
+        },
+        {
+          "name": "list_windows",
+          "chars": 265
+        },
+        {
+          "name": "recommend_models",
+          "chars": 265
+        },
+        {
+          "name": "show_last_result",
+          "chars": 265
+        },
+        {
+          "name": "gmail_read",
+          "chars": 263
+        },
+        {
+          "name": "clipboard_write",
+          "chars": 262
+        },
+        {
+          "name": "get_pixel_color",
+          "chars": 262
+        },
+        {
+          "name": "list_quarantine",
+          "chars": 262
+        },
+        {
+          "name": "clipboard_read",
+          "chars": 259
+        },
+        {
+          "name": "post_to_social",
+          "chars": 259
+        },
+        {
+          "name": "reply_with_gif",
+          "chars": 259
+        },
+        {
+          "name": "hardware_scan",
+          "chars": 256
+        },
+        {
+          "name": "stop_watching",
+          "chars": 256
+        },
+        {
+          "name": "watch_folder",
+          "chars": 253
+        },
+        {
+          "name": "run_command",
+          "chars": 250
+        },
+        {
+          "name": "news",
+          "chars": 249
+        },
+        {
+          "name": "weather",
+          "chars": 246
+        },
+        {
+          "name": "whitelist",
+          "chars": 244
+        }
+      ]
+    },
+    "autonomous_loop": {
+      "tool_count": 68,
+      "total_chars": 23864,
+      "est_tokens_chars_div_4": 5966,
+      "tools": [
+        {
+          "name": "kali_task",
+          "chars": 969
+        },
+        {
+          "name": "memory",
+          "chars": 864
+        },
+        {
+          "name": "tasks",
+          "chars": 848
+        },
+        {
+          "name": "files",
+          "chars": 726
+        },
+        {
+          "name": "web",
+          "chars": 725
+        },
+        {
+          "name": "telegram",
+          "chars": 621
+        },
+        {
+          "name": "sprite_control",
+          "chars": 602
+        },
+        {
+          "name": "system",
+          "chars": 577
+        },
+        {
+          "name": "delegate_task",
+          "chars": 510
+        },
+        {
+          "name": "screen",
+          "chars": 462
+        },
+        {
+          "name": "watch_system_condition",
+          "chars": 435
+        },
+        {
+          "name": "finish",
+          "chars": 434
+        },
+        {
+          "name": "click_coordinates",
+          "chars": 339
+        },
+        {
+          "name": "edit_document",
+          "chars": 338
+        },
+        {
+          "name": "edit_docx_safe",
+          "chars": 337
+        },
+        {
+          "name": "inspect_docx",
+          "chars": 337
+        },
+        {
+          "name": "musicapp_control",
+          "chars": 331
+        },
+        {
+          "name": "load_skill",
+          "chars": 327
+        },
+        {
+          "name": "queue_on_ytm",
+          "chars": 327
+        },
+        {
+          "name": "stream_media",
+          "chars": 325
+        },
+        {
+          "name": "close_music_tab",
+          "chars": 322
+        },
+        {
+          "name": "skill_manage",
+          "chars": 321
+        },
+        {
+          "name": "get_video_links",
+          "chars": 316
+        },
+        {
+          "name": "scan_file",
+          "chars": 314
+        },
+        {
+          "name": "send_maps_list",
+          "chars": 313
+        },
+        {
+          "name": "send_gif",
+          "chars": 309
+        },
+        {
+          "name": "uia_type",
+          "chars": 309
+        },
+        {
+          "name": "youtube_search",
+          "chars": 309
+        },
+        {
+          "name": "save_macro",
+          "chars": 307
+        },
+        {
+          "name": "execute_python",
+          "chars": 306
+        },
+        {
+          "name": "quarantine_file",
+          "chars": 306
+        },
+        {
+          "name": "read_word_doc",
+          "chars": 304
+        },
+        {
+          "name": "send_maps_url",
+          "chars": 302
+        },
+        {
+          "name": "generate_image",
+          "chars": 301
+        },
+        {
+          "name": "close_window",
+          "chars": 293
+        },
+        {
+          "name": "focus_window",
+          "chars": 293
+        },
+        {
+          "name": "describe_image",
+          "chars": 291
+        },
+        {
+          "name": "play_on_youtube",
+          "chars": 290
+        },
+        {
+          "name": "air_quality",
+          "chars": 288
+        },
+        {
+          "name": "uia_click",
+          "chars": 288
+        },
+        {
+          "name": "capability_health",
+          "chars": 281
+        },
+        {
+          "name": "scan_process",
+          "chars": 281
+        },
+        {
+          "name": "play_macro",
+          "chars": 279
+        },
+        {
+          "name": "gmail_search",
+          "chars": 277
+        },
+        {
+          "name": "kali_scope",
+          "chars": 271
+        },
+        {
+          "name": "type_text",
+          "chars": 271
+        },
+        {
+          "name": "set_word_language",
+          "chars": 268
+        },
+        {
+          "name": "gmail_unread",
+          "chars": 265
+        },
+        {
+          "name": "list_windows",
+          "chars": 265
+        },
+        {
+          "name": "recommend_models",
+          "chars": 265
+        },
+        {
+          "name": "scratchpad_write",
+          "chars": 265
+        },
+        {
+          "name": "show_last_result",
+          "chars": 265
+        },
+        {
+          "name": "gmail_read",
+          "chars": 263
+        },
+        {
+          "name": "clipboard_write",
+          "chars": 262
+        },
+        {
+          "name": "get_pixel_color",
+          "chars": 262
+        },
+        {
+          "name": "list_quarantine",
+          "chars": 262
+        },
+        {
+          "name": "scratchpad_read",
+          "chars": 262
+        },
+        {
+          "name": "clipboard_read",
+          "chars": 259
+        },
+        {
+          "name": "post_to_social",
+          "chars": 259
+        },
+        {
+          "name": "reply_with_gif",
+          "chars": 259
+        },
+        {
+          "name": "hardware_scan",
+          "chars": 256
+        },
+        {
+          "name": "stop_watching",
+          "chars": 256
+        },
+        {
+          "name": "request_tool",
+          "chars": 253
+        },
+        {
+          "name": "watch_folder",
+          "chars": 253
+        },
+        {
+          "name": "run_command",
+          "chars": 250
+        },
+        {
+          "name": "news",
+          "chars": 249
+        },
+        {
+          "name": "weather",
+          "chars": 246
+        },
+        {
+          "name": "whitelist",
+          "chars": 244
+        }
+      ]
+    }
+  }
+}

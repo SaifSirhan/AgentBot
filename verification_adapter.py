@@ -293,6 +293,19 @@ DOMAIN_ACTION_EVIDENCE = {
     ("memory", "remember"): TOOL_EVIDENCE["remember"],
     ("memory", "forget"): TOOL_EVIDENCE["forget"],
     ("memory", "name"): TOOL_EVIDENCE["set_name"],
+    # The `telegram` cluster. Five rows, one per outward act, carried by identity
+    # from the flat table rather than restated, so `delete` keeps reading the
+    # trailing token the same way and the two tables cannot drift apart. The two
+    # group-chat reads need no row: they fall through `tool_is_read_only` to
+    # `read`, and that is the change, and it is deliberate. Neither name had a
+    # spec, a flat row, or a legacy read-only row, so an honest "I searched the
+    # export" evidenced nothing at all until the cluster declared the action
+    # read_only.
+    ("telegram", "notify"): TOOL_EVIDENCE["send_telegram_message"],
+    ("telegram", "send"): TOOL_EVIDENCE["telegram_user_send"],
+    ("telegram", "edit"): TOOL_EVIDENCE["telegram_user_edit"],
+    ("telegram", "image"): TOOL_EVIDENCE["send_image_telegram"],
+    ("telegram", "delete"): TOOL_EVIDENCE["telegram_user_delete"],
 }
 
 
