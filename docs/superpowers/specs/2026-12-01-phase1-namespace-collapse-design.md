@@ -4110,13 +4110,14 @@ depended on it. `scratch/keep_awake.py` holds the machine awake through a pass b
 process-scoped and self-reverting; the plan's sleep-after is 1,200 s on AC, so a long sweep would otherwise end
 itself. Census: `scratch/desktop_catalog_counts.py` (AST + `git show 26c7480:prompt_catalog.py`, handling the
 `frozenset({...})` Call node) gives `OS_TOOLS` 18 → 16, `DESCRIPTIONS` 40 → 38, `EXTRA_KEYWORDS` 31 → 31 and
-`STREMIO_TOOLS` 4 → 4 with empty hit lists on both sides. Rule reach: `scratch/desktop_rule_reach.py` with
-`reach_base.txt` / `reach_dirty.txt` and the `.cols` digests — nine probes, triples identical, tool counts −2.
+`STREMIO_TOOLS` 4 → 4 with empty hit lists on both sides. Rule reach: `scratch/desktop_rule_reach.py`, run once per tree, with the outputs
+`%TEMP%\kestrel_probe\reach_base.txt` / `reach_dirty.txt` and the `.cols` digests — nine probes, triples identical,
+tool counts −2.
 Payload: `scratch/desktop_payload_pre.json` / `desktop_payload_post.json` (plus the `.prompt` captures), the source of
 52 → 50 rows / 20,206 → 19,839 and the 851-out / 484-in attribution. Verifier A/B: `scratch/desktop_evidence_ab.py`
-run from both trees, outputs `kestrel_probe/ev_base.json` and `ev_dirty.json` — the file that turned my own smoke's
+run from both trees, outputs `%TEMP%\kestrel_probe\ev_base.json` and `ev_dirty.json` — the file that turned my own smoke's
 false leg into item 36's measured parity. Pre-existing-red attribution for `test_verification_adapter`:
-`kestrel_probe/vadapter_base.log` + `vadapter_base_names.txt` against `vadapter_dirty_names.txt`, same 10 names on
+`%TEMP%\kestrel_probe\vadapter_base.log` + `vadapter_base_names.txt` against `vadapter_dirty_names.txt`, same 10 names on
 both sides. Gates: `tests/test_desktop_cluster.py` (898 lines, 99 tests) and `tests/gui_desktop_cluster_smoke.py`
 (327 lines, 25 legs, real Tk sentinel). The baseline comparison tree is
 `git worktree add --detach C:/Users/USER/AgentBot_base_desktop 26c7480`, and it is removed once this pair is
