@@ -1998,6 +1998,203 @@ and never reads the real one. Grepping `tests/` and `skills/*/SKILL.md` for the 
 `git diff --name-only` lists three `.md` files and no `.py` — so the 2,531-test sweep that gated ruling 5
 still describes this tree, and no sweep was re-run for it.
 
+### 9.13 Step 6, fourth cluster landed: `telegram` (2026-12-04)
+
+**What shipped.** One registry row, `telegram`, whose `action` enum has seven values, replaces seven advertised
+names: `send_telegram_message`, `telegram_user_send`, `telegram_user_delete`, `telegram_user_edit`,
+`send_image_telegram`, `search_group_chat`, `grep_group_chat`. **One carried a `ToolSpec` and six did not** —
+counted with an AST walk of `ToolSpec(` call sites, not recalled: **21 in the `fbd95a3` tree, 21 here**, with
+`telegram_user_send` out and `telegram` in (agent.py:7485), which the payload dumps agree with independently
+(`declarations 21` in both). Two declaration-neutral collapses in a row. All seven stay dispatchable — every one
+is still a `VALID_TOOLS` member (:5512 lists the two group-chat reads, :5502-5505 the five outward names) — and
+none is advertised: `agent._PROMPT_TOOL_NAMES` renders **62 names**, `telegram` among them and none of the seven
+retired spellings (`test_telegram_cluster.py:699`). `TELEGRAM_ACTIONS` (agent.py:5869) keeps each member's own
+grammar as `(handler, takes_text, min_length, hint)`; **all seven take the envelope string**, so this is the first
+cluster with no `takes_text=False` row and no structured arm — a `notify` is plain text, a `send` is
+`Contact|message`, an `edit` is `Contact|old|new`, and one field carries all four shapes.
+`TELEGRAM_ACTION_EFFECTS` (:5894) declares `search`/`grep` `read_only` and the five outward acts
+`system_control`, and the declared class is the worst member's, re-checked by `ToolSpec.__post_init__`.
+`telegram_tool` (:5909) is the thin dispatcher. No handler body moved.
+
+**The timeout is not the registered predecessor's, and the reason is the same cold index.** `telegram_user_send`
+declared `timeout=20`, which the cluster does not inherit: `search_group_chat` loads the RAG index on first use,
+measured **18.94–21.46 s cold across three fresh processes against 0.09–0.10 s warm**, so a 20 s ceiling would
+put an ordinary cold search within a second of a timeout. The comment at :7507-7512 carries those figures and the
+cluster takes the 45 s `memory` and `system` already use.
+
+**Nothing had to be re-nested, and that is a tested claim rather than an absence of one.** The retired spec's
+`input` was `{"type":"string","minLength":3,"pattern":"^[^|]+\\|[\\s\\S]+$"}`, and §4's collapse rule is that the
+schema travels. It could not travel whole: the pattern belongs to four of the seven acts and not to `notify`,
+which takes plain text, so a cluster-wide pattern would *widen* what `notify` accepts beyond anything a member
+ever asked for. What moved is the floor — `min_length: 3` sits on `send` in `TELEGRAM_ACTIONS` — and
+`telegram_user.send_telegram_tool` still refuses a pipe-less input before any connection opens, so the verdict is
+unchanged while the message is not. `agent.OBJECT_INPUT_MEMBERS` (:6058) still holds exactly **one** pair,
+`("memory", "remember")`: no telegram member ever passed an object, so the table grows by nothing here, and
+`test_no_telegram_member_takes_an_object_input` (:166) asserts that against the seven handlers rather than
+leaving it to the reader.
+
+**The alias table grew by exactly the collapsed names.** `ALIASES` measured **57 rows at `fbd95a3`** and **64
+here**; the AST diff of the two dicts is **seven additions, zero changes, zero removals**, every addition a
+`(telegram, action)` tuple aiming at the cluster (`tool_registry.py:124-130`). No one-hop name→name row was
+reintroduced.
+
+**Payload: −1,518 chars in every scenario, with nothing else in the diff.**
+`docs/reports/tool-payload-2026-12-04-post-telegram.json` (`commit: fbd95a3`) against
+`docs/reports/tool-payload-2026-12-04-post-memory.json` (`commit: dbe0232`, the tree one cluster earlier — the
+field names the checkout the dump was generated from, which is why the two dumps are two commits apart):
+default and group_chat **70 → 64 tools, 24,168 → 22,650 chars (6,042.0 → 5,662.5 est; the dump rounds its
+`est_tokens_chars_div_4` field to 5,663)**, autonomous_loop
+**74 → 68, 25,382 → 23,864**. The attribution probe (`scratch/payload_step6_telegram.txt`) finds exactly **seven
+removed names carrying 2,139**, **one added name (`telegram`, 621 — now the sixth-heaviest row, behind
+`kali_task` 969, `memory` 864, `tasks` 848, `files` 726, `web` 725)** and **zero changed-length names in common**,
+repeated identically in all three scenarios. Cumulative for the seven collapses against the §3.1 baseline:
+10,942 + 1,518 = **12,460 chars**, and the tree now reads **4,793 chars above the ≤17,857 gate** (22,650 − 17,857).
+
+**The static prompt went up 48 chars, attributed to the last line of it.** Measured with both live blocks
+suppressed in *both* trees, so the §9.12 project-scoped-lessons trap does not ride along:
+**15,663 → 15,711 chars (3,915.8 → 3,927.8 est)**. `%TEMP%\kestrel_probe\tg_prompt_dirty_nums.txt` and
+`tg_prompt_base_nums.txt` give the routed prompt too — **9,714 → 9,762 (+48)**, whose catalog goes
+**68 → 62 tools** — and `declarations 21` in both. The line-level diff of the two clean captures
+(`%TEMP%\kestrel_probe\delta_calc.py`) is exactly **seven catalog lines totalling 514 chars out, one `telegram`
+line of 562 chars in** — both figures count the newline each line carries, so the visible text sums are 507 and
+561, and the six shorter lines are the stub-style entries (`- grep_group_chat: grep group chat`, 34 chars, up to
+`- telegram_user_delete: Preview or delete the user's Telegram messages.`, 71) while the 170-char line is
+`telegram_user_send`, the only member carrying a schema and a `[system_control, 20s]` prefix,
+plus a same-length rendered timestamp line, which is the whole +48; the catalog blocks read **80 → 74 lines**.
+On this tree the static prompt with both live blocks reads **16,189 chars (4,047.2 est)**, i.e. **2,052.8 est
+tokens of headroom** under the §14 item 12 ceiling — 12 tighter than §9.12's 2,064.8, which is what step 9 plans
+against. The trap is still live: the detached baseline worktree renders `learned_lessons_block()` at **0 chars**
+while this tree renders **478**, so the raw live pair (15,663 → 16,189) is **not** a cluster delta and is not
+published as one.
+
+**Enforcement arrived where six names had none.** The four schema-less outbound names and the two group reads each
+refused an empty argument inside themselves (`search_group_chat` returns `ERROR: search_group_chat needs a search
+query.` at :5778) or asked Telegram to act on nothing; now all seven have a `min_length` and a hint in
+`TELEGRAM_ACTIONS`, so the refusal wording changes and the verdict does not. The delete path keeps its model-facing
+contract in the wrapper rather than the schema: `telegram_user_delete` previews unless the input ends `execute`,
+and only an approved dialog lets the real `confirm` token reach `telegram_user.delete_tool`. `_agent_facing_preview`
+(:2364-2370) rewrites `|confirm` → `|execute` **only when `|confirm` is present** and appends "(The user will be
+asked to approve before this happens.)", so a model that guesses the old token is corrected in the refusal instead
+of being trusted with it — proven live in the smoke's fourth and fifth legs.
+
+**The verifier gained five rows by identity and one rule it had no way to express.**
+`verification_adapter.DOMAIN_ACTION_EVIDENCE` (:304-308) carries `notify`/`send`/`edit`/`image`/`delete`, each
+written as `("telegram", "<action>"): TOOL_EVIDENCE["<retired_name>"]` rather than restated, so the two tables
+cannot drift and `delete` keeps reading the trailing token the same callable reads. **`search` and `grep` need no
+row and that is the change**: neither name had a spec, a flat `TOOL_EVIDENCE` row, or a `LEGACY_READ_ONLY_TOOLS`
+entry, so an honest *"I searched the export"* evidenced **nothing at all**; declaring the action `read_only` makes
+`tool_is_read_only` answer `read`. This is the same widening `brains` recorded in §9.12 and it is a real loosening
+— a read claim about the group export now passes with no artifact behind it — so the guard is shown to be doing
+the work: the smoke's thirteenth leg pops `ALIASES["search_group_chat"]` and the evidence set collapses to
+`frozenset()`, and the fourteenth pops `("telegram", "delete")` and the honest *"Done — I deleted it."* is refused.
+No fallback rescues either case.
+
+**Group chat is a verified no-op on the grant side, and the only prose that changed is the BLOCKED list.**
+`SAFE_GROUP_TOOLS` (agent.py:225-229) and `GROUP_SAFE_ACTIONS` (:242-246) name **no** telegram spelling in either
+tree, so the collapse grants nothing and revokes nothing — unlike `memory`, whose `brains` gained a group grant.
+What did change is what the prompt *tells* the model: baseline listed
+`- telegram_user_send, telegram_user_delete, telegram_user_edit` and `- describe_image, send_image_telegram` —
+**four of the seven refused names**, leaving `send_telegram_message`, `search_group_chat` and `grep_group_chat`
+unlisted while still refusing them — and this tree says `- telegram (any action)` on the same line count, which
+covers all seven. Because `_group_refusal` brackets the action only for tools present in `GROUP_SAFE_ACTIONS`, a
+telegram refusal in a group turn prints plain `'telegram'`.
+
+**The manual came in under its ratchet again.** Its **12 mentions of the seven retired spellings on 12 lines**
+(`telegram_user_send` 3, `telegram_user_delete` 3, `telegram_user_edit` 2, and one each of
+`send_telegram_message`, `send_image_telegram`, `search_group_chat`, `grep_group_chat`) became **0**, replaced by
+one `- telegram:` tool-list row and **8 `telegram(action="…")` spellings**; net **41,794 → 41,791 chars**, so
+`MANUAL_BASELINE_CHARS` still reads the tasks-era **41,798** (`tests/test_skills_integration.py:40`) and
+`test_core_tools_manual_does_not_grow` passes on a shrink rather than being loosened. This is the one cluster so
+far whose manual rows use the `name(action="…")` form rather than a bracketed shorthand.
+
+**Gates.** `tests/test_telegram_cluster.py` adds **74 legs** covering dispatch of all seven actions, the seven
+retired spellings, per-action effects, batching, the approval dialog, evidence, the manual and the prompt census.
+Red-first, before any production line existed: **71 legs, 90 failures and 27 errors** (`tg_red.log`, and three
+re-runs at 27/28/32 errors as the module grew to 74). Individually green after implementation, in the sweep
+itself: `test_telegram_cluster` 74 (1.149 s), `test_hud_core` 133, `test_system_cluster` 83, `test_tool_aliases`
+7, `test_tool_registry` 72. Full sweep of this tree (`scratch/sweep_full_telegram3.txt`, one subprocess per
+module, 600 s cap): **121 modules, 3,100 tests, 5 red, 0 no-result, 14 m 36 s wall** (14:51:27 → 15:06:03).
+Baseline sweep of the same commit without the cluster (`scratch/sweep_base_fbd95a3.txt`, detached worktree
+`C:/Users/USER/AgentBot-baseline-tg` at `fbd95a3`): **120 modules, 3,026 tests, 5 red, 0 no-result**. Compared by
+failing *test name* rather than by module (`scratch/rednames_telegram_pair.txt`): **0 legs red only in this tree,
+0 only in the baseline, 16 shared** across the same five modules — `test_verification_adapter` 10,
+`test_stop_signal` 2, `test_verification_turn` 2, `test_autonomous_task_integration` 1, and `test_qoder_delegate`
+1 (item 21's leg, red since `dbe0232`). The module delta is the one new file and the test delta is **exactly 74**.
+The other three §4 gates came in measured too: `scratch/audit_post_telegram.txt` **128 tools / 128 OK**, and
+`scratch/gui_telegram_step6e.txt` — `python tests/gui_telegram_cluster_smoke.py`, **14 legs, `rc=0`,
+`blocked-claim autonomous fallbacks: 0`, no provider spend** because every leg stubs `_autonomous_native_reply`
+and makes `_call_deepseek_native` raise.
+
+**Three older modules needed their alias-count literal repointed, and the first sweep is what caught it.** The
+first full run of this tree (`scratch/sweep_full_telegram.txt`, 12:03:36) was **121 modules, 3,100 tests, 8 red**:
+the five above plus `test_memory_cluster`, `test_tasks_cluster` and `test_web_cluster`, one leg each, and all
+three the *same* assertion — `self.assertEqual(len(tool_registry.ALIASES), 57)` at `:256` / `:265` / `:212` —
+against a table the collapse makes 64 wide. Nothing else in those modules moved. They are repointed to **64** in
+this commit with each cluster's contribution named in the comment above the literal, which is a repoint and not a
+weakening: the leg still pins the table's exact size, so a silent 65th row still fails it. Confirming sweep #3
+shows all three green at their own counts (98 / 97 / 92 legs). §14 item 23 records what that tax costs for the six
+clusters still to land.
+
+**One sweep attempt is on the record as unusable, and why it was not the tests.**
+`scratch/sweep_full_telegram2.txt` stops mid-run at `40/121 test_gui_step_line | NO_RESULT at 600s (waited 826s)`
+and writes nothing for two hours after. The module is not hung — it ran 8 legs in 4.585 s in run #1 and 8 in
+3.980 s in #3, and the module after it, `test_gui_stop`, took 6.146 s. The machine entered Modern Standby at
+12:22:15 (Kernel-Power event 507; the log's last write is 12:22:18), and a `subprocess` timeout on Windows rides
+a monotonic clock that stops with the OS. Rather than
+re-run and hope, two runner defects were fixed first: `subprocess.run`'s `TimeoutExpired` path calls an **unbounded**
+`communicate()` again after killing the child, which blocks forever when a grandchild inherits the stdout handle,
+and no output line carried a timestamp, so a sleep gap and a slow module are indistinguishable. Sweep #3's runner
+holds the machine awake for its life (`prev_execution_state=0x80000000`, i.e. the hold landed), stamps every line,
+caps the post-kill drain, and reports `IDLE_GAPS none` and `SLOW_MODULES test_verification_adapter: 382s`. It was
+proven on a synthetic root containing a deliberate spawn-then-sleep module (cut off at 35 s, sweep continued)
+before being trusted with the real pair. One older capture is therefore **not** comparable to these numbers:
+`scratch/sweep_full_memory.txt` used a 300 s cap — its own lines read `test_verification_adapter | TIMEOUT_300 |
+rc=124` alongside `test_python_sandbox` and `test_execute_python` — which is why the adapter sat in *that* run's
+timeout bucket instead of reporting 9 failures + 1 error the way it does at 600 s.
+
+**Three findings the collapse exposes rather than causes.** **(1)** The delete matcher reads the raw trailing
+token, and the word the model is told to use for an approved delete is not the token it looks for: an approved
+`JEE|note|execute` deletes the message and yields `evidence for the executed delete: NONE`, while a `JEE|all`
+*preview* yields `frozenset({'delete'})`. Reproduced at `fbd95a3` through the retired spelling, so the copied alias
+row is faithful and the asymmetry is the baseline's — §14 item 22, recorded not fixed, needs a ruling. **(2)**
+`search`/`grep` now satisfy read claims that previously evidenced nothing at all; honest, and looser than the
+baseline, in the same way §9.12's `brains` row is. **(3)** Five modules pin `len(tool_registry.ALIASES)` as an
+integer literal, so each cluster costs about three disclosed test edits — §14 item 23 lists the three ways out.
+
+**Docs surfaces: README and ARCHITECTURE are clean and the wiki teaches one retired name.**
+`grep -cwE` for the seven spellings in `README.md` and `docs/ARCHITECTURE.md` returns **0 in each**, in this tree
+and at `fbd95a3` — the same no-op §9.9, §9.11 and §9.12 recorded. The published wiki is a single page this time:
+querying a read-only copy of `wiki.v1.db` for the seven spellings returns code-form hits in **two of 56 sections**,
+and only one of the two is a retired tool reference — `hybrid-rag-architecture:409` and `:549`, both describing
+`search_group_chat` as the way to filter a Chroma query by `GROUP_EXPORT_ROOT`. The other hit is not a tool at all:
+`chromadb-vector-search:307` uses ``telegram`` as an example **metadata category value** ("Set to a stable category
+such as `telegram`, `project`, `legal`…"), which the collapse does not rename and regeneration would keep.
+`telegram_user_send`, `telegram_user_delete`, `telegram_user_edit`, `send_image_telegram`, `send_telegram_message`
+and `grep_group_chat` have **zero** code-form hits. `wiki_page_audit` returns **0 rows**, so no hand-edit was
+attempted here either. One new measurement changes item 20's framing: the store's partition commit is
+**`8267599` — 55 commits behind `fbd95a3`** (`git rev-list --count 8267599..fbd95a3`), so the wiki is already
+stale by six collapses' worth of renames, and "hand-edit the three pages" now means keeping a stale generator
+output current by hand rather than repairing one cluster's worth of drift. A fourth docs finding is unrelated to
+the collapse and surfaced only because re-citing lines means measuring them: roadmap §7.3's live citations were
+**already 74 lines stale at `fbd95a3`**, exact at `a59fb8e` (`move_files_tool` `:2299` there, `:2373` here) and
+shifted by the web/tasks/memory inserts, none of it by `telegram` — whose block at `:5869` sits below every one of
+them and moved only `_live_tool_func` (`:7538` → `:7626`). §7.3 and §8 item 7 are corrected to measured values in
+the docs commit, which is also why §8's re-derivation note now says by which commit a citation was last proven.
+
+**Deliberately not changed.** The seven handlers and their docstrings; `telegram_user.py`'s own
+`delete_tool` grammar (`|all` preview, `|all|confirm` delete-all, `|confirm` delete-one) and the asymmetry it
+creates with the cluster's `|execute` word — that is item 22; `LEGACY_READ_ONLY_TOOLS`, which still names
+`search_group_chat`/`grep_group_chat` (agent.py:5512) and is unreachable for them because `call_action` resolves
+the alias first; the document-listener summariser that calls `search_group_chat`'s library directly; and
+`prompt_catalog.build_tools`, which still emits an inert fallback line for each retired name in the *routed*
+prompt, as the other five clusters left it.
+
+**Not verified.** Unchanged from §9.10–§9.12: the §3.2 selection eval has not been re-run (paid provider calls,
+needs approval), so nothing here measures whether the model *chooses* `telegram[delete]` over `telegram[send]`
+for a real request — and item 19 now covers `telegram` too. No telegram message left this machine: every leg of
+the smoke stubs the transport boundary and the outbound wrappers, and `GROUP_EXPORT_ROOT` is repointed at a
+temp directory whose restore is asserted at the end.
+
 ## 12. Out of scope, restated
 
 Phase 2 retrieval exposure, Phase 3 `brief`/`tier` budgeting, Phase 4 outcome/undo (except keeping the
@@ -2494,6 +2691,35 @@ commit or push without a new explicit ask.
     advertising a dead tool, but it is a test weakened and therefore needs a ruling rather than a fix. Phase 1
     takes neither without it; §9.12 records the failure instead of editing around it.
 
+22. **The delete evidence reads the raw token, so the word the model is told to use evidences nothing** —
+    opened by §9.13, 2026-12-04. `verification_adapter._telegram_delete` (:152-155) returns `{"delete"}` only when
+    the **last** pipe part of the input is `confirm` or `all`, and the row the cluster now carries was copied
+    **by identity** from the flat table, so the matcher is the baseline's verbatim. Against `telegram_user`'s own
+    grammar (`|all` previews everything, `|all|confirm` deletes everything, `|confirm` deletes one) the pair is
+    inverted in both directions, measured live through the dispatcher in the GUI smoke's seventh leg: an approved
+    `JEE|note|execute` deletes the message and yields **`evidence for the executed delete: NONE`**, while a
+    `JEE|all` **preview** yields **`frozenset({'delete'})`**. So an honest *"I deleted it"* is refused by the
+    verifier and an honest *"I deleted everything"* is accepted. This is **not introduced here** — the same
+    capture at `fbd95a3` through the retired `telegram_user_delete` spelling reproduces both verdicts, which is why
+    the cluster's alias rows are safe to copy rather than restate. Fixing it means changing what the verifier
+    accepts for a message deletion (the model-facing word is `execute`, the raw trust token is `confirm`, and the
+    trailing-token test cannot see which of the two the wrapper was called with), which is a semantics change
+    outside a namespace collapse. Recorded, not fixed; it needs a ruling.
+
+23. **Five modules assert the alias table's exact length, so every cluster costs them a leg** —
+    opened by §9.13, 2026-12-04. Each of `test_web_cluster.py:212`, `test_tasks_cluster.py:265`,
+    `test_memory_cluster.py:256`, `test_system_cluster.py:268` and `test_telegram_cluster.py:210` hard-codes
+    `self.assertEqual(len(tool_registry.ALIASES), N)`. The first full sweep of the telegram tree went **8 modules
+    red instead of 5** purely because the first three still read `57` while the collapse makes the table **64**
+    wide (§9.13). This commit repoints those three literals and writes each cluster's contribution into the comment
+    above them, so the failure was correct and the fix keeps the assertion exact — a silent 65th row still fails
+    it. The choice worth a ruling is what happens for the remaining six clusters: **(a)** keep the literals and pay
+    ~3 disclosed test edits per cluster; **(b)** have every cluster module assert only its own rows
+    (`self.assertEqual(aliases_aiming_at("telegram"), 7)`), which is stale-proof but stops detecting unintended
+    growth elsewhere in the table; **(c)** keep one owner of the total — `test_tool_registry.py` — and drop the
+    count from the per-cluster modules. Phase 1 takes **(a)**, because §4's gate depends on the total being pinned;
+    the next cluster is where (b) or (c) starts paying for itself.
+
 ## 15. Where this step's evidence lives
 
 Nothing needed to reproduce a number by hand: `scratch/baseline_4a7fa32.txt` +
@@ -2823,3 +3049,25 @@ for §14 item 19 are in `scratch/eval_fixture_memory.txt`. The baseline for ever
 `git worktree add --detach C:/Users/USER/AppData/Local/Temp/kestrel-baseline-dbe0232 dbe0232`, and **that
 worktree is removed as this cluster lands**, so re-measuring any of these figures needs that command first.
 Scratch is gitignored and dies with the checkout; this paragraph plus §9.12 is the durable record.
+
+**Step 6's fourth cluster (`telegram`) adds:** the sweep pair `scratch/sweep_full_telegram3.txt` (this tree: 121
+modules, 3,100 tests, 5 red, 0 no-result, 14 m 36 s) and `scratch/sweep_base_fbd95a3.txt` (the detached `fbd95a3`
+worktree: 120 modules, 3,026 tests, 5 red), compared by failing test name in `scratch/rednames_telegram_pair.txt`
+(0 dirty-only, 0 base-only, 16 shared). The two superseded captures stay in the record for what they taught:
+`scratch/sweep_full_telegram.txt` (8 red — the three extra legs are §14 item 23's stale alias literals) and
+`scratch/sweep_full_telegram2.txt` (aborted by Modern Standby at module 40, which is what surfaced the two runner
+defects §9.13 describes). The runner is `%TEMP%\kestrel_probe\sweep_names2.py` (keep-awake, wall-clock stamp per
+line, bounded post-kill drain; proven on a synthetic spawn-then-sleep root before use) and the comparator
+`%TEMP%\kestrel_probe\pair_rednames.py`. Payload evidence: `docs/reports/tool-payload-2026-12-04-post-telegram.json`
+with `scratch/payload_step6_telegram.txt` and its `scratch/payload_step6_telegram.py`. Prompt evidence:
+`%TEMP%\kestrel_probe\tg_prompt.py` producing `tg_prompt_base_nums.txt` / `tg_prompt_dirty_nums.txt`, and
+`delta_calc.py` for the 514-out / 562-in attribution. Census and schema checks: `alias_probe.py` (57 → 64 rows,
+seven additions), `spec_probe.py` (21 `ToolSpec` sites in both trees), `manual_probe.py`, `catalog_census.py`.
+GUI evidence: `scratch/gui_telegram_step6e.txt` from `python tests/gui_telegram_cluster_smoke.py` (14 legs,
+`rc=0`, `blocked-claim autonomous fallbacks: 0`, no provider spend), with `scratch/gui_telegram_step6.txt` through
+`step6d.txt` being the rehearsals that found the stubbing gaps. Docs audit: `scratch/audit_post_telegram.txt`
+(128 tools / 128 OK). Wiki findings: `scratch/wiki_telegram_probe.py` and `scratch/wiki_tg_lines.py` run against a
+read-only copy in `%TEMP%`, captured in `scratch/wiki_telegram_lines.txt` (2 code-form hits, 1 retired tool).
+The baseline for every "both trees" claim here is `git worktree add --detach C:/Users/USER/AgentBot-baseline-tg
+fbd95a3`, and **that worktree is removed as this cluster lands**. Scratch is gitignored and dies with the
+checkout; §9.13 plus this paragraph is the durable record.
