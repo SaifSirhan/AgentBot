@@ -96,7 +96,7 @@ Counts are existing handler names that will become enum values.
 | `documents` | 5 | `write` |
 | `tasks` | 8 | `write` |
 | `memory` | 5 | `write` |
-| `media` | 7 | `system_control` |
+| `media` | 7 | ~~`system_control`~~ → **`system_control` for six acts, `write` for `musicapp`**, as landed 2026-12-06 (§9.15): the declared class is the cluster's worst act, so the row's `system_control` survives; only `musicapp` differs, and it already declared `write` at `bb40d84` (`agent.py:7633`) |
 | `images` | 4 | **mixed** |
 | `security_lab` | 9 | `system_control`, wrapper unchanged |
 | `skills` | 14 | mixed; several stay standalone |
@@ -2435,6 +2435,222 @@ whether the model still *picks* the right action. Two things this cluster specif
 worst case, and whether the `read_only` widening changes any real verdict sequence has only been measured at the
 `_actions_for` boundary, not end-to-end against a provider transcript.
 
+### 9.15 Step 6, sixth cluster landed: `media` (2026-12-06)
+
+**What shipped.** One registry row, `media`, whose `action` enum has seven values, replaces seven advertised
+names: `youtube_search`, `get_video_links`, `play_on_youtube`, `queue_on_ytm`, `close_music_tab`, `stream_media`,
+`musicapp_control`. The AST census of `ToolSpec(` sites reads **22 at `bb40d84` and 22 here** — counted by walking
+the call tree in both trees, not recalled — the **third** cluster of step 6 to leave it unchanged, after `memory`
+and `telegram`, and for the same trade: `musicapp_control` was the one member that ever carried a spec
+(`bb40d84`: `agent.py:7620`) and the other six were `VALID_TOOLS` names reached by inline dispatcher branches
+(`bb40d84`: `:7805` `youtube_search`, `:7806` `get_video_links`, `:7807` `play_on_youtube`, `:7808` `queue_on_ytm`,
+`:7809` `close_music_tab`, `:7810` `stream_media`; `musicapp_control` had **no** branch). One site out, one site
+in. All seven stay dispatchable: `VALID_TOOLS` **129 → 130**, and `tool_registry.ALIASES` measures **67 → 74** —
+seven `(media, action)` rows added (:142-148), zero changed, zero removed, no one-hop name→name row reintroduced.
+`agent._PROMPT_TOOL_NAMES` renders **60 → 54 names**: six advertised names net out. `MEDIA_ACTIONS` (:6977) keeps
+each member's grammar as `(handler, takes_text, min_length, hint)` in the `memory` shape rather than the `files`
+one, because `close_music_tab()` takes no argument — it is this step's second `takes_text=False` row after
+`system`'s zero-arg members — and `search`/`links` carry **`min_length: 0` on purpose**: an empty query used to
+open YouTube and submit an empty search box, and a floor there would turn a handler tolerance into a refusal, which
+a namespace collapse does not get to do (`test_search_and_links_still_accept_an_empty_argument`). The three
+floors on `play`, `queue` and `stream` are the empty-query checks those handlers already ran, stated where the
+model can see them. `musicapp` is the structured member: `OBJECT_INPUT_MEMBERS` grows **1 → 2** (:6117,
+`("memory", "remember")` and `("media", "musicapp")`) so a retired object call is re-nested under `input` instead
+of spread across the envelope, and name-keyed `OBJECT_INPUT_TOOLS` grows **14 → 15** (:7822) — the cluster added,
+`musicapp_control` kept so the legacy chain still accepts a dict under the old spelling. `MEDIA_ACTION_EFFECTS`
+(:7002) declares six `system_control` and `musicapp` `write`; `ToolSpec(name="media")` (:7674) takes the worst,
+`effect_class="system_control"`, `timeout=45`, and `action_effects` keeps each member's own class.
+`media_tool` (:7019) is the thin dispatcher and resolves each handler **by name** through `_live_tool_func`, so a
+patched `agent.play_on_youtube` still answers. No handler body moved; `musicapp_bridge.py`, the Selenium path and
+the yt-dlp call sites are not in this diff.
+
+**The roadmap's media row named a tool that does not exist, and its class was right for six acts and wrong for
+one.** Two separate corrections, both measured before being written. **(1)** The row absorbed "`video_player`
+paths"; `git grep -l video_player bb40d84` returns **one file — `docs/AGENTBOT_CAPABILITY_ROADMAP.md` itself**,
+and 0 occurrences in any `.py`, so the name has never existed in this codebase; playback through a native player is
+`stream_media`'s mpv/VLC path, already in the row. The cell is struck through with that finding rather than deleted.
+**(2)** §4's inventory read `media | 7 | system_control` as a blanket. It survives — `musicapp_control` declared
+`write` in its own spec (`bb40d84`: `agent.py:7633`), and six acts reach a browser, a tab, or spawn a player, so
+the worst act really is `system_control` — but the reason changed: this is a **mixed** cluster whose declared class
+happens to equal the roadmap's guess, and `musicapp` is the exception the table now names. Roadmap §4's cell and
+§4's row here are annotated in the gmail style (`system` and `screen` set the precedent), and the deviation is
+recorded rather than quietly rewritten.
+
+**The verifier had verbs to carry for the first time in this step, and both were carried by identity.** Six
+earlier clusters either added evidence or changed none. `verification_adapter.py` had `TOOL_EVIDENCE` rows for
+**`play_on_youtube` (:216) and `stream_media` (:217)** — the only two members with a required artifact — and
+`_actions_for` consults `DOMAIN_ACTION_EVIDENCE` by `(cluster, action)`, so left alone the collapse would have
+*dropped both requirements silently* and let "I played it" pass with no evidence behind it. Two rows were added,
+`("media", "play"): TOOL_EVIDENCE["play_on_youtube"]` and `("media", "stream"): TOOL_EVIDENCE["stream_media"]`
+(:315-316), each written as a **reference to the flat table's own entry** rather than a restated verb, so the
+cluster cannot drift from the rule it inherited; `test_the_two_members_with_evidence_keep_it_through_the_cluster`
+asserts the two agree *and* that each act still demands `start`, and
+`test_the_retired_rows_are_still_in_the_tool_table` keeps the flat rows in place for any replayed transcript.
+`musicapp` has **0**
+occurrences in `verification_adapter.py` in either tree, and the other four members were never read-only, so an "I
+queued it" or "I closed the tab" evidenced nothing before and still does — the near-miss worth remembering is
+`links`: reading a search page is not a provable read, because `get_video_links` starts a Selenium session to do
+it. That is also why §14 item 25's widening **does not recur here**: `tool_is_read_only` resolves the alias and
+asks the registry, and every media act answers `system_control` or `write`, so `_actions_for` never reaches its
+`READ_ACTION` branch (`test_no_media_action_evidences_a_read`, `test_the_links_act_is_not_read_only`), and
+`LEGACY_READ_ONLY_TOOLS` names no media spelling in
+either tree.
+
+**Payload: −1,262 chars in every scenario, six rows fewer, nothing else in the diff.**
+`scratch/payload_head_bb40d84_media.json` was rendered from this tree before the first edit (default and group_chat
+**62 tools / 22,396 chars**, autonomous_loop **66 / 23,610**, reproducing §9.14's committed figures exactly, so the
+pair is like-for-like across clusters). After: default and group_chat **56 / 21,134**, autonomous_loop **60 /
+22,348** — the same **−1,262** in all three. The attribution probe (`scratch/media_post.py`) finds exactly **seven
+removed rows carrying 2,220 chars** (309, 290, 327, 322, 325, 316, 331) and **one added row, `media`, at 958** —
+now the **second-heaviest** row in the dump, behind `kali_task` at 969 — with **zero changed-length names in
+common**. 2,220 − 958 = 1,262 closes. Cumulative for the nine collapses against the §3.1 baseline: 12,714 + 1,262 =
+**13,976 chars** returned; **3,277 chars** and **36 advertised rows** still separate this tree from the ≤17,857 /
+≤20 gate of §4.3, which item 12 already moved to Phase 2 retrieval.
+
+**The static prompt went up 244 chars, and every character is accounted for.** Measured with both live blocks
+suppressed in *both* captures, from the same path (`scratch/prompt_head_bb40d84_media.txt`, 16,093 chars, taken
+before the first edit; then 16,337): **16,093 → 16,337, +244**. Opcode by opcode: **seven catalog lines out
+totalling 627 chars** counting each newline (620 of text — `close_music_tab` 65, `get_video_links` 62,
+`musicapp_control` 262, `play_on_youtube` 49, `queue_on_ytm` 66, `stream_media` 65, `youtube_search` 58; the
+`musicapp_control` line is a quarter of the whole retired cost because it was the one member with an advertised
+schema), against **one `media` line of 883 chars in** (882 of text plus its newline), **less 12 chars** from three
+retargeted `CORE_RULES` sentences (381 → 369). 883 − 627 − 12 = **244**. The only other opcode is the rendered
+timestamp — 84 chars on both sides, the minute digit moved — so no character outside the cluster is in the delta.
+The current populated render is **16,815 chars / 4,203.8 est**, leaving **1,896.2 est** under the 6,100 ceiling; the
+populated figure is *not* comparable with §9.14's 16,668 across captures, because the project-scoped block moves by
+~97 chars between sessions (the trap §9.12 records), which is why the cluster delta is measured on the suppressed
+pair only. `CORE_RULES` (`agent.py:5528-5530`) is where the cluster's real cost sits: the three sentences that keep
+`system[media]` and `media[play]` apart now name the cluster on both sides, pinned by
+`test_prompt_enforces_the_system_cluster_and_music_honesty`.
+
+**The manual shrank, and the room came from duplication rather than detail.** `skills/core_tools/SKILL.md` measures
+**41,798 → 41,788** chars under `read_text` (universal newlines, *not* `wc -c`, which over-counts this CRLF file),
+so the zero-headroom ratchet gmail left at item 24 regains **10 characters** and **no assertion was touched**.
+`media` is the second cluster of this step whose *manuals* teach the retired names rather than its repo prose:
+**31 mentions across 30 lines** in three files — `core_tools` 20 lines, `play_media` 9, `stremio` 1 — became **0**,
+replaced by one `- media:` declaration row plus seven `media[…]`/`media(action="…")` spellings (`core_tools/SKILL.md:391`
+is the rewritten MUSIC & MEDIA block). The honesty of that number is the disclosure: a first draft hit **41,951**
+because it deleted three pieces of user-authored text to fit — the "NEVER say a song is queued…" sentence, the
+"close the previous music tab" phrasing, and the `"50/50 the strokes"` example. All three are back, and the file
+still fits because what came out in exchange was **repetition**: the `stream:` and `musicapp:` act rows restated
+their own header lines, and one sentence ("NEVER use play_on_youtube for playback control; it only opens a
+requested song.") appeared twice. The two repo prose surfaces stay a no-op for the sixth cluster running — **0**
+matches for all seven spellings in `README.md` and `docs/ARCHITECTURE.md`, in this tree *and* at `bb40d84`.
+
+**A guard defect predating this cluster is fixed here, and it was not media's.** `_guard_identity`
+(`agent.py:1742`) folded the resolved act into the guard key **only when the payload was not a dict**. For any
+structured member the object therefore reached the key bare, so two *different* acts carrying the same object
+produced **one** identity — `memory(remember)` and `memory(forget)` over one fact were the same streak, and each
+sheltered the other's repeats, which is precisely the collision that function's own docstring forbids. Measured
+A/B with one probe file copied byte-identical into both trees (`scratch/guard_ab2.py`): at `bb40d84` it prints
+`remember/forget collide: True`, here `False`; the same holds for `musicapp`/`play` over one object. `media`
+surfaced it because it is the second cluster with a structured member. The fold now runs for dict payloads too,
+gated on the object's own `action` differing from the resolved act, so one call keeps one identity under all three
+spellings (verified directly: `musicapp_control` with an object, `musicapp_control` with a sibling act, and
+`media`/`musicapp` all produce `("media", {"action": "musicapp", "input": {"action": "state"}})`). **Three legs fail
+with the fold disabled**, which is the red-first proof: the leg already in the suite that pins retired/cluster
+identity under the `musicapp_control` subTest, plus two added for this finding (`MediaGuardTests`, and
+`MemoryGuardTests` — the second belongs in memory's file because the collision is memory's, not media's).
+`test_one_queue_under_two_spellings_counts_once` still blocks on the fourth call, so the fix does not loosen the
+guard, only sharpens its key.
+
+**Group chat is a no-op.** `SAFE_GROUP_TOOLS` and `GROUP_SAFE_ACTIONS` name no media spelling in either tree
+(`GROUP_SAFE_ACTIONS` keys remain `memory`, `tasks`, `web`), so the collapse grants nothing and revokes nothing,
+and every act is refused under both spellings (`test_every_action_is_refused_in_a_group_turn`).
+
+**One thing did change that nobody asked for: the prompt router's rule reach.** `MUSIC_TOOLS` (`prompt_catalog.py:32`)
+went from three names (`bb40d84`: `youtube_search`, `play_on_youtube`, `musicapp_control`) to one (`media`), and
+`build_tools` attaches groups with an `elif` chain (:219-232), so the single row now carries the union of the six
+retired rows' keywords. Measured by building the router's tool list from `agent.VALID_TOOLS` in both trees
+(`scratch/music_rule_ab.py`, keyword dump in `scratch/kw_base.json`): registered tools **127 → 128**, music-rule
+carriers **3 → 1**, and that carrier's keyword set **23 → 28** tokens. The consequence is a *wider* rule: a turn
+whose only music token was `stream`, `close` or `video` loaded **no** `RULES["music"]` block at baseline and loads
+it now, so "use
+`system[media]`, never `media[play]` for playback" reaches `stream`/`close` turns it used to miss.
+**Not a superset**, and the diff is disclosed rather than smoothed: 7 tokens added (`add`, `close`, `media`, `opera`,
+`stream`, `tab`, `video`), **2 dropped** (`control`, `on`) — both artifacts of splitting the retired names
+(`musicapp_control`, `queue_on_ytm`) at :233, not deliberate removals, and neither is a word a user would type. The
+`elif` chain also means `system` keeps `('stremio', 'os')` and never gets the music rule in either tree, so the
+block that disambiguates the two always travels with `media` only. §14 item 30 asks whether this wider reach is
+wanted; nothing in the suite pins the keyword *set*, only membership (`test_media_cluster.py:707`,
+`test_musicapp_bridge.py:291`).
+
+**Gates.** `tests/test_media_cluster.py` adds **88 legs** in twelve classes covering registration, the AST
+declaration census, per-action effects, the alias table, dispatch of all seven actions under both spellings, the
+two floors and the two tolerances, the structured member's re-nesting, batching (`media` is sequential with another
+cluster row), group refusals, guard identity, the carried evidence rows, the manual, the prompt census and the
+static docs surfaces. Red-first before any production line existed: `Ran 85 tests in 2.056s`, `FAILED (failures=96,
+errors=53)` (`scratch/media_red.log`). Those are **events, not methods** — a method with four failing subTest legs
+contributes four, which is why the pair exceeds the method count. `Ran 88 tests in 0.678s … OK`; the method count is higher than the red capture because legs were added to the
+module after that run, and the green figure is the one the file reports today. Re-pointed rather than removed: six `len(tool_registry.ALIASES) == 67`
+literals → **74** (`test_web_cluster:213`, `test_tasks_cluster:265`, `test_memory_cluster:259`,
+`test_system_cluster:268`, `test_telegram_cluster:214`, `test_gmail_cluster:215`), two prompt-name census legs 60 →
+54 (`test_telegram_cluster`, `test_gmail_cluster`, both renamed to say so), `test_tool_registry`'s CORE_TOOLS row
+(`musicapp_control` → `media`), two `test_music_cdp` legs, five `SchemaTests` legs in `test_musicapp_bridge`, two
+`test_skills_integration` anchors, one `test_prompt_router` fixture and leg, and one anchor each in
+`test_os_tools_integration` and `test_autonomous_loop`. Every touched module re-ran green on this tree: media 88,
+music_cdp 24, musicapp_bridge 23, skills_integration 31, prompt_router 36, os_tools_integration 17,
+autonomous_loop 10, telegram_cluster 74, gmail_cluster 76, tool_registry 72, loop_guard 44, and the web/tasks/
+memory/system/files cluster suites. `python audit_tools.py` → **130 tools, 130 OK, 0 MISSING, 0 ERROR**.
+`scratch/media_smoke.py` → **12/12 legs** offscreen, every handler patched, no browser, player, or bridge process
+started: routing, the zero-arg member, the structured member under both spellings, the two refusals, one guard
+identity across spellings, and the streak blocking on the fourth alternating call. What that file is **not** is a
+GUI smoke: the four earlier GUI-facing step-6 clusters each committed a live `tests/gui_<cluster>_cluster_smoke.py`
+(`web` 7 legs, `memory` 9, `telegram` 14, `gmail` 10) and `media` ships none — every media act drives Opera through a
+Selenium session, spawns `mpv`/`VLC`, or talks to the MusicAppDesktop bridge, so a committed end-to-end runner would
+assert against whatever happened to be open on this desktop. `scratch/media_smoke.py` never builds an `AgentWindow`
+either; it drives `parse_action` → `execute_tool` with the guard between turns. So §4.3's "three requests from the
+eval set executed end-to-end in `agent_gui_qt.py`" is **not met for this cluster** and is recorded open here
+rather than claimed. `tasks` shipped none either, but §9.11 makes no GUI claim at all: its acts touch only the
+ledger, so no runner was in scope. Two of `media_smoke.py`'s legs failed first for the same reason §9.14's probe
+did — my expectation demanded *improvement* where the tree offers *parity*: the flat
+retired shape `{"tool":"musicapp_control","action":"play","params":{…}}` was **never** accepted (`bb40d84` answers
+`ERROR: Invalid input for musicapp_control`, this tree answers `ERROR: media 'musicapp' needs a MusicApp action
+object`), and an unknown act is refused by the schema enum rather than by dispatcher prose. Both legs now assert the
+refusal, and the object spelling the model actually sent (`input: {"action": …}`) asserts the re-nesting.
+
+**The full sweep pair is name-clean, and the test arithmetic closes.** Run one tree at a time with the proven
+runner (`%TEMP%\kestrel_probe\sweep_names2.py`, keep-awake, wall-clock stamp per line, bounded post-kill drain,
+600 s cap per module), no edit and no probe in flight during either pass. This tree: **125 discovered / 123 run**
+(`test_execute_python` and `test_python_sandbox` excluded), **3,265 tests**, **4 red modules**, **0 NO_RESULT**,
+**0 idle gaps**, `01:26:25 → 01:46:56` (20 m 31 s), one module over 120 s (`test_verification_adapter`, 427 s —
+inside its cap, not a hang). Baseline, a detached `bb40d84` worktree at `C:/Users/USER/AgentBot_head`: **124 /
+122**, **3,176 tests**, **4 red**, 0 no-result, 0 gaps, `01:47:43 → 02:03:43` (16 m 00 s). Compared by failing
+**test name**, not exit code (`scratch/rednames_media_pair.txt`): **0 legs red only here, 0 red only at baseline,
+15 shared** — `test_verification_adapter` 10, `test_verification_turn` 2, `test_stop_signal` 2,
+`test_autonomous_task_integration` 1, all four modules python-sandbox/Docker-dependent and all four named in the
+environment card's proven pre-existing red set. Not one of the 15 mentions a media tool. The denominator also
+closes arithmetically, which is the check that no test was dropped or renamed away: **3,265 − 3,176 = 89**, exactly
+the **88** legs of `tests/test_media_cluster.py` plus the **1** guard-collision leg added to
+`tests/test_memory_cluster.py`.
+
+**The published wiki strands two retired names in one section.** Probed on a copy, opened read-only, never the live
+`-wal` (`%TEMP%\kestrel_probe\wiki_media_probe.py`, `wiki_media_ctx.py`): of the `en` partition's **56** sections,
+code-form hits for the seven spellings are **`skills-system:441` (`stream_media`) and `skills-system:442
+(`play_on_youtube`)** — 2 names, 1 section, 1 hit each — and the only backticked token containing "media" in the
+store is `stream_media`. `wiki_page_audit` has **0 rows**, so nobody hand-edited it, and the partition commit is
+still **`8267599`**, the same stale generation item 20 records (55+ commits behind at measurement, now further).
+Those two lines describe the `play_media` skill manual this cluster just rewrote, so the wiki teaches spellings the
+manual no longer uses — the regenerate-vs-hand-edit question item 20 carries, unchanged by this collapse.
+
+**Deliberately not changed.** The seven wrappers and their docstrings; the Selenium queue automation and its
+fragility warning; `musicapp_bridge.ACTIONS` and the loopback contract; `audit_tools.PROBES`, whose `stream_media`
+key still points at the retired name because that is the name `VALID_TOOLS` carries (§14 item 28 says why that is
+fragile rather than wrong); `LEGACY_READ_ONLY_TOOLS`; `TOOL_EVIDENCE`'s flat table; the four eval fixtures that
+name retired media tools, which still score because `evals.py` canonicalizes through `call_action` →
+`_alias_target`.
+
+**Not verified.** Unchanged from §9.10–§9.14: the §3.2 selection eval has not been re-run (paid provider calls,
+needs approval), so nothing here measures whether the model *chooses* `media[play]` over `system[media]` for "skip
+this song" — the naming ambiguity §14 item 27 exists to close. `mpv` and `vlc` remain absent from
+`prompt_catalog.EXTRA_KEYWORDS` in both trees (they were never routing keywords, which a first draft of this
+section's test wrongly assumed), so whether a "play this in VLC" prompt selects `media[stream]` is unmeasured and
+is §14 item 29. **No live YouTube Music tab, no Opera CDP session, and no MusicAppDesktop process was touched**:
+`queue`'s UI automation and `musicapp`'s bridge are exercised only through patched handlers, the 45 s ceiling is
+inherited from `memory`/`system`/`telegram` rather than measured against a real browser (and is advertised only —
+`tool_registry.py:421` renders it into the catalog line, nothing enforces it), and the mpv/VLC spawn is proven only
+by the `import yt-dlp` check in `audit_tools.py`.
+
 ## 12. Out of scope, restated
 
 Phase 2 retrieval exposure, Phase 3 `brief`/`tier` budgeting, Phase 4 outcome/undo (except keeping the
@@ -2494,7 +2710,8 @@ commit or push without a new explicit ask.
 10. **Alias-in-batch resolution is not work to do — it is already shipped** (ruled 2026-12-01, answering
     §14 item 3). The ruling was "resolve aliases in batch mode", ideally before `files`. Verification came
     first and found `batch_execution_mode` already calls `call_action(name, payload)` on every item
-    (`tool_registry.py:410-420`, blame `bc38aef2` — step 2's own commit), so a retired name resolves to its
+    (`tool_registry.py:508-518`, blame `bc38aef2` — step 2's own commit; re-pointed on 2026-12-06, the loop
+    shifted 98 lines when the clusters landed), so a retired name resolves to its
     `(tool, action)` pair and gets that pair's effect class. Measured with `scratch/item3_probe.py` against
     a simulated `files` cluster: `two retired screen reads: mode=parallel`,
     `retired screen read + retired save: mode=sequential`, `future files aliases, both reads: mode=parallel`,
@@ -2537,7 +2754,8 @@ commit or push without a new explicit ask.
 3. ~~`batch_execution_mode` looks up the **raw** name, so an aliased tool inside a batch is rejected as
    unregistered and must run alone~~ — **the premise was stale; resolved by step 2 itself and re-verified
    under §13 decision 10.** The loop resolves each item with `call_action` before consulting the registry
-   (`tool_registry.py:410-420`, blame `bc38aef2`), so aliased names batch with the *resolved* pair's effect
+   (`tool_registry.py:508-518`, blame `bc38aef2`; re-pointed on 2026-12-06 — the loop sits 98 lines lower
+   than this item's original `410-420` because the clusters landed above it), so aliased names batch with the *resolved* pair's effect
    class: retired reads batch in parallel, retired writes do not batch as reads, and an unregistered name is
    still rejected outright. Measured table in §13 decision 10; nothing to change.
 4. ~~`goal_verification.py:506-513` stringifies `tool_input` before `_actions_for`~~ — **resolved in
@@ -3043,6 +3261,64 @@ commit or push without a new explicit ask.
     because it turned out uniform. **The code is `read_only` today and the plan is `mixed` in Phase 6**, and the two
     statements are now reconcilable on the page instead of contradicting it.
 
+27. **`media` is a tool and also the name of an act inside `system`, and prose is what keeps them apart** — opened
+    by §9.15, 2026-12-06. `SYSTEM_ACTIONS["media"]` (`agent.py:6212`) drives the global media keys;
+    `ToolSpec(name="media")` (`agent.py:7675`) is the new cluster that starts playback. The router makes no
+    distinction and never did: `EXTRA_KEYWORDS["system"]` (`prompt_catalog.py:149-154`) carries `media`, `play`,
+    `pause`, `skip`, `next`, `previous`, `prev`, `stop`, `music`, `track`, `song`, `volume`, and the media carrier
+    overlaps it on `app`, `media`, `music`, `play`, `song`, `track`, `volume` (measured in both trees; baseline
+    overlapped on six of those seven, before the tool was literally named `media`). What resolves the ambiguity is
+    **four prose surfaces**: the cluster's own description sentence (`agent.py:7682-7683`: "Pause, skip, next and
+    stop the system player are `system[media]`, not this tool"), `CORE_RULES`' three lines (`agent.py:5528-5530`,
+    **366** chars, of which the two that assign verbs are **204**), `prompt_router.RULES["music"]`, and the
+    autonomous-loop reminder (`autonomous_loop.py:359-363`). The literal string `system[media]` appears **4** times
+    in `agent.py`, **2** in `skills/core_tools/SKILL.md`, and **8** across four test modules. **The question is
+    whether to rename one side** — the cheaper candidate is `system`'s act → `playback`, since the cluster name is
+    what §4's row and the three rewritten manuals now teach — and the honest answer needs the §3.2 selection eval
+    (paid), because no test can measure what a model chooses. Left alone, the cost is not a bug but a bill: every
+    future prompt budget fight is fought over those 366 characters, and a mis-selection shows up as "it opened
+    YouTube when I said pause", not as a red test.
+
+28. **Two `audit_tools.PROBES` keys still travel under retired names, so pruning `VALID_TOOLS` would silently stop
+    the yt-dlp and pyautogui checks** — opened by §9.15, 2026-12-06. `PROBES` (`audit_tools.py:109-112`) is keyed
+    `set_volume`, `media_control`, `stream_media`; the audit looks a probe up per name (`:154`) while iterating
+    `sorted(agent.VALID_TOOLS)` (`:208`). The media collapse deliberately left `stream_media` and `media_control`
+    in `VALID_TOOLS` (`agent.py:5542`, `:5546`), which is why the audit still reports **130 tools, 130 OK** *with*
+    those checks running. Re-keying is trivial — both probe bodies take only the module and never the name
+    (`:84-99`) — so the real question is whether to do it now or keep the retired keys as the historical record.
+    **The failure mode to prevent is quiet**: a later cleanup that prunes retired names from `VALID_TOOLS` keeps
+    every remaining tool green while dropping the only guard against a `yt-dlp` or `pyautogui` media-key API break.
+    Either re-key both rows to `media` in that same commit, or leave item 28 as the tripwire. Not done here because
+    §9.15's scope was routing, not auditing, and `media_control` is also `system[media]`'s handler, which makes its
+    correct key `system` rather than `media` — a second naming question item 27 owns.
+
+29. **No routing keyword mentions `mpv` or `VLC`, so `media[stream]`'s discoverability is unmeasured** — opened by
+    §9.15, 2026-12-06. Verified in both trees: the token `vlc` occurs **1** time in `prompt_catalog.py` at
+    `bb40d84` and **1** time here, and in both cases it is blurb prose (`:57` there, `:51` here), never a member of
+    `EXTRA_KEYWORDS` (:139-211); `mpv` and `mkv` are absent entirely, and the probe confirmed both report
+    `music-rule keyword: False` on each side. So "play this file in VLC" reaches `media[stream]` only through the
+    description sentence and the skill manuals. **This predates the collapse** — the retired `stream_media` row's
+    five `EXTRA_KEYWORDS` tokens were `youtube`, `music`, `video`, `stream`, `play`, and no player name appeared in
+    any of the six retired rows — so it is a gap, not a regression, and it is the one
+    media behaviour neither the 88-leg suite nor the 130-tool audit can see. Ruling asked: add the player tokens
+    (`mpv`, `vlc`, and the file extensions the handler actually accepts) to the media carrier's keywords, or accept
+    that description text is doing that work and leave routing to the §3.2 eval to judge.
+
+30. **The `music` rule group now reaches turns it used to miss, and the keyword union is not a superset** — opened
+    by §9.15, 2026-12-06. One row replaced three (`MUSIC_TOOLS`: `prompt_catalog.py:32`), and because that row
+    carries the union of six retired rows' keywords, `RULES["music"]` now loads for turns whose only music token was
+    `stream` or `close` — measured **23 → 28** tokens, **7 added** (`add`, `close`, `media`, `opera`, `stream`,
+    `tab`, `video`), **2 dropped** (`control`, `on`). Three of those additions are generic English: `close` and
+    `tab` describe a browser tab, and `add` describes a list item, so the rule text "Never claim a song was found,
+    queued, or played without a successful tool result" can now ride into prompts that have nothing to do with
+    music, costing prompt budget on unrelated turns. The dropped pair is harmless (both were artifacts of splitting
+    `musicapp_control`/`queue_on_ytm` into tokens). **The question is which behaviour is wanted**: keep the union as
+    landed (seven new tokens pull the honesty rule into turn types it used to miss, at a prompt cost this step did
+    not measure per-turn), trim the
+    three generic tokens, or restore the baseline's narrower reach. Nothing pins the answer — the suite asserts
+    membership only (`test_media_cluster.py:707`, `test_musicapp_bridge.py:291`) — and like items 27 and 29, the
+    real test of whether the wider reach helps or just costs is the paid §3.2 selection re-run.
+
 ## 15. Where this step's evidence lives
 
 Nothing needed to reproduce a number by hand: `scratch/baseline_4a7fa32.txt` +
@@ -3394,3 +3670,31 @@ read-only copy in `%TEMP%`, captured in `scratch/wiki_telegram_lines.txt` (2 cod
 The baseline for every "both trees" claim here is `git worktree add --detach C:/Users/USER/AgentBot-baseline-tg
 fbd95a3`, and **that worktree is removed as this cluster lands**. Scratch is gitignored and dies with the
 checkout; §9.13 plus this paragraph is the durable record.
+
+**Step 6's sixth cluster (`media`) adds:** the sweep pair `scratch/sweep_full_media.txt` (this tree: 125
+discovered / 123 run, 3,265 tests, 4 red modules, 0 no-result, 0 idle gaps, 20 m 31 s) and
+`scratch/sweep_base_bb40d84.txt` (the detached `bb40d84` worktree at `C:/Users/USER/AgentBot_head`: 124 / 122,
+3,176 tests, 4 red, 16 m 00 s), compared by failing test name in `scratch/rednames_media_pair.txt` (**0
+dirty-only, 0 base-only, 15 shared**). Runner and comparator are the same proven pair as §9.13:
+`%TEMP%\kestrel_probe\sweep_names2.py` and `pair_rednames.py`. Payload evidence:
+`docs/reports/tool-payload-2026-12-06-post-media.json` (committed, stamped `commit: bb40d84` because the work is
+uncommitted at capture: 56 / 21,134 default and group_chat, 60 / 22,348 autonomous) against its pre-edit twin
+`scratch/payload_head_bb40d84_media.json` (62 / 22,396, 66 / 23,610), with `scratch/media_post.py` doing the
+per-name attribution (7 removed rows = 2,220, 1 added row = 958, 0 changed-length names in common). Prompt
+evidence: `scratch/prompt_head_bb40d84_media.txt` / `scratch/prompt_post_media.txt` from
+`scratch/media_baseline.py`, which is where the +244 and its full attribution come from. Red-first record:
+`scratch/media_red.log` (`Ran 85 tests in 2.056s`, `FAILED (failures=96, errors=53)`). Both-tree probes, each run
+byte-identically in both checkouts: `scratch/media_ab.py` (seven call shapes, the parity claims),
+`scratch/guard_ab.py` and `scratch/guard_ab2.py` (the guard-identity collision, `True` at `bb40d84` and `False`
+here), `scratch/media_census.py` (AST census: `ToolSpec` sites, member-table sizes, inline branches,
+`_guard_identity` body, evidence rows), and `scratch/music_rule_ab.py` with `scratch/kw_base.json` (rule reach
+**23 → 28**, 7 added / 2 dropped — the source of §14 item 30). Manual: `scratch/manual_media_draft.py` and
+`scratch/manual_media_candidate.md`, which hold the discarded **41,951** draft so the +153 over-length is
+auditable rather than asserted. Suite retargets were applied by `scratch/retarget_media_pins.py` and driven by
+`scratch/media_suites.py` / `media_suites2.py`. Offscreen smoke: `python scratch/media_smoke.py` → **12/12 legs**,
+every handler patched. Wiki: `%TEMP%\kestrel_probe\wiki_media_probe.py` and `wiki_media_ctx.py` against a
+read-only copy (`wiki_media_copy.db`), never the live `-wal`, giving the 2 names / 1 section finding. The
+baseline for every "both trees" claim here is `git worktree add --detach C:/Users/USER/AgentBot_head bb40d84`, and
+**that worktree is removed once this cluster's sweep pair is name-clean** — after the probe copies placed in its
+gitignored `scratch/` are removed with it. Scratch is gitignored and dies with the checkout; §9.15 plus this
+paragraph is the durable record.
