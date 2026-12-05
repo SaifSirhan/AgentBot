@@ -85,7 +85,7 @@ Counts are existing handler names that will become enum values.
 | Domain tool | actions | Effect profile |
 | --- | --- | --- |
 | `system` | 12 | `system_control` (except `system_status`, `check_battery_health`, `current_time`, `notify`) |
-| `desktop` | 5 | `system_control` |
+| `desktop` | ~~5~~ → **3**, as landed 2026-12-06 (§9.17): the handler defs in the tree are `list_windows`, `focus_window`, `close_window` and nothing else, so the planned `minimize`/`maximize` acts were never written | ~~`system_control`~~ → **mixed**: `list` is `read_only`, `focus`/`close` are `system_control` |
 | `input_control` | 7 | `system_control` |
 | `screen` | 6 | **mixed**: `read_only` except `screenshot_background` (`system_control`) and `save_screenshot` (`write`) |
 | `files` | 10 | **mixed** |
@@ -390,8 +390,12 @@ prompts, skill docs, and stored macros rather than live config.
 5. **`system`** (12 actions).
 6. `web` (+`read_and_summarize`), `tasks`, `memory`, `telegram`, `gmail`, `media`, `documents`,
    `desktop`, `input_control`, `images`. **`web` landed 2026-12-03 (§9.10), `tasks` the same day (§9.11),
-   `memory` and `telegram` on 2026-12-04 (§9.12, §9.13) and `gmail` on 2026-12-05 (§9.14)** — five of the ten
-   down, five to go: `media`, `documents`, `desktop`, `input_control`, `images`.
+   `memory` and `telegram` on 2026-12-04 (§9.12, §9.13), `gmail` on 2026-12-05 (§9.14), and `media`,
+   `documents`, `desktop` on 2026-12-06 (§9.15, §9.16, §9.17)** — eight of the ten
+   down, two to go: `input_control`, `images`. (This tally line was corrected on 2026-12-06 with the eighth
+   cluster and had lagged by two: it still read "five down, five to go" after `media` and `documents` landed,
+   because each of those clusters' own sections recorded the progress without restating this bullet. §14 item
+   38's census-gate proposal is meant to catch exactly this class of stale count.)
 7. **`security_lab`** — collapse the declaration only; the scope check and two-tier approval
    underneath stay byte-identical.
 8. `info`, then `skills` last, with `capability_health`, `execute_python`, `run_command`,
@@ -2828,6 +2832,123 @@ with read-only measurement scripts), so `test_verification_adapter`'s +34.4 s ag
 recorded as unexplained, and no claim is made that the cluster's `verification_adapter.py` edit costs nothing. Only the
 red *sets* are compared, and only by failing test name.
 
+### 9.17 Step 6, eighth cluster landed: `desktop` (2026-12-06)
+
+**What shipped.** Three inline dispatcher arms became one `ToolSpec`, and the cluster is **three acts, not the
+five §4 counted**: `grep "def minimize_window\|def maximize_window"` matches nothing in `agent.py` in either tree,
+so `window_*` never existed as handlers and the row was built from a family name rather than a census.
+
+| retired name | act | input floor | effect class | input shape |
+|---|---|---|---|---|
+| `list_windows` | `desktop[list]` | none (text ignored) | **`read_only`** | free text it does not read |
+| `focus_window` | `desktop[focus]` | 1 (blank refused) | `system_control` | a window title |
+| `close_window` | `desktop[close]` | 1 (blank refused) | `system_control` | a window title |
+
+`ToolSpec` declarations **23 → 24** (`agent.py:7932`), `tool_registry.ALIASES` **79 → 82** (three rows,
+`tool_registry.py:163-165`), `VALID_TOOLS` **131 → 132** (retired names stay so stored macros still resolve), and
+`agent._PROMPT_TOOL_NAMES` **50 → 48** (three names out, `desktop` back in). `prompt_catalog.OS_TOOLS`
+**18 → 16** and `DESCRIPTIONS` **40 → 38** — both measured by AST against `git show 26c7480:prompt_catalog.py` in
+`scratch/desktop_catalog_counts.py`, because `ast.literal_eval` cannot parse the `frozenset({...})` assignment and
+has to unwrap `node.value.args[0]`. **`EXTRA_KEYWORDS` is 31 → 31**: no routing row was added for the three acts, and
+`STREMIO_TOOLS` 4 → 4 is untouched (measured with the hit lists empty on both sides, so the flat set was not edited).
+`OBJECT_INPUT_MEMBERS`/`OBJECT_INPUT_TOOLS` do not move either, because `desktop` carries text, not an object.
+
+**Two behaviour changes ship inside this rename, and both are on purpose.** (1) *The blank-title floor.*
+`gw.getWindowsWithTitle("")` returns the **whole desktop — 27 titles on this machine** — so before the collapse an
+empty `focus_window` could activate a window the model never named and an empty `close_window` could shut one. The
+cluster's input floor of 1 refuses a blank title, and because `_guard_identity` resolves the alias first, **the
+refusal binds the retired spelling too**. §7 calls a collapse "a rename, not a behaviour change"; this cluster
+deviates, and **§14 item 35** owns the ruling. (2) *The `read_only` widening.* `desktop[list]` is declared read-only
+where `list_windows` declared nothing, which turns claims that previously proved nothing into claims that pass —
+**§14 item 36**, the same shape item 25 records for `gmail`.
+
+**The prompt cost, measured on one deterministic pair.** The per-turn native payload loses the **3** retired rows
+totalling **851** chars and gains the cluster row at **484**, so **52 → 50 rows** and **20,206 → 19,839 chars
+(−367)**, with **0** shared rows changing text; the arithmetic closes: 20,206 − 851 + 484 = 19,839. The static
+catalog window loses 3 lines (**133** chars: `List open windows.` / `Focus a window by partial title.` / `Close a
+window by partial title.`) and gains 1 (**430**, the `desktop` description), i.e. **−2 rows, +297 chars**. The
+`windows-office` manual ratchet is nearly gone: **41,748 → 41,793** against the pinned **41,798**, so **5 characters**
+of headroom, down from documents' 50. Cross-tree whole-prompt caveats (§9.16) still apply: only the catalog and
+payload figures are attributed to the cluster.
+
+**Rule reach is unchanged, which is the claim a rename has to survive.** `scratch/desktop_rule_reach.py` runs nine
+probe requests through the real router in both trees and compares the *rendered* output — it tests each
+`prompt_router.RULES` section's text for presence in the built prompt rather than trusting `Tool.rule_groups`. The
+`(request, intents, groups)` triples are **byte-identical in both trees**, and the tool count drops by exactly −2 on
+every probe (50 → 48, and 52 → 50 on the turn that carries the `security` tools). Along the way this settled why:
+`build_dynamic_prompt` uses `rule_groups` only to *validate* (`prompt_router.py:276`); the sections it renders come
+from `matching_intents` plus `DEPENDENCIES` expansion plus the fallback, and the whole catalog travels every turn
+(`:305`, `:316`). `prompt_catalog.build_tools`' first-match chain is dead metadata apart from that validation — the
+second cluster to confirm it, after §9.15's media finding.
+
+**Unit gate.** `tests/test_desktop_cluster.py` (898 lines) reports **`Ran 99 tests in 0.442s | OK`**, green inside the
+sweep too (`[21/125] tests.test_desktop_cluster: Ran 99 tests in 0.585s -> OK`). The legs worth naming: the
+listing act is proven to ignore text by asserting the handler received **no positional argument**; an unknown action
+is refused at **both** gates (registry `execute_tool` and dispatcher `desktop_tool`) with **zero** handler calls; the
+guard keys on the resolved act, so one focus under two spellings gives the exact sequence
+`["PASS", "PASS", "PASS", "BLOCK"]`, and a focus streak does **not** shelter a close loop (`BLOCK` and `PASS`
+side by side, which is what proves the action field is read rather than the tool name); `native_tools.step_head`
+answers `desktop[focus]` for the cluster spelling and `focus_window[focus]` for each retired one, i.e. it keeps the
+written spelling and borrows the resolved act.
+
+**Live gate.** `python tests/gui_desktop_cluster_smoke.py` reports **25/25 legs passed** with
+`provider-side counters: llm_direct=0 autonomous=0`. It owns its window: a Tk sentinel the process creates and
+destroys, so no user window is ever a candidate. Verdicts are effect-based — `focus` is confirmed with
+`gw.getActiveWindow()`, `close` by the title disappearing from a fresh listing — and foreground is polled rather than
+read once, because ownership is asynchronous. Two things this smoke caught about *itself*, both worth repeating:
+`agent._call_deepseek_native` had to be replaced with a raising floor for the whole run (the `gmail`/`telegram` smokes
+already carry that floor and `assert … is _no_transport` at the end; my first draft did not, so a planner-stub miss
+would have spent a call while still printing green), and **pumping only Qt made a genuinely closed window look like a
+lying handler** — `close_window` posts `WM_CLOSE`, which Tk acts on only inside Tk's own event loop, so `pump()` now
+calls `root.update()` alongside `app.processEvents()`. Any future smoke that opens a window in a second toolkit
+inherits that trap.
+
+**Sweep pair, one variable.** Runner `scratch/sweep_one_tree.py` (new this cluster): one subprocess per module, 600 s
+cap, `-v` in the same pass so every red module logs its `FAIL:`/`ERROR:` names, the module list derived from the tree
+being swept, and `RUN_LIVE_GUI_TESTS` stripped from the child environment so a sweep can never take the foreground.
+The runner was validated end-to-end on a synthetic tree with one passing module and one module holding a failure, an
+error and a subTest failure, before any real pass depended on its parser. Baseline = detached worktree
+`C:\Users\USER\AgentBot_base_desktop` at `26c7480`, dirty = this tree with the uncommitted change. Logs:
+`sweep_full_desktop.txt`, `sweep_base_desktop.txt`.
+
+| | baseline | dirty |
+| --- | --- | --- |
+| discovered / ran | 126 / 124 | 127 / 125 |
+| total tests | 3,369 | 3,468 |
+| red modules | 4 | 4 |
+| named failures | 17 | 17 |
+| `NO_RESULT` | none | none |
+
+The module sets differ by exactly `tests.test_desktop_cluster`, and the totals close: 3,369 + 99 = 3,468. The baseline
+total is also the dirty total §9.16 reported, so `documents`' 104-test module is inside both sides. **Red sets are
+identical by failing test name, including FAIL-versus-ERROR kind** — `test_autonomous_task_integration` (1),
+`test_stop_signal` (2), `test_verification_adapter` (10), `test_verification_turn` (4) — so this cluster introduces
+**zero** new red, unlike documents, which needed a `CORE_TOOLS` census addition to clear one. `tests/test_tool_registry.py:329`
+carries `"desktop"` in the frozen census for the same reason, added before the sweep so the equality leg was already
+green on both sides.
+
+**Repoint fan-out, and one pin I initially missed.** `STATIC_AFTER`/`ADVERTISED_AFTER` moved 47 → **48** in
+`test_documents_cluster.py` and `test_media_cluster.py` (my first draft said 47 and my own arithmetic leg caught it);
+the bare literals in `test_gmail_cluster.py` and **`test_telegram_cluster.py`** went to 48. The telegram module is the
+disclosure: its pin had been left stale by the `documents` repoint sweep and only surfaced here, and its leg name still
+says *fifty names* while the assertion says 48 — the convention in these modules is a descriptive leg name plus a
+comment carrying the chain (`50 → 54 → 50 → 48`), which is why grepping the leg name finds nothing. Six other modules
+carry the `ALIASES` literal **82** (`gmail`, `memory`, `system`, `tasks`, `telegram`, `web`) and three use an
+`ALIASES_AFTER` constant, so **nine assert sites** pin that length. `DECLARATIONS_NOW`/`DECLARATIONS_AFTER` is **24**.
+
+**Deliberately not changed.** The three handlers and their docstrings (`agent.py:3253`, `:3265`, `:3281`);
+`verification_adapter.py` — untouched, so both verifier effects above are consequences of the `ToolSpec`'s
+per-action classes, not of an edit to the verifier; the flat `TOOL_EVIDENCE` table (no desktop row added, which is why
+item 36 is a ruling and not a fix); `LEGACY_READ_ONLY_TOOLS`; the §7.3 approval relay, which `kali_bus` still drives
+for `files(move)` and not for anything here.
+
+**Not verified.** The 27-title blank-title figure is a point-in-time measurement of this desktop, not a constant.
+Whether the model *prefers* `desktop[focus]` over the retired `focus_window` for "focus Notepad" is unmeasured: the
+§3.2 selection eval has still not been re-run (paid provider calls, needs approval), and no `EXTRA_KEYWORDS` row
+means `desktop`'s reachability rests on its description sentence alone — the same structure §14 items 29 and 32 record
+for `mpv`/`vlc` and `language`/`locale`, now **§14 item 37**. Sweep **durations** are not a controlled comparison and
+no duration claim is made; only the red *sets* are compared, and only by failing test name.
+
 ## 12. Out of scope, restated
 
 Phase 2 retrieval exposure, Phase 3 `brief`/`tier` budgeting, Phase 4 outcome/undo (except keeping the
@@ -3554,6 +3675,51 @@ commit or push without a new explicit ask.
     "wrong set", not "you changed routing policy". If item 32 lands, this leg is the one that must be retargeted, and
     the retarget is the disclosure that the freeze was broken on purpose.
 
+35. **`desktop` ships a behaviour change inside a rename, because the retired spellings inherit a floor they never
+    had** — opened by §9.17, 2026-12-06. `gw.getWindowsWithTitle("")` returns the whole desktop (**27 titles** on the
+    machine where it was probed), so `desktop[focus]`/`desktop[close]` refuse a blank title with input floor 1. That is
+    correct behaviour and it is what the user asked the cluster to be, but §7's premise for the whole step is "a
+    rename, not a behaviour change", and the refusal **also binds `focus_window("")` and `close_window("")`** —
+    because `_guard_identity`/`call_action` resolve the alias before the floor is consulted. Two defensible positions:
+    (a) the floor is part of the cluster's contract, so inherited-by-alias is the *safer* reading and the retired
+    spelling was simply unsafe; (b) a stored macro that calls `close_window("")` and used to close *something* now
+    gets `ERROR:`, i.e. the collapse broke a caller. Nothing in the repo records which was intended. **Ruling owed.**
+    If (b), the fix is to apply the floor only to the cluster spelling — a one-line change in the dispatcher, plus
+    retargeting `test_desktop_cluster.py`'s retired-spelling legs and the smoke's `blank_close_refused_retired` leg,
+    and that retarget is the disclosure that the floor was widened on purpose.
+36. **A `read_only` declaration converts claims that proved nothing into claims that pass, and `desktop` is the
+    second cluster to do it** — opened by §9.17, 2026-12-06, same shape as item 25 for `gmail`. Measured live rather
+    than inferred: `scratch/desktop_evidence_ab.py` runs the real adapter in both trees and prints, for each spelling,
+    the evidence actions, `tool_is_read_only`, and whether a completion-worded reply is supported. `close`/`focus` are
+    **identical in both trees** (`[]`, not read-only, `completion_supported=False`), which proves the probe can see
+    both outcomes and disproves my first draft's assumption that the rejection was a collapse regression. `list` is
+    the one real change: baseline `list_windows` → `[]`/False/False, dirty `desktop[list]` → `["read"]`/True/**True**.
+    The mechanism is `verification_adapter.reply_is_supported`:834 — a `_COMPLETION` word ("done", "finished",
+    "successfully") demands `bool(evidenced)`, and a read-only act now supplies `read`. So "I checked your open
+    windows" is now believed on the strength of a listing that could have been invented. That is item 25's trade-off
+    restated for a system cluster: **ruling owed** on whether a `read_only` act should evidence `read` at all, or
+    whether `read` needs the observation's *content* to appear in the reply. Both outcomes are pinned as legs
+    (`close_completion_still_unsupported`, `listing_completion_now_supported`) so whichever way the ruling goes, a leg
+    has to be retargeted rather than quietly deleted.
+37. **No routing keyword row was added for `desktop`, so its reachability rests on prose alone** — opened by §9.17,
+    2026-12-06. `prompt_catalog.EXTRA_KEYWORDS` measures **31 entries in both trees**, with the hit lists for
+    `list_windows`/`focus_window`/`close_window`/`desktop` **empty on both sides** — so this is not a regression, it is
+    a gap carried forward from three flat tools that never had rows. The consequence is the same structure item 29
+    records for `mpv`/`vlc` and item 32 for `language`/`locale`: a turn like "close that Notepad window" reaches the
+    act through the `os` intent and the always-travelling catalog, never through a keyword. Unmeasured, and the
+    cheapest measurement is a §3.2-style eval leg, which is paid. **Ruling owed** together with items 29 and 32, since
+    all three ask the same question about the same table.
+38. **Planned member counts are wrong often enough to need a grep before they are counted** — opened by §9.17,
+    2026-12-06. This is the third phantom in the planning docs: §4's `desktop` row says **5 actions** where the tree
+    has 3 handlers, roadmap §4.1 lists a `window_*` family with no `def` behind it, and before these §14's
+    predecessors found `SYSTEM_TOOL_GROUPS`, `tests/test_system_tool_group_guard.py:19` and an "187 → 200 chars"
+    figure that appear nowhere in code, docs, or history, plus roadmap's `office_editor` double-list (§9.16) and
+    `video_player` (§9.15). Each was caught by grepping the asserted name instead of trusting the row. **Proposal
+    owed:** make step 6's per-cluster entry condition a one-line census — `grep -c "^def <member>"` against the
+    roadmap row — recorded in the §9.x section, so a future cluster's table is generated from the tree rather than
+    copied from §4. The corrected rows are fixed in this commit's doc half (§4 says 3, roadmap strikes `window_*`),
+    but the *process* gap is the ruling.
+
 ## 15. Where this step's evidence lives
 
 Nothing needed to reproduce a number by hand: `scratch/baseline_4a7fa32.txt` +
@@ -3933,3 +4099,26 @@ baseline for every "both trees" claim here is `git worktree add --detach C:/User
 **that worktree is removed once this cluster's sweep pair is name-clean** — after the probe copies placed in its
 gitignored `scratch/` are removed with it. Scratch is gitignored and dies with the checkout; §9.15 plus this
 paragraph is the durable record.
+
+**Step 6, cluster 8 (`desktop`) adds.** Sweep pair: `scratch/sweep_full_desktop.txt` (dirty, **127 discovered / 125
+run / 3,468 tests / 4 red / 0 NO_RESULT**) and `scratch/sweep_base_desktop.txt` (baseline `26c7480`, **126 / 124 /
+3,369 / 4 red / 0 NO_RESULT**), produced by **`scratch/sweep_one_tree.py`** — the runner this cluster replaced
+`sweep_names2.py` with, because it captures `-v` failing names in the same pass as the verdict, derives the module
+list from the tree it sweeps, and strips `RUN_LIVE_GUI_TESTS` from the child environment. Its parser was validated on
+a synthetic tree (one green module, one module with a failure, an error and a subTest failure) before any real pass
+depended on it. `scratch/keep_awake.py` holds the machine awake through a pass by `SetThreadExecutionState`, which is
+process-scoped and self-reverting; the plan's sleep-after is 1,200 s on AC, so a long sweep would otherwise end
+itself. Census: `scratch/desktop_catalog_counts.py` (AST + `git show 26c7480:prompt_catalog.py`, handling the
+`frozenset({...})` Call node) gives `OS_TOOLS` 18 → 16, `DESCRIPTIONS` 40 → 38, `EXTRA_KEYWORDS` 31 → 31 and
+`STREMIO_TOOLS` 4 → 4 with empty hit lists on both sides. Rule reach: `scratch/desktop_rule_reach.py` with
+`reach_base.txt` / `reach_dirty.txt` and the `.cols` digests — nine probes, triples identical, tool counts −2.
+Payload: `scratch/desktop_payload_pre.json` / `desktop_payload_post.json` (plus the `.prompt` captures), the source of
+52 → 50 rows / 20,206 → 19,839 and the 851-out / 484-in attribution. Verifier A/B: `scratch/desktop_evidence_ab.py`
+run from both trees, outputs `kestrel_probe/ev_base.json` and `ev_dirty.json` — the file that turned my own smoke's
+false leg into item 36's measured parity. Pre-existing-red attribution for `test_verification_adapter`:
+`kestrel_probe/vadapter_base.log` + `vadapter_base_names.txt` against `vadapter_dirty_names.txt`, same 10 names on
+both sides. Gates: `tests/test_desktop_cluster.py` (898 lines, 99 tests) and `tests/gui_desktop_cluster_smoke.py`
+(327 lines, 25 legs, real Tk sentinel). The baseline comparison tree is
+`git worktree add --detach C:/Users/USER/AgentBot_base_desktop 26c7480`, and it is removed once this pair is
+name-clean. Scratch is gitignored and dies with the checkout; **§9.17, §14 items 35-38 and this paragraph are the
+durable record.**
