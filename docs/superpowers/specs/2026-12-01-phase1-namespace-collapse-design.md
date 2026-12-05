@@ -2324,9 +2324,9 @@ because this file's first version answered "cluster registered: False" identical
 window over `agent.py` rather than a result, and a census that cannot tell a registered tool from an absent one
 cannot prove a change. The corrected census reads `agent.VALID_TOOLS` membership and the split of
 `agent._PROMPT_TOOL_NAMES` (a joined string; `set()` over it yields characters and silently reports every name
-absent): **baseline** `gmail` `(False, False)` with all three retired names `(True, True)`, `VALID_TOOLS` **128**,
+absent): **baseline** `gmail` `(False, False)` with all three retired names `(True, True)`, `VALID_TOOLS` **129**,
 prompt set **62**, `ALIASES` **64** with no gmail row; **here** `gmail` `(True, True)` with all three retired names
-`(True, False)` — still dispatchable, no longer advertised — `VALID_TOOLS` **129**, prompt set **60**, `ALIASES`
+`(True, False)` — still dispatchable, no longer advertised — `VALID_TOOLS` **130**, prompt set **60**, `ALIASES`
 **67** carrying exactly the three gmail rows. `DOMAIN_ACTION_EVIDENCE` reports **NONE** in both trees. So an honest
 *"I checked your unread mail"* now satisfies a read requirement with no artifact behind it. **No evidence row was
 added** — a row
@@ -2449,7 +2449,7 @@ and `telegram`, and for the same trade: `musicapp_control` was the one member th
 (`bb40d84`: `agent.py:7620`) and the other six were `VALID_TOOLS` names reached by inline dispatcher branches
 (`bb40d84`: `:7805` `youtube_search`, `:7806` `get_video_links`, `:7807` `play_on_youtube`, `:7808` `queue_on_ytm`,
 `:7809` `close_music_tab`, `:7810` `stream_media`; `musicapp_control` had **no** branch). One site out, one site
-in. All seven stay dispatchable: `VALID_TOOLS` **129 → 130**, and `tool_registry.ALIASES` measures **67 → 74** —
+in. All seven stay dispatchable: `VALID_TOOLS` **130 → 131**, and `tool_registry.ALIASES` measures **67 → 74** —
 seven `(media, action)` rows added (:142-148), zero changed, zero removed, no one-hop name→name row reintroduced.
 `agent._PROMPT_TOOL_NAMES` renders **60 → 54 names**: six advertised names net out. `MEDIA_ACTIONS` (:6977) keeps
 each member's grammar as `(handler, takes_text, min_length, hint)` in the `memory` shape rather than the `files`
@@ -2670,7 +2670,7 @@ by the `import yt-dlp` check in `audit_tools.py`.
 None of the five had a spec at `c1bbfef` — the census found **0** `name="documents"` sites and the only carriers were
 dispatcher `elif` branches plus `OBJECT_INPUT_TOOLS` — so, like `gmail` and unlike `media`, the collapse **adds** a
 registration: `ToolSpec` declarations **22 → 23**, `tool_registry.ALIASES` **74 → 79** (five rows,
-`tool_registry.py:153-157`), `VALID_TOOLS` **130 → 131** (the retired names stay, so stored macros still resolve), and
+`tool_registry.py:153-157`), `VALID_TOOLS` **131 → 132** (the retired names stay, so stored macros still resolve), and
 `OBJECT_INPUT_MEMBERS` **2 → 3** with `OBJECT_INPUT_TOOLS` **15 → 16** so a retired structured call is re-nested under
 `input` instead of flattened into the envelope. The wrappers keep their own bodies moved verbatim
 (`agent.py:6886`, `:6909`, `:6936`, `:6942`, `:6948`) and `documents_tool` (`agent.py:6999`) resolves them by **name**
@@ -2845,7 +2845,9 @@ so `window_*` never existed as handlers and the row was built from a family name
 | `close_window` | `desktop[close]` | 1 (blank refused) | `system_control` | a window title |
 
 `ToolSpec` declarations **23 → 24** (`agent.py:7932`), `tool_registry.ALIASES` **79 → 82** (three rows,
-`tool_registry.py:163-165`), `VALID_TOOLS` **131 → 132** (retired names stay so stored macros still resolve), and
+`tool_registry.py:163-165`), `VALID_TOOLS` **132 → 133** (retired names stay so stored macros still resolve; the pair first read 131 → 132 because
+it was carried over from §9.16's tail rather than measured — see §14 item 38's probe, which corrected all four
+sections), and
 `agent._PROMPT_TOOL_NAMES` **50 → 48** (three names out, `desktop` back in). `prompt_catalog.OS_TOOLS`
 **18 → 16** and `DESCRIPTIONS` **40 → 38** — both measured by AST against `git show 26c7480:prompt_catalog.py` in
 `scratch/desktop_catalog_counts.py`, because `ast.literal_eval` cannot parse the `frozenset({...})` assignment and
@@ -3719,6 +3721,17 @@ commit or push without a new explicit ask.
     roadmap row — recorded in the §9.x section, so a future cluster's table is generated from the tree rather than
     copied from §4. The corrected rows are fixed in this commit's doc half (§4 says 3, roadmap strikes `window_*`),
     but the *process* gap is the ruling.
+    **The same gap then reached the measured figures, not just the planned ones.** While opening §9.18,
+    `scratch/catalog_census_ab.py` reconstructed `VALID_TOOLS`, `ALIASES` and the derived prompt-set size from the
+    AST of all nine step-6 commits instead of trusting the prose, and the result is
+    **web 127/42/82, tasks 127/52/72, memory 128/57/68, telegram 129/64/62, gmail 130/67/60, media 131/74/54,
+    documents 132/79/50, desktop 133/82/48** (before step 6: 125/31/91). Every `ALIASES` and prompt-set figure in
+    those sections matches. Every `VALID_TOOLS` **pair** is one cluster behind: §9.14 records gmail as 128 → 129
+    where the tree says 129 → 130, and §9.15, §9.16 and §9.17 each carry that same shift forward, so the figure
+    gmail copied from §9.13 propagated three more times before anything measured it. The four sections are corrected
+    in this cluster's docs commit. **This is the argument for the census gate, made for me:** a copied number is not
+    caught by re-reading the document, only by a probe that recomputes it from the tree. Fold
+    `scratch/catalog_census_ab.py` into the proposed entry condition alongside the member-count grep.
 
 ## 15. Where this step's evidence lives
 
