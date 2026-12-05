@@ -114,9 +114,10 @@ DESCRIPTIONS = {
     "send_gif": "Send a GIF to a named contact as the user.",
     "send_maps_url": "Build and send one Google Maps link.",
     "send_maps_list": "Build and send several Google Maps links.",
-    "gmail_unread": "List unread email.",
-    "gmail_read": "Read email by UID.",
-    "gmail_search": "Search email by keyword.",
+    "gmail": (
+        "Read Gmail with one action: unread lists unread mail (input may be a "
+        "count 1-20), read opens one message by its id, search runs a Gmail "
+        "query. Read-only — nothing here sends or drafts."),
     "memory": (
         "Work on personal memory with one action: remember 'the fact' or "
         '{"fact": str, "source": "user"|"web"|"agent"}, forget \'the exact '
@@ -187,6 +188,8 @@ EXTRA_KEYWORDS = {
     "telegram": ("telegram", "message", "send", "notify", "text", "user",
                  "delete", "remove", "edit", "image", "photo", "picture",
                  "group", "chat", "search", "grep", "export"),
+    "gmail": ("gmail", "mail", "email", "inbox", "unread", "read", "search",
+              "message", "subject", "sender"),
     "memory": ("search", "documents", "notes", "files", "rag", "remember",
                "save", "memory", "fact", "forget", "delete", "list", "brains",
                "set", "name"),

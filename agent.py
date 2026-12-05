@@ -4305,6 +4305,55 @@ def gmail_search(input_str):
     return gmail_tool.search_emails(input_str.strip())
 
 
+GMAIL_ACTIONS = {
+    # action: (handler name, whether the handler takes the text, minimum input
+    # length, what the input must hold). Same shape as `telegram`, with one
+    # exception: `unread` has no floor because its handler documents a default of
+    # 5 and clamps anything else. A minimum there would turn a tolerance into a
+    # refusal, which a namespace collapse does not get to do.
+    #
+    # None of the three names ever carried a schema, so there is no `minLength`
+    # to move here. The floors on `read` and `search` are the ones the handlers
+    # already enforced inside themselves, stated where the model can see them.
+    "unread": ("gmail_unread", True, 0, "an optional count from 1 to 20"),
+    "read": ("gmail_read", True, 1, "a message id from an unread or search line"),
+    "search": ("gmail_search", True, 1, "a keyword or Gmail search query"),
+}
+
+GMAIL_ACTION_EFFECTS = {
+    # Every act reads. The library authenticates with the `gmail.readonly` scope
+    # (gmail_tool.py:34) and issues only `messages().list` and `messages().get`,
+    # so unlike `telegram` there is no outward member raising the cluster's worst
+    # class: reading someone's mailbox is private but it mutates nothing.
+    "unread": "read_only",
+    "read": "read_only",
+    "search": "read_only",
+}
+
+
+def gmail_action_tool(inp):
+    """Read Gmail: list unread mail, open one message, or search.
+
+    Input: {"action": one of the gmail actions, "input": the argument}. Named
+    `gmail_action_tool` rather than `gmail_tool` because this module imports the
+    Gmail library under that name and the handlers call into it. The resolved
+    action picks the handler, and the handler is looked up by name at call time,
+    so a patched `agent.gmail_search` still answers.
+    """
+    data = inp if isinstance(inp, dict) else {"input": inp}
+    action = str(data.get("action", "")).strip().lower()
+    if action not in GMAIL_ACTIONS:
+        return ("ERROR: unknown gmail action %r. Use one of: %s."
+                % (action, ", ".join(sorted(GMAIL_ACTIONS))))
+    handler_name, takes_text, min_length, hint = GMAIL_ACTIONS[action]
+    argument = _cluster_input_text(data)
+    if len(str(argument).strip()) < min_length:
+        return (f"ERROR: gmail '{action}' needs {hint} in its input. "
+                f'Example: {{"action": "' + action + '", "input": "' + hint + '"}')
+    handler = _live_tool_func(globals()[handler_name])
+    return handler(argument) if takes_text else handler()
+
+
 # ---------------------------
 # APP / WEBSITE TOOLS
 # ---------------------------
@@ -5515,7 +5564,7 @@ VALID_TOOLS = {
     "skill_manage", "load_skill", "browse_web", "sprite_control",
     "musicapp_control",
     "kali_task", "kali_scope",
-    "screen", "files", "web", "tasks", "memory", "telegram",
+    "screen", "files", "web", "tasks", "memory", "telegram", "gmail",
 }
 
 
@@ -7515,6 +7564,36 @@ def _build_tool_registry():
             action_effects=dict(TELEGRAM_ACTION_EFFECTS),
         ),
         ToolSpec(
+            name="gmail",
+            description=(
+                "Read your Gmail with one action: unread lists the newest "
+                "unread messages (input may be a count, 1-20, default 5), read "
+                "opens one message by its id, search runs a Gmail query. "
+                "Read-only: no act sends, replies, or drafts. Input: "
+                "{\"action\": one of those, \"input\": the argument}."),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": sorted(GMAIL_ACTIONS)},
+                    # A string for all three. `unread` parses an int out of it
+                    # and keeps its own default, so no floor is declared here.
+                    "input": {"type": "string"},
+                },
+                "required": ["action"],
+                "additionalProperties": False,
+            },
+            effect_class="read_only",
+            # Not the single round trip `weather` and `news` are sized for:
+            # `check_unread` issues one list plus one get per message, up to
+            # twenty (gmail_tool.py:113-131). The cluster carries the 45 s
+            # `memory`, `system` and `telegram` already use; sizing it against a
+            # live mailbox was not done here.
+            timeout=45,
+            func=gmail_action_tool,
+            action_effects=dict(GMAIL_ACTION_EFFECTS),
+        ),
+        ToolSpec(
             name="sprite_control",
             description=(
                 "Move the desktop pet: fly to a point or around, pop in or "
@@ -7633,7 +7712,7 @@ def _live_tool_func(func):
 OBJECT_INPUT_TOOLS = frozenset({
     "edit_docx_safe", "sprite_control", "musicapp_control", "kali_task",
     "screen_copilot", "screen", "files", "system", "web", "tasks", "memory",
-    "telegram", "delegate_task",
+    "telegram", "delegate_task", "gmail",
 })
 
 
@@ -7740,9 +7819,6 @@ def _execute_tool_impl(action):
     elif tool == 'close_window':           return close_window(inp)
     elif tool == 'watch_folder':           return watch_folder(inp)
     elif tool == 'stop_watching':          return stop_watching()
-    elif tool == 'gmail_unread':           return gmail_unread(inp)
-    elif tool == 'gmail_read':             return gmail_read(inp)
-    elif tool == 'gmail_search':           return gmail_search(inp)
     elif tool == 'send_maps_url':          return send_maps_url(inp)
     elif tool == 'weather':                return weather(inp)
     elif tool == 'air_quality':            return air_quality(inp)

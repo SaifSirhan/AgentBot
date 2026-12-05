@@ -319,6 +319,7 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         "news",
         "memory",
         "telegram",
+        "gmail",
         "uia_click",
         "uia_type",
         "screen_copilot",

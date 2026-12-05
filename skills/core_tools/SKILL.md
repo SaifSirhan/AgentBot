@@ -593,9 +593,8 @@ COMMUNICATION
     exported group chat; raw timestamped lines. Format: "keyword", "|year" or
     "|YYYY-MM". Never paraphrase — copy the line. Before quoting a message or
     date, run it FIRST. No match means say "I can't find that exact quote".
-  gmail_unread(input) — list unread email.
-  gmail_read(input) — read email by UID.
-  gmail_search(input) — search email by keyword.
+  gmail(action="unread" | "read" | "search") — list unread (count 1-20,
+    default 5), open a message id, or run a Gmail query. Read-only.
   whitelist(input) — "add <word>", "remove <word>", or "list".
   reply_with_gif(input) — reply in the CURRENT chat with a GIF for an emotion
     ("celebration", "facepalm", "confused"). Use sparingly, only when text

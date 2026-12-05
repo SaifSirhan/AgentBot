@@ -128,6 +128,13 @@ ALIASES = {
     "send_image_telegram": ("telegram", "image"),
     "search_group_chat": ("telegram", "search"),
     "grep_group_chat": ("telegram", "grep"),
+    # The `gmail` cluster (roadmap Phase 1 step 6). All three names were inline
+    # dispatcher branches with no spec, no description of their own in the
+    # registry, and no evidence row — so unlike `telegram`, nothing is traded and
+    # the cluster row is a new declaration.
+    "gmail_unread": ("gmail", "unread"),
+    "gmail_read": ("gmail", "read"),
+    "gmail_search": ("gmail", "search"),
 }
 
 

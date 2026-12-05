@@ -103,10 +103,14 @@ class TelegramRegistryTests(unittest.TestCase):
         self.assertIn("telegram", agent.TOOL_REGISTRY.names)
 
     def test_the_collapse_is_declaration_neutral(self):
-        # One member carried a ToolSpec, so trading it for the cluster leaves the
-        # registry count where §9.12 left it. The count is the point: a collapse
-        # may not quietly add a declaration.
-        self.assertEqual(len(agent.TOOL_REGISTRY), 21)
+        # One member carried a ToolSpec, so trading it for the cluster left the
+        # registry at 21 (§9.12). The count moved to 22 later, in the gmail
+        # cluster, whose members had never been declared at all; that rise is
+        # proven in tests/test_gmail_cluster.py. What stays true here is that
+        # telegram contributes exactly one declaration and no member rows.
+        self.assertEqual(len(agent.TOOL_REGISTRY), 22)
+        self.assertEqual([name for name in agent.TOOL_REGISTRY.names
+                          if "telegram" in name], ["telegram"])
 
     def test_no_telegram_member_is_still_registered(self):
         declared = set(agent.TOOL_REGISTRY.names)
@@ -207,7 +211,7 @@ class TelegramAliasTests(unittest.TestCase):
     def test_the_alias_table_grew_by_exactly_the_collapsed_names(self):
         # 57 after the memory cluster, plus these seven. A silent extra row would
         # mean a name was aliased that the roadmap never listed.
-        self.assertEqual(len(tool_registry.ALIASES), 64)
+        self.assertEqual(len(tool_registry.ALIASES), 67)
         self.assertEqual(
             {n for n, t in tool_registry.ALIASES.items() if t[0] == "telegram"},
             set(RETIRED))
@@ -696,10 +700,11 @@ class TelegramPromptTests(unittest.TestCase):
         for old in RETIRED:
             self.assertNotIn(old, names, old)
 
-    def test_the_static_prompt_lists_sixty_two_names(self):
-        # 68 after the memory cluster, minus seven members plus one cluster.
+    def test_the_static_prompt_lists_sixty_names(self):
+        # 62 after this cluster (68 after memory, minus seven members plus one
+        # cluster), then the gmail collapse took it to 60.
         names = [n.strip() for n in agent._PROMPT_TOOL_NAMES.split(",")]
-        self.assertEqual(len(names), 62)
+        self.assertEqual(len(names), 60)
         self.assertIn("telegram", names)
         for old in RETIRED:
             self.assertNotIn(old, names, old)

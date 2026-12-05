@@ -265,7 +265,7 @@ class SystemAliasTests(unittest.TestCase):
         # `system` cluster, plus the eleven web names, the ten tasks names, the
         # five new memory names (`remember_fact` was already counted) and the
         # seven telegram names.
-        self.assertEqual(len(tool_registry.ALIASES), 64)
+        self.assertEqual(len(tool_registry.ALIASES), 67)
 
     def test_an_old_name_runs_the_same_handler_as_the_cluster(self):
         seen = []
