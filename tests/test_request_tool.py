@@ -122,9 +122,14 @@ class RequestToolTests(unittest.TestCase):
         self.assertFalse(agent._tool_allowed("web_search"))
 
     def test_typo_and_module_names_map_to_real_catalog_names(self):
+        # `weather_news` is the Python module behind two acts, so the suggestion
+        # used to land on the `weather` tool. It lands on `info` now: the corrector
+        # proposes names the model can actually be granted, and `weather` left that
+        # set with the collapse. The retired spelling is still reachable, which is
+        # the third assertion and the reason the mapping is not a regression.
         for requested, canonical in (("type_txt", "input_control"),
                                      ("serach_web", "web"),
-                                     ("weather_news", "weather")):
+                                     ("weather_news", "info")):
             with self.subTest(requested=requested):
                 agent._clear_turn_route()
                 agent._ROUTED.allowed = {"chat", "done"}
@@ -132,6 +137,7 @@ class RequestToolTests(unittest.TestCase):
                 self.assertTrue(ok, message)
                 self.assertIn(f"Did you mean '{canonical}'?", message)
                 self.assertTrue(agent._tool_allowed(canonical))
+        self.assertTrue(agent._tool_allowed("weather"))
 
     def test_blocked_suggestion_does_not_claim_a_grant(self):
         with mock.patch.object(agent, "GROUP_MODE", True):

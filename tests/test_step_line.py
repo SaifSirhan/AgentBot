@@ -41,8 +41,13 @@ class StepHeadFormatTests(unittest.TestCase):
             "files[write]")
 
     def test_a_tool_that_is_not_a_cluster_stays_bare(self):
-        self.assertEqual(native_tools.step_head("weather", {"input": "KL"}),
-                         "weather")
+        # `capability_health` is the exemplar because roadmap §8 keeps it standalone
+        # through step 8: the previous carrier was `weather`, which the `info`
+        # collapse turned into a retired spelling, and a retired spelling renders
+        # `weather[weather]` (the leg above) rather than staying bare.
+        self.assertEqual(
+            native_tools.step_head("capability_health", {"input": "list"}),
+            "capability_health")
 
     def test_a_cluster_call_with_no_action_stays_bare(self):
         self.assertEqual(native_tools.step_head("files", {"input": "x"}),
@@ -156,9 +161,14 @@ class TurnLoopRenderTests(unittest.TestCase):
                       "result:read_file", log)
 
     def test_a_plain_tool_is_logged_exactly_as_before(self):
-        log = self.run_turn([({"tool": "weather", "input": "KL"}, None),
+        # Carrier moved from `weather` to `capability_health` with the `info`
+        # collapse: `weather` is a retired spelling now, so it logs
+        # `weather[weather](KL)` (which the smoke for that cluster asserts), and
+        # this leg needs a name that was never an alias to be a control at all.
+        log = self.run_turn([({"tool": "capability_health", "input": "KL"}, None),
                              ({"tool": "chat", "input": "done"}, None)])
-        self.assertIn("Action: weather(KL) -> Result: result:weather", log)
+        self.assertIn("Action: capability_health(KL) -> Result: "
+                      "result:capability_health", log)
 
     def test_a_queued_item_is_logged_with_its_action(self):
         log = self.run_turn([({"tool": "files", "input": "x",
@@ -175,13 +185,16 @@ class TurnLoopRenderTests(unittest.TestCase):
         self.assertIn("Action: screen[read]() -> Result: result:screen", log)
 
     def test_a_parallel_batch_item_is_logged_with_its_action(self):
+        # Second item moved off `weather` for the same reason as the leg above: a
+        # retired spelling is no longer a bare-name control.
         log = self.run_turn([([{"tool": "files", "action": "read",
                                "input": "memo.txt"},
-                              {"tool": "weather", "input": "KL"}], None),
+                              {"tool": "capability_health", "input": "KL"}], None),
                             ({"tool": "chat", "input": "done"}, None)])
         self.assertIn("Action: files[read](memo.txt) -> Result: result:files",
                       log)
-        self.assertIn("Action: weather(KL) -> Result: result:weather", log)
+        self.assertIn("Action: capability_health(KL) -> Result: "
+                      "result:capability_health", log)
 
 
 class SkillSummaryTests(unittest.TestCase):

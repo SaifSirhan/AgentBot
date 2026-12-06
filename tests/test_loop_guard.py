@@ -333,9 +333,21 @@ class GuardIdentityTests(unittest.TestCase):
             ("files", {"action": "read", "input": "a.txt"}))
 
     def test_a_plain_tool_call_keeps_its_string_input(self):
+        # Carrier moved off `weather`, which is an object-envelope act now, and
+        # onto `capability_health`, which roadmap §8 keeps standalone.
         self.assertEqual(
-            agent._guard_identity({"tool": "weather", "input": "Tokyo"}),
-            ("weather", "Tokyo"))
+            agent._guard_identity({"tool": "capability_health", "input": "list"}),
+            ("capability_health", "list"))
+
+    def test_two_retired_names_of_one_cluster_stay_distinct(self):
+        # The guard-level hazard the `info` collapse could have introduced for
+        # free: `weather` and `air_quality` canonicalize to the same tool, so if
+        # the key carried only the name, two different reads would read as a
+        # repeated call and the loop would stop on the second one.
+        weather = agent._guard_identity({"tool": "weather", "input": "KL"})
+        air = agent._guard_identity({"tool": "air_quality", "input": "KL"})
+        self.assertEqual(weather[0], air[0])
+        self.assertNotEqual(weather, air)
 
     def test_two_actions_of_one_tool_with_one_input_stay_distinct(self):
         read = agent._guard_identity(
@@ -360,7 +372,11 @@ class GuardIdentityTests(unittest.TestCase):
 
     def test_batch_key_is_json_so_the_step_log_stays_readable(self):
         key = agent._batch_guard_key([{"tool": "weather", "input": "a"}])
-        self.assertEqual(json.loads(key)[0][0], "weather")
+        # `weather` is a retired spelling now, so the readable name in the key is
+        # the cluster and the act rides in the payload — both still inside JSON,
+        # which is what this leg is for.
+        self.assertEqual(json.loads(key)[0][0], "info")
+        self.assertEqual(json.loads(key)[0][1]["action"], "weather")
 
 
 class LoopGuardLoopTests(unittest.TestCase):

@@ -440,11 +440,18 @@ class AgentRoutingTests(unittest.TestCase):
         self.assertIn(pr.RULES["python"], prompt)
         self.assertNotIn(pr.RULES["stremio"], prompt)
 
-    def test_weather_request_exposes_the_weather_tool(self):
+    def test_weather_request_exposes_the_info_cluster(self):
+        # Renamed with the `info` collapse: the line this leg looks for is now
+        # `- info:`, because `weather` left the advertised catalog and became one
+        # of the cluster's acts. The rule text moved too, to `info[weather]`,
+        # following the `research`/`music` precedent in the same table rather than
+        # leaving an active instruction naming a retired spelling.
         self.agent._clear_turn_route()
         prompt = self.agent._build_plan_prompt("will it rain tomorrow", "")
-        self.assertIn("- weather:", prompt)
+        self.assertIn("- info:", prompt)
+        self.assertNotIn("- weather:", prompt)
         self.assertIn(pr.RULES["weather"], prompt)
+        self.assertIn("info[weather]", prompt)
 
     def test_turn_allowlist_exposes_every_catalog_tool(self):
         self.agent._set_copilot_runtime(approval_handler=mock.Mock())

@@ -35,7 +35,22 @@ class AliasTests(unittest.TestCase):
         self.assertEqual(tool_registry.resolve_alias("remember_fact"), "memory")
 
     def test_unknown_names_are_unchanged(self):
-        self.assertEqual(tool_registry.resolve_alias("weather"), "weather")
+        # The control was `weather` until the `info` collapse made it an alias, so
+        # it now belongs to the leg below instead. `capability_health` is the new
+        # control because roadmap §8 keeps that name standalone through step 8, and
+        # a real unlisted name is a stronger control than an invented one: it shows
+        # the resolver passes through names it knows, not everything it is handed.
+        self.assertEqual(tool_registry.resolve_alias("capability_health"),
+                         "capability_health")
+        self.assertEqual(tool_registry.resolve_alias("definitely_not_a_tool"),
+                         "definitely_not_a_tool")
+
+    def test_a_collapsed_read_name_is_now_an_alias(self):
+        # Recorded here, not only in the cluster's own suite: this file is where the
+        # alias idiom is documented, and `weather` used to be its pass-through
+        # control. The act rides in the value, which no pre-collapse row needed.
+        self.assertEqual(tool_registry.resolve_alias("weather"), "info")
+        self.assertEqual(tool_registry.ALIASES["weather"], ("info", "weather"))
 
     def test_alias_dispatch_uses_the_canonical_schema(self):
         alias = agent._execute_tool_impl({"tool": "list_files", "input": 123})
