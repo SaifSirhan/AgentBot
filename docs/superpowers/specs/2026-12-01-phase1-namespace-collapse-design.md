@@ -3144,6 +3144,214 @@ is a point measurement of one file, not a property of the docs. The 98-char fore
 inspection of the diff, not by a third tree.
 
 
+### 9.19 Step 6, tenth cluster landed: `images` (2026-12-06)
+
+**What shipped, and this time the roadmap's member census was already right.** Four inline dispatcher legs became
+one `ToolSpec`. The four acts are `generate`, `describe`, `reply_gif`, `send_gif`, and the roadmap row
+(`docs/AGENTBOT_CAPABILITY_ROADMAP.md:163`) had already been corrected to say **four members, not five** — `gif_*`
+is a family name, no declaration carries it, and the only other gif-named function in the repo is the internal
+`search_gif` helper (`gif_tool.py:24`), imported *by* two of these handlers rather than registered as a tool. So
+§14 item 38's entry-condition grep was run before the collapse this time and found nothing to fix. The four retired
+spellings became `tool_registry.ALIASES` rows (**89 → 93**, `tool_registry.py:188-191`), the four `elif` legs are
+gone from `_execute_tool_impl`, and the cluster is one row in `VALID_TOOLS` (**133 → 134** by `len()`, the metric
+every cluster pin asserts; the AST element count reads **134 → 135** because `agent.py:5576` lists `"whitelist"`
+twice — §14 item 39, whose cited line moved from `:5570` to `:5576` with this change).
+
+**Fourth pure-addition cluster of the step, after `gmail`, `documents` and `desktop`.** Not one of the four members
+ever had a
+`ToolSpec`: they were valid names, catalog rows, and dispatcher branches with **no schema, no effect class, no
+timeout and no batch verdict**. So the declaration census rises **21 → 22** rather than trading anything, and all
+four acts get a first declaration. `IMAGES_ACTIONS` (`agent.py:7303`) carries the
+`(handler name, minimum input length, what the input must hold)` shape the `files` and `input_control` clusters use,
+and every floor is **1** on purpose: each handler already refuses a malformed argument in its own words
+("`generate_image` needs a prompt.", "`send_gif` … format is 'contact|search_term'", "`reply_with_gif` needs a
+search term"), so a floor that tried to express "both halves of the pipe" would answer those three sentences with a
+dispatcher string instead — a behaviour change, not a rename. Same ruling as §9.13 and §9.18.
+
+**Effect classes, and the second time the classifier itself states what a read is.** `IMAGES_ACTION_EFFECTS`
+(`agent.py:7319`) declares `generate` `write`, `describe` `read_only`, `reply_gif`/`send_gif` `system_control`; the
+`ToolSpec` (`agent.py:7740`) is `system_control`, which is ≥ every act's own class. `describe_image` was **removed**
+from `verification_adapter.LEGACY_READ_ONLY_TOOLS`, so the action table is now the only place that fact lives — the
+identical ruling `read_pixel` took in §9.18, pinned by `describe_image_left_the_legacy_read_only_list`. The GIF pair
+is `system_control` rather than `write` because the act puts an animation in front of other people and cannot be
+unsent from here, which is `telegram[send]`'s class verbatim; `generate` is `write`, the class `screen[save]`
+carries.
+
+**`timeout=60` is this cluster's one deliberate deviation from its siblings, and it is a documentation question.**
+The seven earlier collapsed clusters advertise 45 s; `generate_image` issues `requests.get(url, timeout=60)`
+(`agent.py:5641`) and `describe_image` posts with `timeout=60` (`agent.py:5717`), so 45 would have advertised less
+time than the handler already waits — the spec says 60 and the leg `test_the_timeout_names_the_request_it_covers`
+asserts the ≥ relation rather than equality. What the field does *not* do is enforce anything: `ToolSpec.timeout` is
+validated as a positive integer (`tool_registry.py:416-420`) and interpolated into the advertised line
+(`:464`), and no dispatcher or worker reads it. **§14 item 51** opens that, because eight clusters now advertise a
+number nothing honours.
+
+**The group gate had to be written twice, because the gate resolves the alias before it reads the set.**
+`SAFE_GROUP_TOOLS` held the flat name `generate_image`; it now holds `images` (`agent.py:228`). That alone would
+have been a silent widening: `GROUP_SAFE_ACTIONS.get(tool)` returns nothing for a tool with no row, and a
+no-row tool is group-safe **whole**, so a cluster named in the allowlist without a row hands a group all four acts
+where previously it handed one. The row `"images": frozenset({"generate"})` (`agent.py:251`) closes it, and the legs
+`the_bare_cluster_name_is_not_group_safe`, `the_other_three_acts_stay_refused_to_a_group` and
+`the_generate_row_survived_as_an_allowlist_entry_not_a_name` pin the trap, the fix, and the reason. The group
+prompt's BLOCKED line changed from the retired name to `images[describe]` (`agent.py:1568`), so the model is told
+which *act* is refused rather than which old tool. **§14 item 47** asks for that pairing to become a gate, because
+six group-safe names still have no act row and one of them is `load_skill`, which step 8 collapses.
+
+**Evidence rows carried by identity, and one act that gets none on purpose.**
+`verification_adapter.DOMAIN_ACTION_EVIDENCE` gains three rows — `("images", "generate"):
+TOOL_EVIDENCE["generate_image"]` and the same pair for `reply_gif`/`send_gif` — each checked with `assertIs`, not a
+restated set, so editing the flat verb moves the cluster with it. `describe` gets no row: it is the cluster's
+`read_only` act, so it falls through to the generic `read` exactly as `files[read]` does, and inventing a verb for it
+would let an observation support a mutation claim. That is §14 item 36's trade-off restated for a read act that is
+also a network call — `describe` answers a completion claim with the generic `read`, exactly as `desktop[list]` does,
+so "I checked the picture" is believed on an observation nothing binds to a file.
+`the_read_act_evidences_only_reading` and `a_write_act_does_not_inherit_the_read_fallthrough` pin both
+directions so whichever way the ruling goes a leg has to move.
+
+**A reader of the step line broke silently — the failure mode this cluster was most likely to hide.**
+`telegram_bridge._extract_generated_images` matched `line.startswith("Action: generate_image(")`. After the
+collapse the head is `images[generate](…)` or `generate_image[generate](…)`, so the prefix stopped matching, no
+exception was raised, and a generated image simply stopped being attached to the reply. It now parses the line
+(`native_tools.parse_action_line`, `telegram_bridge.py:331`) and compares through
+`call_action(...) == ("images", "generate")`, so it is cluster-agnostic and still reads pre-collapse logs. The
+repo-wide reader census: fifteen other `startswith("Action: …")` sites exist (`agent.py:9063`, `:9343`, `:9461-9462`,
+`:9468`, `:9480`, `:9489`, `:9516`, `:9528-9529`; `agent_gui_qt.py:640`, `:673-674`, `:780-781`; `gateway.py:78`;
+`telegram_bridge.py:504`) and **every one of them matches `Action: chat(` or the bare `Action: ` prefix**, i.e.
+rename-safe by construction. Two sites matched a *tool name*, and both were in this change: the bridge's extractor
+and `tests/gui_input_control_cluster_smoke.py:387`. `an_old_log_line_still_parses` is the positive control that the
+fix is not cluster-only. **§14 item 46** proposes the reader census as an entry gate.
+
+**The prompt cost, measured on one deterministic pair.** Payload rows: the four retired rows leave carrying **1,160**
+chars (`send_gif` 309, `generate_image` 301, `describe_image` 291, `reply_with_gif` 259) and `images` arrives at
+**797**, so **44 → 41 rows** and **18,646 → 18,283 chars (−363)** with **0** shared rows changing text; the
+arithmetic closes (18,646 − 1,160 + 797 = 18,283) and the same −363 lands in all three scenarios, including
+`autonomous_loop` **48 → 45** rows / **19,860 → 19,497** chars. Both dumps are stamped commit `97a4e79`. Static
+catalog: **42 → 39 lines**, **10,097 → 10,673 chars (+576)** — four stub lines totalling **187** chars out (54, 53,
+48, 32) against one **763**-char cluster line in (565 head + 198 schema), and the two columns close independently
+(6,302 − 187 + 565 = 6,680 head; 3,987 − 32 + 198 = 4,153 schema), so unlike §9.18 there is no foreign line inside
+the catalog window. Advertised names **42 → 39** (`42 − 4 + 1`, the four members leave the line and one cluster name
+returns). `DESCRIPTIONS` **33 → 31** (three retired rows out, one cluster row in) and `EXTRA_KEYWORDS` **26 → 25**.
+The bare prompt moved **16,990 → 17,563 chars (+573)**, three less than the catalog's own rise, and the gap is now
+*proven* rather than assumed: dumping both strings to files and diffing them shows the only region that moved is the
+`Available tools:` block, and **the entire delta of the whole prompt is that block** — 42 lines / 10,097 chars of
+text (10,139 with terminators) becoming 39 lines / 10,673 (10,712). Four lines left and one arrived, so three
+newline characters left with them: **+576 chars of text − 3 terminators = +573 chars of string**. Nothing else in the
+prompt changed, which also proves the keyword router selected the same rule blocks in both trees (the only other
+difference in the dump is the clock minute). Both measurements are the block-suppressed `bare` column: the baseline
+tree's lessons block measures **0** chars and this tree's **478**, so the `with both blocks` columns
+(16,990 → 18,041) are not comparable and are not used. One capture caveat belongs here: the same pair measured at
+13:50 read 17,085 → 17,658, and both absolutes are **95 lower** now because `mood.json` was rewritten during the
+sweep — the delta is stable, the absolute is not, which is §14 item 52's point about live stores. The
+`core_tools` manual went **42,271 → 42,260** characters (42,691 → 42,680 bytes)
+against the pinned **42,276**, so headroom rose from **5 to 16**: five retired call-form lines were replaced by five
+`images[…]` lines, and this is the first cluster of the step whose manual edit is a *net cut*.
+
+**Unit gate.** `tests/test_images_cluster.py` reports **`Ran 69 tests | OK`** in twelve classes. The legs that carry
+weight: a retired name still dispatches to its handler while the handler *names* are not themselves aliases; an
+unknown act is refused before any handler runs and the refusal lists all four acts; the `'prompt|filename.png'`
+pipe form survives byte-for-byte into the handler; no leg in the suite reaches the network; batch mode treats two
+`describe` calls as parallel but never batches two mutations, over either spelling; the group gate covers the
+cluster and all four retired names; the extractor legs cover cluster head, retired head, pre-collapse log line, a
+non-generate act and a failed call; and `ImagesPinTests` runs the census §14 item 38 asked for — a synthetic file
+proves the scanner sees a wrong number, the census covers every figure this cluster moves, no suite anywhere still
+pins a pre-`images` count, and `21 + 1 = 22` closes the chain against the live `ToolSpec(` sites. The suite was
+re-run after the sweep landed, because seven `file:line` citations in its own comments had drifted while the code
+they describe was moving (`agent.py:5635` → `:5641`, `verification_adapter.py:356` → `:370`, and five more); the
+re-run reports **`Ran 69 tests | OK`** again, and §14 item 54 records why prose anchors rot faster than the probe
+that claims to check them. All ten cluster
+suites are green in the same sweep: `web` 92, `tasks` 97, `memory` 99, `telegram` 74, `gmail` 76, `media` 88,
+`documents` 104, `desktop` 99, `input_control` 147, `images` 69 — **945 tests**.
+
+**Live gate.** `python tests/gui_images_cluster_smoke.py` reports **52/52 legs passed** with
+`provider-side counters: llm_direct=0 autonomous=0 transport=0` and two planner rounds per turn. It spends nothing:
+`requests` is replaced inside the process by a recording shim that answers one canned 1×1 PNG, so the byte-for-byte
+file check on `Downloads`-equivalent temp path is real without a download; `DEEPSEEK_API_KEY` is swapped for a
+literal (never read) and a config proxy answers an empty string for `POLLINATIONS_API_KEY`, because
+`generate_image` appends that token to the URL it builds — the captured URL is asserted with no `token=` in it and
+the log greps to zero. Every patch is restored in the `finally` block, including `agent._cfg` and the environment
+key, and the temp dir is destroyed (`temp dir gone: True`). Both spellings of `generate` are driven through the real
+planner, the retired `describe_image` reaches the same vision stub, an empty argument is refused with zero effect,
+and `gif_library` is checked by census rather than by content.
+
+**Sweep pair, one variable, one runner.** Dirty = this tree with the uncommitted change; baseline = detached worktree
+`C:\Users\USER\AgentBot-baseline-97a4e79` at `97a4e79`, i.e. the `input_control` docs commit, which is the tree the
+change was written against. Both sides ran `scratch/sweep_images_pair.py` — `sweep_resume.py`'s file-backed capture
+and `taskkill /F /T` timeout path plus a keep-awake handle and an idle-gap watchdog — so unlike §9.18's pair neither
+side is assembled from two logs and the baseline's slow module is measured rather than resumed:
+
+| | baseline | dirty |
+| --- | --- | --- |
+| discovered / ran | 128 / 126 | 129 / 127 |
+| total tests | 3,615 | **3,684** |
+| red modules | 4 | **4 (same four)** |
+| named failures | 15 | **15 (same 15 names)** |
+| `NO_RESULT` | none | **none** |
+| idle gaps | none | **none** |
+| wall clock | 18.0 min | **22.5 min** |
+
+The module sets differ by exactly `tests.test_images_cluster` (69 tests, and 3,684 − 3,615 = 69), **no module that
+exists on both sides changed its test count**, and the baseline total is the same 3,615 that §9.18's dirty side
+reported, which independently confirms the worktree is at `97a4e79` and not somewhere older. Red set: identical on
+both sides by test name — `test_autonomous_task_integration.test_real_python_creates_docx_and_host_inspects_its_contents`;
+`test_stop_signal.test_cancelled_python_does_not_count_as_a_failed_run` and
+`test_stop_signal.test_stop_terminates_a_running_python_process`; ten
+`test_verification_adapter.AdapterTests` legs (`test_malformed_or_forged_python_receipts_are_rejected` is the one
+error, the other nine failures); `test_verification_turn`'s two `*_edit_claim_is_accepted_with_receipt` legs — and
+every one of the fifteen carries the same root cause on both sides, `cannot run sandboxed Python: The existing Python
+sandbox profile has no ACL state; refusing to reuse it`, which is the pre-existing defect §14 item 45's sibling notes
+and which no cluster commit may fix. Non-test `NAME` lines: 4 on each side (two `access denied`, two repeats of the
+ACL message), so the pair is clean at the method level as well as the module level. One timing note worth keeping:
+`tests.test_verification_adapter` took **389.4 s** on the baseline and **555.4 s** here — 44.6 s inside the 600 s cap,
+which is the same module that motivated the file-backed runner, so the cap still holds but the margin is now one
+module-wide retry storm wide.
+
+**Repoint fan-out.** **26 counting pins** moved across the ten cluster suites — `desktop` 4, `input_control` 4,
+`documents` 3, `gmail` 3, `telegram` 3, `media` 2, `web` 2, `memory` 2, `tasks` 2, `system` 1 — plus one inventory
+carrier outside the counting class, `tests/test_tool_registry.py`'s frozen `CORE_TOOLS` set (+4 lines, `images`
+joins it and the four retired names leave it). Every moved constant is a live total with a chain comment naming each
+contributing cluster (`ALIASES_AFTER` 89 → 93, `DECLARATIONS_AFTER` 21 → 22, `STATIC_AFTER` 42 → 39,
+`ADVERTISED_AFTER` 42 → 39, `VALID_TOOLS_AFTER` 133 → 134).
+One disclosure about the denominator itself: two regex scans of this diff disagreed (24 sites and 26), because one
+matched constant names and the other matched assertions, so the number above was produced by reading the diff
+line by line. §14 item 53 records the census that replaces both.
+
+**Two pre-existing smoke-leg defects were fixed in the same diff, and neither is an `images` carrier.** They are
+disclosed separately because a reader must not mistake them for fan-out. `tests/gui_input_control_cluster_smoke.py`
+leg 9's *negative* check looked for `Action: type_text(`, a head that cannot exist now that the name is an alias
+(`step_head` renders `type_text[type]`), so the leg could never have caught a regression; the prefix became
+`type_text[`. `tests/gui_step_line_smoke.py` leg 4 named `system_status` as its not-a-cluster carrier, which has been
+`("system", "status")` in `ALIASES` since the `system` collapse, so its head has carried `[status]` for four
+clusters and the byte-for-byte assertion was testing a string the renderer no longer produces. The carrier is now
+`whitelist`, chosen because it has no `ToolSpec`, no alias, and no verifier row — and that last part surfaced a
+side effect worth recording: a `whitelist` turn's `done` claim is rejected by the verifier, which appends an
+`Action: chat(verification-blocked)` line to the step log. The leg reads the step head and the chip, so the
+rejection changes neither, and the reason is written into the leg's comment rather than left as a surprise for the
+next reader. Both files were re-run in the dirty sweep's scope: `tests.test_step_line` reports
+`Ran 28 tests … OK` there, and the GUI scripts are manual-gated.
+
+**Deliberately not changed.** The four handlers and their docstrings (`agent.py:5314`, `:5355`, `:5610`, `:5656`) —
+`os_control`-style name resolution means a patched `agent.describe_image` still answers, which matters here more than
+in any earlier cluster because `file_tools.py:244`, `screen_copilot.py:536` and `telegram_bridge.py:469` call that
+function *directly*, not through the tool layer. `gif_tool.py` and `telegram_user.send_gif_tool` (`:616`). The plural
+`describe_images` helper (`agent.py:5751`) and its `LEGACY_READ_ONLY_TOOLS` row, which is a live batch function used
+by `gif_library.py:155` and `telegram_media.py:399` but was never a tool name. The flat `TOOL_EVIDENCE` rows (the
+cluster borrows them by identity), `MAX_BATCH_ACTIONS`, and the eval fixtures' sizes, which §14 item 19 still owns.
+
+**The manual ratchet grew a copy here, which changes item 44's cost.** `MANUAL_BASELINE_CHARS = 42_276` is defined at
+`tests/test_skills_integration.py:44`, asserted at `:395`, and now re-asserted inside **seven** cluster suites
+(`desktop:795`, `documents:926`, `gmail:719`, `images:598`, `input_control:1224`, `media:813`, `telegram:779`), so the
+decision item 44 asked for now moves eight files rather than seven. `images` did not have to force it, because its
+manual edit was negative — but the pin is unchanged, so every later cluster inherits 16 characters of slack, not the
+5 item 44 recorded.
+
+**Not verified.** Whether the model now prefers `images[generate]` to the retired `generate_image` is unmeasured —
+the §3.2 selection eval still needs approval for paid calls. So is the reach question §14 items 29, 32, 37 and 43
+record for other clusters, with one twist unique to this one: five GIF words (`gif`, `gifs`, `emotion`, `reaction`,
+`meme`) were **added** to the keyword row because neither `reply_with_gif` nor `send_gif` ever had a row at all, so
+"send me a gif" previously reached them only through the manual a model has to load first. That is a deliberate gain
+stated in the code comment (`prompt_catalog.py:196-200`) rather than slipped in, and **§14 item 50** asks whether it
+should have been made inside a rename commit.
+
 ## 12. Out of scope, restated
 
 Phase 2 retrieval exposure, Phase 3 `brief`/`tier` budgeting, Phase 4 outcome/undo (except keeping the
@@ -3988,6 +4196,12 @@ commit or push without a new explicit ask.
     before the tenth cluster: raise the pin (which stops the ratchet guarding what it
     guarded) or trim prose elsewhere (which is an editorial call about the user's own manual, not a mechanical one).
     Either way the choice should be explicit rather than forced by a red leg mid-cluster.
+    **Updated by §9.19, same day.** `images` did not need the pin raised — its manual edit was **negative**
+    (42,271 → 42,260 chars), so headroom went from 5 to **16** — but it added a seventh cluster-suite copy of the
+    constant (`test_images_cluster.py:598`), so the decision now moves **eight** files: the definition at
+    `tests/test_skills_integration.py:44`, the assertion at `:395`, and `desktop:795`, `documents:926`, `gmail:719`,
+    `images:598`, `input_control:1224`, `media:813`, `telegram:779`. The multiplication is the argument for resolving
+    this before step 7's `security_lab`, not after.
 
 45. **The sweep runner's per-module cap cannot reap a grandchild that inherits its pipe** — found 2026-12-06 while
     sweeping this cluster's baseline tree, and it changes how the pair below must be read.
@@ -4007,6 +4221,136 @@ commit or push without a new explicit ask.
     the timeout path — the pass that hung is the first real test of that branch. And this cluster's baseline side is
     assembled from two logs, which the table below names. **Ruling owed:** whether `sweep_one_tree.py` is replaced by
     the file-backed runner before step 7, so a sweep cannot silently cost four hours again.
+
+46. **A step line is parsed by four readers and prefix-matched by twenty-four, and only one of those prefixes
+    ever named a tool** — opened by §9.19, 2026-12-06. `native_tools.parse_action_line` understands bare,
+    cluster and retired heads; nothing forces a reader to use it. Census of `startswith("Action: …")` in the
+    repo: **17 lines outside `tests/`** (`agent.py:9063`, `:9343`, `:9461-9462`, `:9468`, `:9480`, `:9489`,
+    `:9516`, `:9528-9529`; `agent_gui_qt.py:640`, `:673-674`, `:780-781`; `gateway.py:78`;
+    `telegram_bridge.py:504`) and **7 inside** (`tests/gui_images_cluster_smoke.py:246`;
+    `tests/gui_input_control_cluster_smoke.py:387`; `tests/gui_step_line_smoke.py:119`, `:132`, `:142`,
+    `:162-163`). Every non-test line anchors on `chat` or on the bare prefix, so it survives any rename;
+    exactly one production reader ever named a tool, and it was `telegram_bridge._extract_generated_images`
+    matching `Action: generate_image(` — which did not fail when `images` landed, it just stopped attaching.
+    Two test legs were already wrong for the same reason: the `input_control` smoke's *negative* leg checked
+    `type_text(`, a head that cannot exist once the name is an alias (`step_head` renders `type_text[type]`),
+    so it could not have caught a regression; and `gui_step_line_smoke.py` leg 4 named `system_status`,
+    aliased since the `system` collapse. **Ruling owed:** make step 6's entry condition "grep the reader
+    census for the cluster's four retired names", and decide whether the four test-side tool-name prefixes
+    should move to `parse_action_line` so the coupling stops being re-discovered per cluster.
+
+47. **`SAFE_GROUP_TOOLS` and `GROUP_SAFE_ACTIONS` are an unenforced pair, and six group-safe names have no act
+    row** — opened by §9.19, 2026-12-06. The gate resolves the alias, then checks membership in the allowlist,
+    then `GROUP_SAFE_ACTIONS.get(tool)` — and a tool with **no row is group-safe whole**. So collapsing a
+    multi-act cluster into the allowlist without adding a row widens what an unattended group can do,
+    silently, and `images` only stayed narrow because the row `"images": frozenset({"generate"})`
+    (`agent.py:251`) was written beside the name. Measured now: the allowlist holds **10** names, the act
+    table holds **4** rows, so **`air_quality`, `chat`, `load_skill`, `news`, `show_last_result`, `weather`**
+    are group-safe in full. Five are single-act and the statement is harmless; **`load_skill` is a planned
+    multi-act cluster in step 8**, so the trap is armed for the step that remains.
+    `set(agent.GROUP_SAFE_ACTIONS)` is already a frozen census a cluster must join, which proves the pairing
+    is expected without anywhere asserting it. **Proposal owed:** one leg asserting `set(GROUP_SAFE_ACTIONS) -
+    SAFE_GROUP_TOOLS` is empty *and* that every multi-act cluster (an act count > 1) in `SAFE_GROUP_TOOLS` has
+    a row, so step 8 cannot re-open this by forgetting.
+
+48. **Two clusters now share the act vocabulary, and the collision was resolved by naming, not by a
+    namespace** — opened by §9.19, 2026-12-06. `images` wanted `send` for the GIF-to-a-contact act;
+    `telegram[send]` already owns that word with a different payload contract, and `ALIASES` maps a retired
+    *tool* name to a `(tool, action)` pair, so two clusters carrying the same act name is legal and
+    unambiguous to the dispatcher but harder for a model to route. The alias is `("images", "send_gif")`,
+    keeping the member's second word (`tool_registry.py:188-191`). Nothing asserts that act names mean the
+    same thing across clusters, and nothing warns when they mean different things. **Ruling owed:** either a
+    shared vocabulary (`send` = "put something in front of someone", payload differs) or a per-cluster
+    namespace documented in the spec, before `security_lab` and `info` add more acts.
+
+49. **`LEGACY_READ_ONLY_TOOLS` carries eight entries that are not tools, seven of which have no `def` anywhere
+    in the repo** — found 2026-12-06 while removing `describe_image` from it. The list is the fallback
+    classifier for names with no `ToolSpec`, so a dead entry is inert rather than dangerous; but `serp_search`
+    is actively pinned **absent** by `tests/test_single_client.py:161-171`, which means the list and the tests
+    disagree about the same name, and a reader cannot tell a retired tool from a typo without grepping.
+    **Ruling owed:** prune the list against `VALID_TOOLS` in one housekeeping commit with a leg asserting
+    every surviving entry either has a `def` or is an alias, or leave it and record that the list is a
+    historical ledger rather than a classifier. Do not fold this into a cluster commit — item 39's reasoning
+    applies verbatim.
+
+50. **`images` bought keyword reach inside a rename commit, and the code says so** — opened by §9.19,
+    2026-12-06. The `EXTRA_KEYWORDS` row is the union of the two retired rows **plus five GIF words** (`gif`,
+    `gifs`, `emotion`, `reaction`, `meme`), because neither `reply_with_gif` nor `send_gif` ever had a row:
+    "send me a gif" previously reached those handlers only through the manual, which a model must load first.
+    The comment at `prompt_catalog.py:196-200` states the gain and how to undo it ("If the ruling is strict
+    parity instead, drop the five"). The clusters this spec actually measured all held parity — `desktop`
+    added no token at all (item 37), `input_control` added none (item 43), `media` folded six rows in verbatim
+    and gained nothing for `get_video_links` — so this is the first *measured* deviation, and it needs a
+    ruling rather than a precedent. **Ruling owed:** parity, or "a collapse may add a keyword row for a member
+    that never had one", stated as a rule for step 7-8. If parity wins, `test_the_cluster_has_keyword_reach`
+    and this comment move together.
+
+51. **Eight clusters advertise a timeout nothing enforces** — opened by §9.19, 2026-12-06. `ToolSpec.timeout`
+    is validated as a positive integer (`tool_registry.py:416-420`) and rendered into the advertised line
+    (`:464`, `[effect, 45s]`), and the model repeats it in step lines. No dispatcher, worker, or loop-guard
+    path reads the value: the timeouts that actually bind are the ones written inside handlers
+    (`requests.get(..., timeout=60)` at `agent.py:5641`, `json=body, timeout=60` at `:5717`) and the
+    sweep-scale subprocess caps. `images` therefore had to choose between 45 (matching siblings, understating
+    the handler) and 60 (matching the handler, breaking the census), and chose 60 with a leg asserting the ≥
+    relation instead of equality (`test_the_timeout_names_the_request_it_covers`). Seven siblings pin
+    `assertEqual(_spec().timeout, 45)`, so the field is documented as a contract and behaves as a string.
+    **Ruling owed:** enforce it (wrap the handler call, with a test that a slow handler is cut off) or rename
+    the field to something a model will not read as a promise. Recommendation: enforce, because a hallucinated
+    number in the prompt is worse than no number.
+
+52. **A prompt delta has two units, and reporting only one invites a false cause** — opened by §9.19,
+    2026-12-06. The `images` catalog rose **576** characters while the bare prompt rose **573**, and the
+    temptation was to invent a second mechanism (a keyword-router rule block, say) to absorb the three. There
+    is none: the whole prompt *is* the tools block plus fixed prose, four lines left and one arrived, and the
+    three missing characters are the three `\n` those lines carried. Proven by dumping both strings to files
+    and diffing them — the only other difference in either dump was the clock minute. **Ruling owed:** the
+    standing gate should be "dump the full bare prompt per cluster, diff it, then report both the text delta
+    and the line delta", not "report the number". Two capture lessons ride along. `scratch/static_pre.txt`
+    from step 3's method is **0 bytes** — a hollow file-backed capture that looked like a completed stage,
+    which is why §9.18's −17/+8 attribution rests on `prompt_pre.txt` plus printed totals. And absolute prompt
+    figures are not durable: the pair measured at 13:50 read 17,085 → 17,658, and the same pair at 14:45 reads
+    16,990 → 17,563 because `mood.json` was rewritten inside the sweep (mtime 14:29:30, and again 14:49 while
+    the probe itself was importing `agent`). The **delta** survived; the **absolute** did not. Any doc that
+    quotes a whole-prompt size should carry the four AgentMemory digests with it, or say it is a delta.
+
+53. **The counting-pin census exists, and it disagrees with itself until the diff is read** — opened by §9.19,
+    2026-12-06, extending item 38. `tests/test_images_cluster.py::ImagesPinTests` now runs four census legs: a
+    synthetic file proves the scanner sees a wrong number, the census covers every figure this cluster moves,
+    no suite anywhere still pins a pre-`images` count, and the AST `ToolSpec(` count agrees with the live
+    registry. What the legs cannot do is bound the *human* denominator: two regex scans of this diff produced
+    24 and 26 carriers, because one matched constant names and the other matched assertions, and the honest
+    number came from reading the diff line by line. **Proposal owed:** the exit condition for step 6's
+    remaining clusters should be "the census legs plus a per-file read of `git diff --stat`", with the file
+    list published, so a reader can check the denominator rather than trust it.
+
+54. **Doc anchors rot faster than code, and the automated freshness probe cannot tell an unverifiable citation
+    from a wrong one** — measured 2026-12-06 across this spec and the roadmap. A first probe that
+    token-matched any identifier on a cited line was **wrong in both directions**: it judged a deliberately
+    bogus citation `SLIPPED` because a *neighbouring* line's identifier matched, and its control premise was
+    itself wrong (`IMAGES_ACTIONS` is at `agent.py:7303`, not the `:7313` the probe was written to test). The
+    rewritten probe counts a citation only when an identifier-shaped backticked span on that line still
+    resolves; on this diff it judged **206** citations — 27 fresh, 50 slipped, 129 untestable — so 63% of what
+    it can say is "I cannot check". Every anchor quoted in §9.19 was therefore re-derived by reading the file,
+    and the probe is kept as a smoke signal only. **Ruling owed:** whether to keep line-number anchors in
+    prose at all (symbols + a per-cluster re-derivation), or add a `docs`-vs-source lint to CI with the
+    untestable rate stated. Until then, §14 item 38's grep and this item's lint are different gates and
+    neither covers the other. The strongest evidence is that the rot is not confined to prose written earlier:
+    of the ten `file:line` citations in the two files written *for this cluster*, **seven were already wrong**
+    by the time the suite was green — one pointed at a blank line, one named the baseline tree's number
+    instead of the dirty tree's, and one was off by six. They were corrected and the module re-run (`Ran 69
+    tests | OK`).
+
+55. **Item 45 is half-closed: both sides of this pair used the file-backed runner, and that runner lives in
+    gitignored `scratch/`** — closed for this cluster, opened for the repo, 2026-12-06.
+    `scratch/sweep_images_pair.py` inherits `sweep_resume.py`'s file-per-module capture,
+    `Popen.wait(timeout=…)` and `taskkill /F /T` reap, plus a keep-awake handle and an idle-gap watchdog, so
+    the grandchild-holds-the-pipe stall cannot recur for `images` — but `sweep_resume.py` and the pair wrapper
+    are untracked files, so the next session's sweep silently falls back to `sweep_one_tree.py`, the runner
+    that cost four hours. **Ruling owed:** commit the file-backed runner under `tools/` (or `tests/`) before
+    step 7, and delete or wrapper-fix `sweep_one_tree.py` so the unsafe path is not the default. This is the
+    same class of gap item 40 describes for tests: the fix exists on this machine and is not part of the
+    repository.
+
 
 ## 15. Where this step's evidence lives
 
@@ -4439,4 +4783,36 @@ could not see a name inventory. Gate sources: `tests/test_input_control_cluster.
 three smoke iterations kept as `scratch/ic_smoke1.txt` … `ic_smoke3.txt` because the first two each hid a real bug.
 Baseline comparison tree: `git worktree add --detach C:/Users/USER/AgentBot_base_ic c15a4ad`, removed once this pair is
 name-clean. Scratch is gitignored and dies with the checkout; **§9.18, §14 items 38-45 and this paragraph are the
+durable record.**
+
+**Step 6, cluster 10 (`images`) adds.** Sweep pair, both sides from one runner:
+`scratch/sweep_base_images.txt` (**128 discovered / 126 run / 3,615 tests / 4 red / 15 named failures /
+0 NO_RESULT / no idle gaps / 18.0 min**, ROOT stamped `C:\Users\USER\AgentBot-baseline-97a4e79`) and
+`scratch/sweep_dirty_images.txt` (**129 / 127 / 3,684 / 4 / 15 / 0 / none / 22.5 min**). The runner is
+`scratch/sweep_images_pair.py` (file-per-module capture, `taskkill /F /T` on timeout, keep-awake handle, idle-gap
+watchdog) and the comparison is `scratch/sweep_aggregate.py` over both logs plus a per-module test-count diff that
+proves no shared module changed size — the only new module is `tests.test_images_cluster` at 69 tests, which is
+exactly 3,684 − 3,615. Census: `scratch/images_census.py` (AST-side `DESCRIPTIONS` 33 → 31, `EXTRA_KEYWORDS`
+26 → 25, advertised 42 → 39, `ToolSpec(` sites 21 → 22, and the `VALID_TOOLS` literal/`len()` split). Payload:
+`scratch/images_payload_ab.py` → `scratch/payload_images_pre.json` / `payload_images_post.json`, both stamped
+commit `97a4e79` (the dirty side because the work is uncommitted), saved durably as
+`docs/reports/tool-payload-2026-12-06-post-input_control.json` (44 rows / 18,646 chars; autonomous 48 / 19,860) and
+`docs/reports/tool-payload-2026-12-06-post-images.json` (41 / 18,283; 45 / 19,497) — the stray untracked
+`tool-payload-2026-12-06.json` was this same post dump and is now renamed, so step 7 has a named "before". Prompt:
+`scratch/prompt_no_blocks.py` extended to dump the whole string, giving
+`C:/Users/USER/AppData/Local/Temp/kestrel_probe/bare_base_images.txt` (16,990) and `bare_dirty_images.txt` (17,563)
+— the two files that turn §9.18's unexplained −3 into three line terminators, and the reason §14 item 52 asks for the
+dump rather than the number. Store drift, which is why those absolutes moved after the pair was captured:
+`scratch/store_digests_step6d.txt` (size, mtime and SHA-256 of `conversation.json`, `task_ledger.json`, `mood.json`,
+`facts.json`; `mood.json` was rewritten at 14:29:30, inside the sweep window). Anchor probes:
+`scratch/anchor_fresh.py` with its control `scratch/anchor_control.md` (206 citations judged: 27 fresh, 50 slipped,
+129 untestable — the blindness is documented in §14 item 54, so treat this as a smoke signal and re-derive any anchor
+quoted in prose by reading the file), `scratch/carrier_census.py` and `scratch/ratchet_anchor_check.py` for the 26
+counting pins, `scratch/gate_census.py` for the `SAFE_GROUP_TOOLS` / `GROUP_SAFE_ACTIONS` and
+`LEGACY_READ_ONLY_TOOLS` measurements behind §14 items 47 and 49, and `scratch/namelist_delta.py` for the name
+inventory. Gate sources: `tests/test_images_cluster.py` (69 tests, twelve classes, including the `ImagesPinTests`
+census legs §14 item 53 asks for) and `tests/gui_images_cluster_smoke.py` (52 legs, one canned 1×1 PNG, no network,
+no key read). Baseline comparison tree: the detached worktree `C:/Users/USER/AgentBot-baseline-97a4e79` at `97a4e79`,
+kept until this pair is name-clean and removed after the commit so step 7 can start from a fresh baseline. Scratch is
+gitignored and dies with the checkout; **§9.19, §14 items 46-55, the §14 item 44 update and this paragraph are the
 durable record.**
