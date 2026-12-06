@@ -220,6 +220,19 @@ before any cluster exists.
 | 4 | `CLICK_TOOL = "click_coordinates"` (`loop_guard.py:39`) gates the stationary-click rule by name at `:108` and `:171`. | Once clicking is `input_control(action="click", input="x,y")` the 15-pixel rule never fires: infinite clicking in place. |
 | 5 | The guard sees the **raw** model name; aliases resolve later, inside `_execute_tool_impl` (`agent.py:6570` → `_canonical_tool` at `:1280`). | `read_file("x")` and `files(action="read", input="x")` are the same call to the model and to the disk, but different window entries. Phase 1 makes alias/name mixing normal, so the 3-repeat block stops firing exactly when it is most needed. |
 
+**Rows 1, 3 and 4 re-pointed 2026-12-06; the facts did not change, the line numbers did.** The table records
+the 2026-12-01 file state, and step 1's own fixes plus eight landed clusters moved the code. Today: row 1 binds
+`tool`/`inp` at `agent.py:9244-9245`, checks at `:9277` and records at `:9270`, `:9287`, `:9327`, `:9342`, with the
+queued path at `:9104`, `:9111`, `:9122`; the payload hash is `loop_guard.py:213`. Row 3's short-circuit is
+`loop_guard.py:249-253`, behind `_is_polling` at `:203`, and the caller-supplied polling set now threads through
+`autonomous_loop.py:194`, `:216`, `:251`. Row 4's constant is `loop_guard.py:47` (`CLICK_RADIUS_PX` at `:48`) and the
+name gates are `_is_click` at `:111` and `_canonical_click_target` at `:164`, applied at `:255-260`. Rows 2 and 5 were
+left as written: nothing in §9.x consults those two cites, so re-measuring them here would be an unaudited edit.
+Row 4 was also overtaken by the work — `_canonical_click_target` (`:164`, used to build the target set at `:79-81`)
+resolves the configured click through the alias table, so the 15-pixel rule already fires for
+`input_control(action="click", input="x,y")` and the predicted "never fires" outcome did not arrive. §9.18 records
+what landed instead.
+
 Required change, one interface: the loop hands the guard the same canonical identity the dispatcher
 will execute.
 
@@ -391,11 +404,12 @@ prompts, skill docs, and stored macros rather than live config.
 6. `web` (+`read_and_summarize`), `tasks`, `memory`, `telegram`, `gmail`, `media`, `documents`,
    `desktop`, `input_control`, `images`. **`web` landed 2026-12-03 (§9.10), `tasks` the same day (§9.11),
    `memory` and `telegram` on 2026-12-04 (§9.12, §9.13), `gmail` on 2026-12-05 (§9.14), and `media`,
-   `documents`, `desktop` on 2026-12-06 (§9.15, §9.16, §9.17)** — eight of the ten
-   down, two to go: `input_control`, `images`. (This tally line was corrected on 2026-12-06 with the eighth
+   `documents`, `desktop`, `input_control` on 2026-12-06 (§9.15, §9.16, §9.17, §9.18)** — nine of the ten
+   down, one to go: `images`. (This tally line was corrected on 2026-12-06 with the eighth
    cluster and had lagged by two: it still read "five down, five to go" after `media` and `documents` landed,
    because each of those clusters' own sections recorded the progress without restating this bullet. §14 item
-   38's census-gate proposal is meant to catch exactly this class of stale count.)
+   38's census-gate proposal is meant to catch exactly this class of stale count. The same bullet was stale
+   again by one the following day for `input_control`, which is the point of item 38.)
 7. **`security_lab`** — collapse the declaration only; the scope check and two-tier approval
    underneath stay byte-identical.
 8. `info`, then `skills` last, with `capability_health`, `execute_python`, `run_command`,
@@ -2324,9 +2338,9 @@ because this file's first version answered "cluster registered: False" identical
 window over `agent.py` rather than a result, and a census that cannot tell a registered tool from an absent one
 cannot prove a change. The corrected census reads `agent.VALID_TOOLS` membership and the split of
 `agent._PROMPT_TOOL_NAMES` (a joined string; `set()` over it yields characters and silently reports every name
-absent): **baseline** `gmail` `(False, False)` with all three retired names `(True, True)`, `VALID_TOOLS` **129**,
+absent): **baseline** `gmail` `(False, False)` with all three retired names `(True, True)`, `VALID_TOOLS` **128**,
 prompt set **62**, `ALIASES` **64** with no gmail row; **here** `gmail` `(True, True)` with all three retired names
-`(True, False)` — still dispatchable, no longer advertised — `VALID_TOOLS` **130**, prompt set **60**, `ALIASES`
+`(True, False)` — still dispatchable, no longer advertised — `VALID_TOOLS` **129**, prompt set **60**, `ALIASES`
 **67** carrying exactly the three gmail rows. `DOMAIN_ACTION_EVIDENCE` reports **NONE** in both trees. So an honest
 *"I checked your unread mail"* now satisfies a read requirement with no artifact behind it. **No evidence row was
 added** — a row
@@ -2449,7 +2463,7 @@ and `telegram`, and for the same trade: `musicapp_control` was the one member th
 (`bb40d84`: `agent.py:7620`) and the other six were `VALID_TOOLS` names reached by inline dispatcher branches
 (`bb40d84`: `:7805` `youtube_search`, `:7806` `get_video_links`, `:7807` `play_on_youtube`, `:7808` `queue_on_ytm`,
 `:7809` `close_music_tab`, `:7810` `stream_media`; `musicapp_control` had **no** branch). One site out, one site
-in. All seven stay dispatchable: `VALID_TOOLS` **130 → 131**, and `tool_registry.ALIASES` measures **67 → 74** —
+in. All seven stay dispatchable: `VALID_TOOLS` **129 → 130**, and `tool_registry.ALIASES` measures **67 → 74** —
 seven `(media, action)` rows added (:142-148), zero changed, zero removed, no one-hop name→name row reintroduced.
 `agent._PROMPT_TOOL_NAMES` renders **60 → 54 names**: six advertised names net out. `MEDIA_ACTIONS` (:6977) keeps
 each member's grammar as `(handler, takes_text, min_length, hint)` in the `memory` shape rather than the `files`
@@ -2670,7 +2684,7 @@ by the `import yt-dlp` check in `audit_tools.py`.
 None of the five had a spec at `c1bbfef` — the census found **0** `name="documents"` sites and the only carriers were
 dispatcher `elif` branches plus `OBJECT_INPUT_TOOLS` — so, like `gmail` and unlike `media`, the collapse **adds** a
 registration: `ToolSpec` declarations **22 → 23**, `tool_registry.ALIASES` **74 → 79** (five rows,
-`tool_registry.py:153-157`), `VALID_TOOLS` **131 → 132** (the retired names stay, so stored macros still resolve), and
+`tool_registry.py:153-157`), `VALID_TOOLS` **130 → 131** (the retired names stay, so stored macros still resolve), and
 `OBJECT_INPUT_MEMBERS` **2 → 3** with `OBJECT_INPUT_TOOLS` **15 → 16** so a retired structured call is re-nested under
 `input` instead of flattened into the envelope. The wrappers keep their own bodies moved verbatim
 (`agent.py:6886`, `:6909`, `:6936`, `:6942`, `:6948`) and `documents_tool` (`agent.py:6999`) resolves them by **name**
@@ -2845,9 +2859,10 @@ so `window_*` never existed as handlers and the row was built from a family name
 | `close_window` | `desktop[close]` | 1 (blank refused) | `system_control` | a window title |
 
 `ToolSpec` declarations **23 → 24** (`agent.py:7932`), `tool_registry.ALIASES` **79 → 82** (three rows,
-`tool_registry.py:163-165`), `VALID_TOOLS` **132 → 133** (retired names stay so stored macros still resolve; the pair first read 131 → 132 because
-it was carried over from §9.16's tail rather than measured — see §14 item 38's probe, which corrected all four
-sections), and
+`tool_registry.py:163-165`), `VALID_TOOLS` **131 → 132** (retired names stay so stored macros still resolve; this pair
+was briefly restated as 132 → 133 by `scratch/catalog_census_ab.py`, whose probe counted AST **elements** of the
+`VALID_TOOLS` literal, and `agent.py:5570` lists `"whitelist"` twice on one line, so an element count is always one
+above `len(agent.VALID_TOOLS)` — the quantity every cluster test pins. §14 item 38 records the reversion), and
 `agent._PROMPT_TOOL_NAMES` **50 → 48** (three names out, `desktop` back in). `prompt_catalog.OS_TOOLS`
 **18 → 16** and `DESCRIPTIONS` **40 → 38** — both measured by AST against `git show 26c7480:prompt_catalog.py` in
 `scratch/desktop_catalog_counts.py`, because `ast.literal_eval` cannot parse the `frozenset({...})` assignment and
@@ -2909,7 +2924,9 @@ inherits that trap.
 cap, `-v` in the same pass so every red module logs its `FAIL:`/`ERROR:` names, the module list derived from the tree
 being swept, and `RUN_LIVE_GUI_TESTS` stripped from the child environment so a sweep can never take the foreground.
 The runner was validated end-to-end on a synthetic tree with one passing module and one module holding a failure, an
-error and a subTest failure, before any real pass depended on its parser. Baseline = detached worktree
+error and a subTest failure, before any real pass depended on its parser. **That validation covered the parser only:**
+the next cluster's baseline pass stalled in this runner's timeout path for hours, because a grandchild that inherits
+the capture pipe keeps the parent's read open after the child is killed — §14 item 45, 2026-12-06. Baseline = detached worktree
 `C:\Users\USER\AgentBot_base_desktop` at `26c7480`, dirty = this tree with the uncommitted change. Logs:
 `sweep_full_desktop.txt`, `sweep_base_desktop.txt`.
 
@@ -2918,13 +2935,21 @@ error and a subTest failure, before any real pass depended on its parser. Baseli
 | discovered / ran | 126 / 124 | 127 / 125 |
 | total tests | 3,369 | 3,468 |
 | red modules | 4 | 4 |
-| named failures | 17 | 17 |
+| named failures | 15 | 15 |
 | `NO_RESULT` | none | none |
+
+**The named-failures row said 17 when this section was written; 15 is the measured figure, restated 2026-12-06.** The
+four red modules contribute 15 `FAIL:`/`ERROR:` test-method names (`1 + 2 + 10 + 2`). The runner writes 19 `NAME`
+lines, and the extra four are not tests — they are the sandbox's own messages reaching the same capture rule
+(`NAME ERROR: access denied` twice, `NAME ERROR: cannot run sandboxed Python: …` twice), which is why a count taken
+from the raw lines disagrees with a count of failing tests. §14 item 38's "a probe has to name its metric" applies to
+this row as much as to a census.
 
 The module sets differ by exactly `tests.test_desktop_cluster`, and the totals close: 3,369 + 99 = 3,468. The baseline
 total is also the dirty total §9.16 reported, so `documents`' 104-test module is inside both sides. **Red sets are
 identical by failing test name, including FAIL-versus-ERROR kind** — `test_autonomous_task_integration` (1),
-`test_stop_signal` (2), `test_verification_adapter` (10), `test_verification_turn` (4) — so this cluster introduces
+`test_stop_signal` (2), `test_verification_adapter` (10), `test_verification_turn` (2 — originally recorded as 4,
+which counted its four sandbox-message `NAME` lines too) — so this cluster introduces
 **zero** new red, unlike documents, which needed a `CORE_TOOLS` census addition to clear one. `tests/test_tool_registry.py:329`
 carries `"desktop"` in the frozen census for the same reason, added before the sweep so the equality leg was already
 green on both sides.
@@ -2950,6 +2975,174 @@ Whether the model *prefers* `desktop[focus]` over the retired `focus_window` for
 means `desktop`'s reachability rests on its description sentence alone — the same structure §14 items 29 and 32 record
 for `mpv`/`vlc` and `language`/`locale`, now **§14 item 37**. Sweep **durations** are not a controlled comparison and
 no duration claim is made; only the red *sets* are compared, and only by failing test name.
+
+### 9.18 Step 6, ninth cluster landed: `input_control` (2026-12-06)
+
+**What shipped, and the planned count was right this time.** Seven inline dispatcher arms became one `ToolSpec`.
+The cluster is **seven acts** — `click`, `type`, `read_pixel`, `uia_click`, `uia_type`, `save_macro`, `play_macro` —
+which matches the roadmap's own member inventory (`docs/AGENTBOT_CAPABILITY_ROADMAP.md:153`), so unlike `desktop`
+(§9.17: three acts where §4 counted five) and `images` (item 39 below: a planned family that does not exist) nothing
+here needed correcting before it could be counted. The seven retired spellings became `tool_registry.ALIASES` rows
+(**82 → 89**), the seven `elif` legs are gone from `_execute_tool_impl`, and the cluster is one row in `VALID_TOOLS`
+(**132 → 133** by `len()`, the metric every cluster pin asserts; the AST element count reads 133 → 134 because
+`agent.py:5570` lists `"whitelist"` twice — §14 item 38).
+
+**The table shape is the `files`/`documents` one, not `desktop`'s.** `INPUT_CONTROL_ACTIONS` (`agent.py:7231`) maps
+each act to a three-field tuple `(handler name, minimum input length, what the input must hold)`. Every act takes
+text, so there is no "this act ignores its argument" column and no branch that could never be taken. The floors are
+the members' own numbers, not new ones: four of the seven carried an `_input_string` schema and **three had nothing
+at all**, so `read_pixel`, `save_macro` and `play_macro` gain an input floor they never had — an empty argument that
+used to reach `get_pixel_color` is now refused by the cluster before any handler runs.
+
+**Two member regexes deliberately did not move.** The schemas for `click` and the UIA pair carried `pattern`
+regexes; they were not folded into the cluster schema, because every handler already refuses a malformed argument
+by itself (`os_control._parse_click_input`, `uia_control.py:172`, `agent.py:6811`). The pattern only ever decided
+*which error sentence the model read*, never whether the call ran. This is the same ruling that folded `telegram`'s
+member patterns (§9.13).
+
+**Effect classes are per act, and the cluster header is the worst member class.** `INPUT_CONTROL_ACTION_EFFECTS`
+(`agent.py:7253`) declares `click`/`type`/`play_macro` as `system_control`, `uia_click`/`uia_type`/`save_macro` as
+`write`, and `read_pixel` as `read_only`; the `ToolSpec` (`agent.py:7644`) is `system_control`, which is ≥ every
+member's own class, and its 45 s timeout is ≥ the longest member timeout (30 s, `type_text`). `read_pixel` is the
+row worth naming: it was already counted read-only, but only because
+`verification_adapter.LEGACY_READ_ONLY_TOOLS` happened to list the name. That entry is **removed** here, so the
+action table is now the first place the classifier itself states the fact — no widening, and no exemption bought on
+the way past (`the_pixel_act_is_not_raised_to_the_cluster_class`).
+
+**One real regression shipped inside this rename, and two foreign suites caught it.** A flat retired call
+`{"tool": "play_macro", "input": "name", "variables": {...}}` carries a sibling field beside `input`, and the
+manual documents that route, so the sibling has to travel into the cluster payload or the retired spelling silently
+plays a macro full of `{{TITLE}}`. `_domain_payload` (`agent.py:6128`) first copied **every** sibling it found.
+Ungated, that is a behaviour change for tools this cluster does not own: `test_screen_cluster.py:403`
+(`test_an_advertised_action_is_the_shape_the_handler_accepts`, which sends `{"tool": "screen", "args": {…}}`) became
+an `additionalProperties` refusal at its `:409` assertion, and `test_files_cluster.py:456`
+(`test_a_stray_folder_key_is_not_an_option_the_cluster_honours`) turned the long-ignored `folder` sibling into a
+refusal too. The carry is now gated on the
+target spec's own `input_schema["properties"]` — only a declared property may travel — so `variables` reaches
+`play_macro` and an undeclared sibling stays exactly as invisible as it was. Verified with a four-way probe
+(declared travels under both spellings, undeclared stays out under both) and pinned by
+`tests/test_input_control_cluster.py:567` (`a_sibling_the_schema_does_not_declare_stays_out_of_the_payload`).
+**§14 item 42** turns the gate into a rule for the remaining clusters, because the mistake is one any future
+collapse can repeat.
+
+**The prompt cost, measured on one deterministic pair.** The per-turn native payload loses the **7** retired rows
+totalling **2,055** chars and gains the cluster row at **862**, so **50 → 44 rows** and **19,839 → 18,646 chars
+(−1,193)**, with **0** shared rows changing text; the arithmetic closes: 19,839 − 2,055 + 862 = 18,646. This is the
+largest single-cluster payload cut so far, and the reason is the shape: seven flat rows at ~294 chars each became one
+row. The static catalog loses 7 lines (**715** chars) and gains the cluster line (**795**), i.e. **−6 rows, +80
+chars**. The raw catalog-window diff is **+178 chars over 2 added lines**, and the second line is **not this
+cluster's**: `- Respect explicit scope limits: do not touch code or topics the user has told you to leave alone`
+(98 chars) appeared between the two measurements from unrelated work, so the cluster's own figure is quoted above and
+the pair is disclosed here. Cross-tree whole-prompt caveats (§9.16) still apply — the bare prompt moved
+**16,916 → 17,468 chars at the same 154 lines**, and only the payload and catalog figures are attributed to
+`input_control`. The `core_tools` manual ratchet is thinner than ever: **41,793 → 42,271** against the pinned
+**42,276**, so **5 characters** of headroom, holding the same margin desktop reported (§9.17) through a +478-char
+rewrite. The catalog tables shrank as a consequence: `DESCRIPTIONS` **38 → 33**, `EXTRA_KEYWORDS` **31 → 26**,
+`OS_TOOLS` **16 → 10**, `STREMIO_TOOLS` **4 → 3**, and advertised names **48 → 42**. Declarations fell
+**24 → 21**, because four of the seven members had their own `ToolSpec` and three never did.
+
+**Rule reach is unchanged for the third cluster running.** `scratch/ic_rule_reach.py` is
+`scratch/desktop_rule_reach.py` run byte-identically in both trees over the same nine probe requests. The
+`(request, intents, groups)` triples match exactly; only the tool count moves, by **−6 on every probe**. Along the
+way it re-confirms the finding §9.15 and §9.17 settled: `build_dynamic_prompt` uses `rule_groups` only to validate
+(`prompt_router.py:275-277`), and the sections rendered come from `matching_intents`. Routing for this cluster is
+carried by the `os` rule group and the catalog line, which `the_os_rule_group_points_at_the_cluster` and
+`a_click_turn_still_pulls_the_os_rules` pin — **no `EXTRA_KEYWORDS` row was added for the cluster's own novel
+tokens**, so the reachability question §14 items 29, 32 and 37 record for other clusters applies here too
+(**§14 item 43**).
+
+**Unit gate.** `tests/test_input_control_cluster.py` reports **`Ran 147 tests | OK`**. The legs that carry weight:
+`call_action` prefers the alias over a sibling `action` key, and a retired *read* name cannot be talked into a write
+class by supplying one (`a_retired_read_name_cannot_be_talked_into_a_write`); an unknown act is refused before any
+handler runs and the refusal lists all seven acts; the two macro acts keep their `DOMAIN_ACTION_EVIDENCE` rows
+**by identity** (`assertIs`, not a restated set) and the other five acts get no invented evidence; batch mode treats
+two pixel reads as parallel but never batches a click as a read, over either spelling; the group-mode block covers
+the cluster and all seven retired names; and the guard legs state the asymmetry honestly —
+`the_two_spellings_share_a_click_rule_but_not_a_repeat_row` pins that the stationary-click radius rule crosses the
+rename while the generic repeat row does not. All nine cluster suites are green in the same sweep, which is the
+denominator §14 item 38 asks for: `web` 92, `tasks` 97, `memory` 99, `telegram` 74, `gmail` 76, `media` 88,
+`documents` 104, `desktop` 99, `input_control` 147 — 876 tests.
+
+**LoopGuard.** `CLICK_TOOL` (`loop_guard.py:47`) still spells `click_coordinates`, because the constant is the
+configured default, not a dispatch name; what makes a cluster `click` reach the rule is
+`_canonical_click_target` (`:164`), which resolves the default through the alias table when `self._click_targets`
+is built (`:79-80`). The rule itself is unchanged (`:255-260`), and so is the block condition (`:270`). The residue
+is the repeat window: rows key on `(key[0], _hash(input_data))` (`:266-268`), and a flat `"450,300"` payload and a
+domain `{"action": "click", "input": "450,300"}` payload hash differently, so the two spellings of the same click
+do not share a repeat row. **§14 item 41** owns that.
+
+**Live gate.** `python tests/gui_input_control_cluster_smoke.py` reports **33/33 legs passed** with
+`provider-side counters: llm_direct=0 autonomous=0`, and decision 8's live-GUI requirement is now met for this
+cluster. It drives three fixtures it owns and destroys: a Tk sentinel whose canvas counts `<Button-1>` events and
+whose painted rectangle is the pixel target, a PowerShell WinForms window for the UIA pair (its button click changes
+the window title, which is the only verdict that cannot be faked by a handler's own sentence), and one real saved
+macro whose `{{TITLE}}` placeholder must be filled before it plays. Verdicts are effect-based throughout: a click is
+confirmed by the counter, a typed string by an `<Return>` submit count, `read_pixel` by agreeing with the colour the
+sentinel painted, and `play_macro` by the exact `Played macro '…' (2 steps).` string the engine returns plus the
+substituted token landing in the entry. `drag` — an act the enum never listed — is refused with zero effect. Three
+bugs the smoke had to fix in itself before it proved anything: PowerShell's `{}` collided with `str.format`, the
+invented return string `Replayed` (the real one is `Played macro …`), and `assertEqual` against a list of
+`frozenset`s returned by `_actions_for`.
+
+**Sweep pair, one variable — and a baseline side assembled from two logs.** Dirty = this tree with the uncommitted
+change; baseline = detached worktree `C:\Users\USER\AgentBot_base_ic` at `c15a4ad`. `scratch/sweep_one_tree.py` got
+115 of the baseline's 125 modules before its timeout path hung (§14 item 45), so the rest ran under
+`scratch/sweep_resume.py` — same cap, same `-v` name capture, output to a file instead of a pipe. The two runners are
+interchangeable in the log format, which is what lets one pair be read from two files:
+
+| | baseline | dirty |
+| --- | --- | --- |
+| discovered / ran | 127 / 125 | 128 / 126 |
+| total tests | 3,468 | 3,615 |
+| red modules | 4 | 4 |
+| named failures | 15 | 15 |
+| `NO_RESULT` | none | none |
+
+The module sets differ by exactly `tests.test_input_control_cluster`, and the arithmetic closes: 3,468 + 147 = 3,615.
+The baseline total is also the dirty total §9.17 reported, which independently confirms the worktree is at the desktop
+commit rather than somewhere older. **Red sets are identical by failing test name** —
+`test_autonomous_task_integration` (1), `test_stop_signal` (2), `test_verification_adapter` (10),
+`test_verification_turn` (2) — including FAIL-versus-ERROR kind, so this cluster introduces **zero** new red. The
+same module contributes four extra `NAME` lines on both sides that are the sandbox's own messages rather than tests
+(`access denied` ×2, `cannot run sandboxed Python: … no ACL state` ×2), so 15 test names sit inside 19 captured
+lines. `tests/test_verification_adapter.py` is the slow one on both sides — 528.705 s in the baseline, 497.057 s in
+the dirty pass, both inside the 600 s cap — which is the evidence that the stall above was a pipe race and not a
+module that exceeds its budget.
+
+**Repoint fan-out, and the class of pin a grep cannot see.** Twenty-one sites in nine cluster suites carried a
+counting literal: **20 repointed, 1 deliberately left** — `test_gmail_cluster.py:65-66` keeps
+`DECLARATIONS_BEFORE = 21` and `DECLARATIONS_AFTER = 22`, which are consumed only at `:121` as
+`assertEqual(DECLARATIONS_AFTER, DECLARATIONS_BEFORE + 1)`, a relative pair describing gmail's own step, so moving
+them would have broken the leg they document. Gmail's *live* census in the same file did move: `DECLARATIONS_NOW`
+went 24 → 21 at `:71`, because it is asserted absolutely at `:119` and `:120` against `len(agent.TOOL_REGISTRY)` and
+`_toolspec_sites()`. Every repointed constant is now a live total with a chain comment naming each
+contributing cluster (`ALIASES_AFTER` 82 → 89, `DECLARATIONS_AFTER` 24 → 21, `STATIC_AFTER`/`ADVERTISED_AFTER` 48 →
+42, `VALID_TOOLS_AFTER` 132 → 133). `tests/test_tasks_cluster.py`'s positive control needed a third repoint: it
+asserted `click_coordinates(inp)` appears in `_execute_tool_impl`, an arm this cluster deleted, and now names
+`watch_folder(inp)` — a live arm no planned cluster covers.
+
+Then **six modules outside that grep went red on first run**, which is the disclosure that matters: `test_prompt_router`
+(2 legs), `test_macro_engine` (5), `test_os_tools_integration` (1), `test_request_tool` (2), `test_provider_stop` (1)
+and `tests/test_tool_registry.py` (the frozen `CORE_TOOLS` census at `:310` plus the `uia_click`/`uia_type` effect leg
+at `:522`). None of them pinned a *number* — they pinned **name inventories that happen to spell a retired tool**, so
+the literal-counting sweep that found the other twenty-one sites could not find these. Every one of the eleven
+failures is green in the baseline tree, each is a carrier repoint rather than a relaxed claim, and two got strictly
+stronger: `test_request_tool` now asserts the grant lands on `input_control` **and** that the retired spelling is not
+separately added to the turn's allowed set, and `test_prompt_router` asserts the four retired OS rows are *absent*
+from the fallback catalog, not merely that the cluster is present. **§14 item 40** proposes the gate that would have
+found these without a sweep.
+
+**Deliberately not changed.** The seven handlers and their docstrings (`agent.py:6490`, `:6497`, `:6504`, `:6826`,
+`:6838`; `uia_control.py:169`, `:182`) — `os_control` and `uia_control` still expose the flat functions the cluster
+resolves by name at call time, so a patched `agent.click_coordinates` answers. `MAX_BATCH_ACTIONS` and the batch
+constants; `CLICK_TOOL`; the flat `TOOL_EVIDENCE` rows for the macro acts (the cluster borrows them, it does not
+restate them); the eval fixtures' sizes (`the_fixture_sizes_are_untouched`), which §14 item 19 still owns.
+
+**Not verified.** Whether the model prefers `input_control[click]` over the retired `click_coordinates` is unmeasured
+— the §3.2 selection eval still has not been re-run (paid calls, needs approval). The 5-character ratchet headroom
+is a point measurement of one file, not a property of the docs. The 98-char foreign catalog line is attributed by
+inspection of the diff, not by a third tree.
+
 
 ## 12. Out of scope, restated
 
@@ -3721,17 +3914,99 @@ commit or push without a new explicit ask.
     roadmap row — recorded in the §9.x section, so a future cluster's table is generated from the tree rather than
     copied from §4. The corrected rows are fixed in this commit's doc half (§4 says 3, roadmap strikes `window_*`),
     but the *process* gap is the ruling.
-    **The same gap then reached the measured figures, not just the planned ones.** While opening §9.18,
+    **The same probe then disagreed with the sections — and its own metric was the bug.** While opening §9.18,
     `scratch/catalog_census_ab.py` reconstructed `VALID_TOOLS`, `ALIASES` and the derived prompt-set size from the
-    AST of all nine step-6 commits instead of trusting the prose, and the result is
-    **web 127/42/82, tasks 127/52/72, memory 128/57/68, telegram 129/64/62, gmail 130/67/60, media 131/74/54,
-    documents 132/79/50, desktop 133/82/48** (before step 6: 125/31/91). Every `ALIASES` and prompt-set figure in
-    those sections matches. Every `VALID_TOOLS` **pair** is one cluster behind: §9.14 records gmail as 128 → 129
-    where the tree says 129 → 130, and §9.15, §9.16 and §9.17 each carry that same shift forward, so the figure
-    gmail copied from §9.13 propagated three more times before anything measured it. The four sections are corrected
-    in this cluster's docs commit. **This is the argument for the census gate, made for me:** a copied number is not
-    caught by re-reading the document, only by a probe that recomputes it from the tree. Fold
-    `scratch/catalog_census_ab.py` into the proposed entry condition alongside the member-count grep.
+    AST of every step-6 commit instead of trusting the prose:
+    **ALIASES 42/52/57/64/67/74/79/82 and prompt set 82/72/68/62/60/54/50/48** across
+    web, tasks, memory, telegram, gmail, media, documents, desktop (before step 6: 31 and 91). Every `ALIASES` and
+    prompt-set figure in those sections matches. Its `VALID_TOOLS` column read one higher everywhere — 127/127/128/
+    129/130/131/132/133 — and `c15a4ad` "corrected" §9.14, §9.15, §9.16 and §9.17 to that column on the theory that
+    a copied number had propagated. **That correction was wrong and this cluster's docs commit reverts it.** The
+    probe counted AST *elements* of the `VALID_TOOLS` literal, and `agent.py:5570` lists `"whitelist"` twice on one
+    line, so an element count is `len(agent.VALID_TOOLS)` + 1 in *every* commit back to before step 6
+    (`scratch/ic_valid_tools_metric.py`: literal 125/127/127/128/129/130/131/132/133 against `len()`
+    124/126/126/127/128/129/130/131/132, `dupes=['whitelist']` on all nine). The sections were already right in the
+    only metric that matters: `len(agent.VALID_TOOLS)` is what `name in agent.VALID_TOOLS` answers and what every
+    `VALID_TOOLS_AFTER` pin asserts. **The process lesson survives the bad diagnosis, sharpened:** a probe has to
+    name its metric, not merely run — a recomputed number that quietly counts a different thing is worse than a
+    copied one, because it looks like evidence. Fold the census into step 6's entry condition alongside the
+    member-count grep, with both counts printed as columns so the two can never be confused again.
+
+39. **`agent.py:5570` lists `"whitelist"` twice on one line** — opened by §9.18, 2026-12-06. It is pre-existing, not
+    a collapse artifact: the duplicate is present in all nine step-6 commits and back to `b3b787f`, so
+    `len(agent.VALID_TOOLS)` is one below the literal's element count everywhere (133 distinct, 134 elements today).
+    No behaviour depends on it — `VALID_TOOLS` is a set, so membership is identical either way — which is exactly why
+    nothing caught it. **Ruling owed:** delete the duplicate in a housekeeping commit (it changes no `in` test but
+    moves every element-count-derived figure by one), or leave it and require every doc to name its metric.
+    Recommendation: fix it *outside* a cluster commit, so a cluster's own census stays a clean one-variable diff.
+
+40. **A retired name can be pinned by a test that never mentions a count, so the literal grep cannot find them** —
+    opened by §9.18, 2026-12-06. Six modules outside the cluster suites went red on first run
+    (`test_prompt_router`, `test_macro_engine`, `test_os_tools_integration`, `test_request_tool`,
+    `test_provider_stop`, `test_tool_registry`), and each failure was an inventory assertion — `for name in
+    TOOL_NAMES: assertIn(name, agent.TOOL_DESCRIPTIONS)`, a `CORE_TOOLS` set literal, a manual-signature
+    `text.index("save_macro(input)")` anchor — not a number. Item 38's gate counts names; it would not have caught
+    these. **Proposal owed:** make step 6's exit condition "run every module that mentions one of the cluster's
+    retired names", derived by grepping `tests/` for the seven names at the time the collapse is written, so the
+    denominator comes from the tree rather than from which modules the author remembered.
+
+41. **LoopGuard's repeat window does not cross the payload envelope, so a rename splits a loop in two** — opened by
+    §9.18, 2026-12-06. `_action_key` (`loop_guard.py:107`) resolves the alias, so `key[0]` is canonical, but rows are
+    stored as `(key[0], _hash(input_data), _hash(outcome))` and compared at `:266-268`. A flat
+    `{"tool": "click_coordinates", "input": "450,300"}` and `{"tool": "input_control", "action": "click",
+    "input": "450,300"}` therefore hash differently and fill different rows, so three identical clicks split across
+    the two spellings never reach the threshold. Only the stationary-click radius rule survives, because it keys on
+    the parsed point instead of the payload (`:255-260`), and `the_two_spellings_share_a_click_rule_but_not_a_repeat_row`
+    pins that asymmetry rather than hiding it. The mechanism is the envelope, not the tool, so it holds for **every
+    cluster landed so far** — the eleven ahead of `input_control` (`system`, `files`, `screen`, `web`, `tasks`,
+    `memory`, `telegram`, `gmail`, `media`, `documents`, `desktop`), which is the full set of targets in the 89-entry
+    `tool_registry.ALIASES` — and it predates them all: each alias row still answers to a flat spelling that hashes
+    apart from its cluster spelling. **Ruling owed:** hash the canonical
+    `(tool, action, normalised-input)` triple instead of `input_data`. That changes guard behaviour for tools the
+    collapse does not own, so it needs its own commit and tests, not a ride inside a rename.
+
+42. **Only a schema-declared sibling may travel into a cluster payload** — opened by §9.18, 2026-12-06. The rule as
+    implemented in `_domain_payload` (`agent.py:6128`) came from a mistake: copying every sibling to preserve
+    `play_macro`'s documented `variables` field turned `screen`'s `args` envelope and `files`' ignored `folder` key
+    into hard refusals. Confirming it as the standing rule for `images` and every later cluster is what **§14 item
+    38's entry condition** should state, because the alternative fails silently in one direction (a needed field is
+    dropped) and loudly in the other (an unrelated tool's contract breaks).
+
+43. **`input_control` reachability rests on prose and inherited keywords** — opened by §9.18, 2026-12-06, same family
+    as items 29, 32 and 37. Six `DESCRIPTIONS` rows became one and no new `EXTRA_KEYWORDS` token was invented; the
+    union of member keywords is preserved (`the_keyword_union_keeps_every_token_the_members_had`), so routing cannot
+    get *worse*, but nothing measures whether the model now picks `input_control[click]` for "click the OK button".
+    Only the §3.2 selection eval can answer that, and it still needs approval for paid calls.
+
+44. **The `core_tools` manual ratchet has five characters of headroom, and `images` still has to edit the manual** —
+    opened by §9.18, 2026-12-06. `MANUAL_BASELINE_CHARS = 42_276` (`tests/test_skills_integration.py:44`) against a
+    measured 42,271 characters (42,691 bytes — the pin is a character count, so a multibyte edit spends less of it than
+    the file's size suggests), after `input_control`'s +478 rewrite. The ceiling is asserted at `:395` and re-asserted
+    inside six cluster suites — `test_desktop_cluster.py:793`, `test_documents_cluster.py:925`,
+    `test_gmail_cluster.py:717`, `test_input_control_cluster.py:1222`, `test_media_cluster.py:812`,
+    `test_telegram_cluster.py:778` — so every copy reads the same constant and one raise moves all seven sites. Decide
+    before the tenth cluster: raise the pin (which stops the ratchet guarding what it
+    guarded) or trim prose elsewhere (which is an editorial call about the user's own manual, not a mechanical one).
+    Either way the choice should be explicit rather than forced by a red leg mid-cluster.
+
+45. **The sweep runner's per-module cap cannot reap a grandchild that inherits its pipe** — found 2026-12-06 while
+    sweeping this cluster's baseline tree, and it changes how the pair below must be read.
+    `scratch/sweep_one_tree.py` (§9.17's runner) captures each module with `capture_output=True`, so the 600 s
+    `subprocess.run` timeout only ends once the pipe drains; if the module's sandboxed Python leaves a grandchild
+    holding the write end, the child is killed and the parent's read never returns. The baseline pass wrote
+    `[115/125] tests.test_user_model` at 08:22:23 and nothing further until the job's own 2 h limit ended it — and at
+    12:15 no test process from that pass was alive, so what was stuck was the runner's read, not a running test. The
+    dirty side shows no symptom: its `tests.test_verification_adapter` returned a verdict in 497.057 s, 103 s inside
+    the cap, which is why the stall is treated as a race around the sandbox's lifetime rather than a module that
+    always exceeds 600 s. `scratch/sweep_resume.py` is the fix — output to a file per module instead of a pipe, so
+    `Popen.wait(timeout=…)` has nothing to drain, and `taskkill /F /T` on expiry. It was validated on a synthetic tree
+    holding a passing module, a module with a failure, an error and two subTest legs, and a module that spawns a
+    600 s grandchild: the third logged `NO_RESULT at 20s (killed tree, 20.3s)` and left no surviving process, and the
+    second produced the same `NAME`/`TRACE` shape this section's pair tables are built from.
+    **Two consequences.** §9.17's sentence that the runner "was validated end-to-end" covers verdict parsing only, not
+    the timeout path — the pass that hung is the first real test of that branch. And this cluster's baseline side is
+    assembled from two logs, which the table below names. **Ruling owed:** whether `sweep_one_tree.py` is replaced by
+    the file-backed runner before step 7, so a sweep cannot silently cost four hours again.
 
 ## 15. Where this step's evidence lives
 
@@ -3944,7 +4219,8 @@ content, and needs a no-op `_migrate_legacy_rules` because that function writes.
 - Wiki: `tool-systems` and three neighbours read out of `~/.qoder/qoder-knowledge/knowledge-AgentBot-*/wiki/wiki.v1.db`
   over a `file:…?mode=ro` URI, so the live `-wal` was never written. Zero retired names, zero "top 5"/"1.5k"/
   "failover between"; every `121` in the store is a `#L121-L210` citation.
-- Catalog figures cited in the prose: **125** `VALID_TOOLS` (measured, up from the roadmap's 121 baseline),
+- Catalog figures cited in the prose: **125** `VALID_TOOLS` (AST element count at `b3b787f`; `len(agent.VALID_TOOLS)`
+  is **124**, the difference being the duplicated `"whitelist"` entry — see §14 item 38's metric note), measured, up from the roadmap's 121 baseline,
   **27** production `ToolSpec(` sites (25 in `agent.py` plus one each in `verification_engine.py` and
   `verification_adapter.py`; the 31-site files under `scratch/` are untracked copies and were excluded), and
   the last payload dump `docs/reports/tool-payload-2026-12-03.json` at **94 declarations / 29,505 chars**
@@ -4135,4 +4411,32 @@ both sides. Gates: `tests/test_desktop_cluster.py` (898 lines, 99 tests) and `te
 (327 lines, 25 legs, real Tk sentinel). The baseline comparison tree is
 `git worktree add --detach C:/Users/USER/AgentBot_base_desktop 26c7480`, and it is removed once this pair is
 name-clean. Scratch is gitignored and dies with the checkout; **§9.17, §14 items 35-38 and this paragraph are the
+durable record.**
+
+**Step 6, cluster 9 (`input_control`) adds.** Sweep pair: `scratch/sweep_full_ic.txt` (dirty, **128 discovered / 126
+run / 3,615 tests / 4 red / 0 NO_RESULT**) against the baseline `c15a4ad` assembled from **two** logs —
+`scratch/sweep_base_ic.txt` (modules 1-115 under `scratch/sweep_one_tree.py`, which then stalled in its timeout path:
+§14 item 45) and `scratch/sweep_base_ic_resume.txt` (the last 10 under **`scratch/sweep_resume.py`**, new this cluster:
+file-backed capture plus `taskkill /F /T` on expiry, validated on a synthetic pass/fail/hang tree before use).
+The baseline side is **127 discovered / 125 run / 3,468 tests / 4 red / 0 NO_RESULT**. Compared mechanically by
+`scratch/pair_diff.py` (module sets, red sets, per-module `NAME` lists) with `scratch/pair_totals.py` deriving the
+totals from the logs rather than from a notebook. `scratch/keep_awake.py` ran for the duration of the pair.
+Census: `scratch/ic_census.py` + `scratch/ic_census_diff.py` over `scratch/ic_census_base.json` /
+`ic_census_post.json` (each with its `.prompt` capture) — `DESCRIPTIONS` 38 → 33, `EXTRA_KEYWORDS` 31 → 26,
+`OS_TOOLS` 16 → 10, `STREMIO_TOOLS` 4 → 3, advertised 48 → 42, declarations 24 → 21 — cross-read against
+`scratch/catalog_census_ab.py` for the nine-commit chain. The `VALID_TOOLS` metric ambiguity item 38 chased down is
+settled by `scratch/ic_valid_tools_metric.py` (AST literal vs `len()` for all nine commits) and `scratch/ic_dupes.py`,
+which is where the duplicate `"whitelist"` at `agent.py:5570` was found; `scratch/ic_valid_tools_ab.py` is the earlier
+version whose invented SHAs produced the `n/a` rows §14 item 38 warns about. Rule reach: `scratch/ic_rule_reach.py`
+run once per tree, outputs `scratch/ic_reach_base.txt` / `ic_reach_post.txt` — intents and rule groups byte-identical,
+tool counts −6. Payload: `scratch/ic_payload_trace.py` → 50 → 44 rows / 19,839 → 18,646. Manual ratchet:
+`scratch/ic_manual_chars.py` (and `scratch/docs_size.py` from the gmail cluster) → 41,793 → 42,271 against the 42,276
+pin. Sibling gate: `scratch/ic_sibling_probe.py`, the four-way declared/undeclared × flat/domain probe behind §9.18
+and item 42. Pin inventory: `scratch/ic_pin_sites.py` with one `scratch/ic_pin_<cluster>.txt` per suite — the ten
+files that produced the 21-site denominator item 40 says was the wrong denominator, because it counted literals and
+could not see a name inventory. Gate sources: `tests/test_input_control_cluster.py` (147 tests) and
+`tests/gui_input_control_cluster_smoke.py` (33 legs, Tk sentinel + PowerShell WinForms + one real macro), with the
+three smoke iterations kept as `scratch/ic_smoke1.txt` … `ic_smoke3.txt` because the first two each hid a real bug.
+Baseline comparison tree: `git worktree add --detach C:/Users/USER/AgentBot_base_ic c15a4ad`, removed once this pair is
+name-clean. Scratch is gitignored and dies with the checkout; **§9.18, §14 items 38-45 and this paragraph are the
 durable record.**
