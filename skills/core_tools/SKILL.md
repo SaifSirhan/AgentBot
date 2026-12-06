@@ -636,13 +636,13 @@ IMAGE
     (question optional).
 
 SECURITY
-  scan_file(input) — SHA256, entropy, suspicious strings, verdict (CLEAN /
+  security_lab[scan] — SHA256, entropy, suspicious strings, verdict (CLEAN /
     SUSPICIOUS / MALICIOUS). Input: full path.
-  scan_process(input) — path, command line, user, connections. Input: process
+  security_lab[process] — path, command line, user, connections. Input: process
     name (partial, e.g. "svchost") or PID.
-  quarantine_file(input) — move a file to Downloads\Quarantine\. Reversible.
-    Full path. ALWAYS show the scan_file result and confirm first.
-  list_quarantine() — list files currently in quarantine.
+  security_lab[quarantine] — move a file to Downloads\Quarantine\. Reversible.
+    Full path. ALWAYS show the scan result and confirm first.
+  security_lab[quarantine_list] — files in quarantine. No input.
 
 DOCUMENTS
   documents(action=..., input=...) — one namespace for five acts:

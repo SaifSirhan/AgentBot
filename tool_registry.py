@@ -189,6 +189,18 @@ ALIASES = {
     "describe_image": ("images", "describe"),
     "reply_with_gif": ("images", "reply_gif"),
     "send_gif": ("images", "send_gif"),
+    # The `security_lab` cluster (roadmap Phase 1 step 7). None of the four had a
+    # ToolSpec, and these are the first collapsed names whose implementations never
+    # lived in agent.py: every legacy branch reached into `security_tools` itself.
+    # `scan_file` shrinks to `scan` because the cluster has one file inspection and
+    # `process` already says what the other one looks at. The quarantine pair keeps
+    # both words rather than becoming `quarantine` and `list`: `files[list]`,
+    # `tasks[list]` and `media[links]` own a bare `list`, and inside a security
+    # namespace the distinction the model has to make is move versus enumerate.
+    "scan_file": ("security_lab", "scan"),
+    "scan_process": ("security_lab", "process"),
+    "quarantine_file": ("security_lab", "quarantine"),
+    "list_quarantine": ("security_lab", "quarantine_list"),
 }
 
 

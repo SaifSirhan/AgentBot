@@ -347,6 +347,12 @@ DOMAIN_ACTION_EVIDENCE = {
     ("images", "generate"): TOOL_EVIDENCE["generate_image"],
     ("images", "reply_gif"): TOOL_EVIDENCE["reply_with_gif"],
     ("images", "send_gif"): TOOL_EVIDENCE["send_gif"],
+    # The `security_lab` cluster. One row, carried by identity from the flat table for
+    # the only member that had a verb at all. The three reads need no row and gain
+    # `read` through `tool_is_read_only`, which is the change this spec introduces:
+    # none of the three was listed as read-only anywhere, so an honest "I scanned the
+    # file" evidenced nothing at all before the cluster declared the acts read_only.
+    ("security_lab", "quarantine"): TOOL_EVIDENCE["quarantine_file"],
 }
 
 

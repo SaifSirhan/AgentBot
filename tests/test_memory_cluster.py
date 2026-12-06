@@ -256,10 +256,11 @@ class MemoryAliasTests(unittest.TestCase):
         # 57 after this cluster, plus the three `gmail` names, the seven
         # `telegram` names and the seven `media` names the later collapses
         # retired, the five `documents` names, the three `desktop` names, the
-        # seven `input_control` names and the four `images` names. The literal is
+        # seven `input_control` names, the four `images` names and the four
+        # `security_lab` names. The literal is
         # the point: a silent extra row would mean a name was aliased that the
         # roadmap never listed.
-        self.assertEqual(len(tool_registry.ALIASES), 93)
+        self.assertEqual(len(tool_registry.ALIASES), 97)
 
     def test_the_last_name_to_name_alias_now_carries_an_action(self):
         name, payload = tool_registry.resolve_alias_target("remember_fact", "x")

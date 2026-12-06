@@ -89,23 +89,25 @@ SAMPLE = {"list": "", "focus": TITLE, "close": TITLE}
 # the `gmail`/`documents` situation rather than the `media` one.
 DECLARATIONS_BEFORE = 23
 # Live, like the two totals below: `desktop` stopped at 24, the `input_control`
-# cluster traded four member specs for one cluster row to reach 21, and `images`
-# added a cluster row of its own, so the AST count this suite reads is now 22.
-DECLARATIONS_AFTER = 22
+# cluster traded four member specs for one cluster row to reach 21, `images`
+# added a cluster row of its own and `security_lab` added one more, so the AST
+# count this suite reads is now 23.
+DECLARATIONS_AFTER = 23
 ALIASES_BEFORE = 79
-# 82 where `desktop` stopped; the `input_control` collapse added seven rows and
-# the `images` collapse four more.
-ALIASES_AFTER = 93
+# 82 where `desktop` stopped; the `input_control` collapse added seven rows, the
+# `images` collapse four more and the `security_lab` collapse four again.
+ALIASES_AFTER = 97
 VALID_TOOLS_BEFORE = 131
-# 132 where `desktop` stopped; `input_control` added one name of its own and
-# `images` one more.
-VALID_TOOLS_AFTER = 134
+# 132 where `desktop` stopped; `input_control` added one name of its own,
+# `images` one more and `security_lab` one more.
+VALID_TOOLS_AFTER = 135
 # The advertised static line loses the three retired spellings and gains one:
 # 50 measured at the pre-collapse tree, 50 - 3 + 1. `input_control` then took
-# seven member names out and put one cluster name back (42), and `images` took
-# four out and put one back (42 - 4 + 1, measured).
+# seven member names out and put one cluster name back (42), `images` took four
+# out and put one back (42 - 4 + 1, measured), and `security_lab` did the same
+# with its four members (39 - 4 + 1).
 STATIC_BEFORE = 50
-STATIC_AFTER = 39
+STATIC_AFTER = 36
 
 
 def _call(action, text=None):

@@ -8,8 +8,8 @@ import prompt_router
 EXCLUDED = {"chat", "done"}
 
 FILE_TOOLS = frozenset({
-    "files", "execute_python", "documents", "scan_file",
-    "quarantine_file", "list_quarantine", "watch_folder", "stop_watching",
+    "files", "execute_python", "documents",
+    "watch_folder", "stop_watching",
 })
 
 OS_TOOLS = frozenset({
@@ -127,9 +127,13 @@ DESCRIPTIONS = {
         "prompt ('prompt|filename.png'), describe answers a question about an image "
         "file with vision ('image.png|question'), reply_gif answers the current chat "
         "with a GIF for an emotion, send_gif sends a GIF to 'contact|search_term'."),
-    "scan_file": "Hash and scan a file for malware indicators.",
-    "scan_process": "Inspect a running process.",
-    "quarantine_file": "Move a suspicious file to quarantine.",
+    "security_lab": (
+        "Inspect the machine with one action: scan hashes a file and reports its "
+        "entropy, suspicious strings and a verdict for a full path, process gives a "
+        "running program's path, command line, user and connections for a name or "
+        "PID, quarantine moves a file to Downloads\\Quarantine\\ (show the scan "
+        "result and get the user's ok first), quarantine_list takes no input. "
+        "Input: {\"action\": one of those, \"input\": the argument}."),
     "load_skill": "Read a skill's full manual or a tool input format.",
     "sprite_control": (
         "Move the desktop pet: fly to a point, fly around, pop in or out, "
@@ -206,6 +210,13 @@ EXTRA_KEYWORDS = {
               "artist", "album", "track", "search", "queue", "add", "musicapp",
               "app", "desktop", "player", "volume", "seek", "shuffle", "repeat",
               "library", "playlist", "navigate", "close", "tab", "opera"),
+    # The five tokens the four retired names each got free from their own spelling
+    # (`scan`, `file`, `process`, `quarantine`, `list`) plus seven words a security
+    # turn actually says. None of the four ever had a keyword row, so their reach was
+    # exactly that split; a rowless `security_lab` would keep only `security` and
+    # `lab` and lose all five, which is the loss `input_control` recorded for `pixel`.
+    "security_lab": ("file", "quarantine", "list", "scan", "process", "malware",
+                     "virus", "suspicious", "hash", "entropy", "pid", "restore"),
     "load_skill": ("skill", "manual", "instructions", "format", "tool"),
     "sprite_control": ("pet", "sprite", "bird", "kestrel", "fly", "flying",
                        "bigger", "smaller", "shrink", "resize", "pop",

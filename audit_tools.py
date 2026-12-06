@@ -37,18 +37,15 @@ import tool_registry
 # name that reaches a cluster is not listed here: the cluster's own ToolSpec
 # function is reachable by the canonical name, and a row would hide it (the
 # memory members `remember`, `forget` and `rag_search` were listed until the
-# cluster answered them).
+# cluster answered them, and the four `security_lab` members left the same way —
+# theirs was the only case where the target lived in another module entirely).
 SPECIAL_TARGETS = {
     "chat": ("agent._execute_tool_impl",),
     "done": ("agent._run_agent_turn_impl",),
     "crawl_managed": ("crawl_managed.crawl_managed",),
-    "list_quarantine": ("security_tools.list_quarantine",),
     "load_skill": ("agent.load_skill_tool",),
     "post_to_social": ("typefully_tool.post_to_social",),
-    "quarantine_file": ("security_tools.quarantine_file",),
     "run_recipe": ("recipes.run_recipe",),
-    "scan_file": ("security_tools.scan_file",),
-    "scan_process": ("security_tools.scan_process",),
 }
 
 

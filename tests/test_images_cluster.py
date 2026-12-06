@@ -116,6 +116,16 @@ DECLARATIONS_AFTER = 22
 # Four members leave the advertised line and one cluster enters it.
 ADVERTISED_BEFORE = 42
 ADVERTISED_AFTER = 39
+# `images` was the last cluster to land when this suite was written, so the four
+# figures above served as both this cluster's chain endpoint and the live census.
+# The `security_lab` collapse broke that duality: it adds a cluster row, four alias
+# rows and one valid name, and takes four advertised members out and puts one back.
+# The pair above stays as the history the chain-arithmetic leg checks; the totals
+# below are what the legs that read the tree now assert.
+DECLARATIONS_NOW = 23
+ALIASES_NOW = 97
+VALID_TOOLS_NOW = 135
+ADVERTISED_NOW = 36
 
 
 def _call(action, text=None):
@@ -147,7 +157,7 @@ class ImagesRegistryTests(unittest.TestCase):
         self.assertIsNotNone(agent.TOOL_REGISTRY.get(CLUSTER))
 
     def test_the_collapse_adds_exactly_one_declaration(self):
-        self.assertEqual(len(_toolspec_sites()), DECLARATIONS_AFTER)
+        self.assertEqual(len(_toolspec_sites()), DECLARATIONS_NOW)
 
     def test_no_member_is_registered_anymore(self):
         for old in RETIRED:
@@ -156,7 +166,7 @@ class ImagesRegistryTests(unittest.TestCase):
                                   f"{old} must reach the cluster, not a spec")
 
     def test_the_collapse_adds_exactly_one_valid_name(self):
-        self.assertEqual(len(agent.VALID_TOOLS), VALID_TOOLS_AFTER)
+        self.assertEqual(len(agent.VALID_TOOLS), VALID_TOOLS_NOW)
         self.assertIn(CLUSTER, agent.VALID_TOOLS)
 
     def test_the_members_stay_valid_names(self):
@@ -168,7 +178,7 @@ class ImagesRegistryTests(unittest.TestCase):
 
     def test_the_members_leave_the_advertised_line(self):
         names = [n.strip() for n in agent._PROMPT_TOOL_NAMES.split(",")]
-        self.assertEqual(len(names), ADVERTISED_AFTER)
+        self.assertEqual(len(names), ADVERTISED_NOW)
         self.assertIn(CLUSTER, names)
         for old in RETIRED:
             with self.subTest(name=old):
@@ -201,10 +211,53 @@ class ImagesRegistryTests(unittest.TestCase):
         self.assertIn(mode, (tool_registry.BATCH_PARALLEL,
                              tool_registry.BATCH_SEQUENTIAL))
 
+    def test_the_cluster_takes_an_envelope_not_a_bare_string(self):
+        # Regression seat. Step 6 shipped `images` without an `OBJECT_INPUT_TOOLS`
+        # row and no leg checked, so `actions_from_tool_calls` kept only
+        # `args["input"]` as a string and dropped `action`; the dispatcher then
+        # refused every native call on the schema's `required: ["action"]`. The
+        # text protocol still reached the cluster, which is why the suite passed.
+        self.assertIn(CLUSTER, agent.OBJECT_INPUT_TOOLS)
+
+    def test_a_native_call_reaches_the_handler_with_its_action(self):
+        # Membership is the fix; this leg is the proof. The action has to survive
+        # the whole native path and pick the right handler, or the row alone is a
+        # claim about a behavior nothing measured.
+        envelope = {"action": "describe", "input": "a.png|what is here"}
+        message = {"tool_calls": [{
+            "id": "call_0", "type": "function",
+            "function": {"name": CLUSTER, "arguments": json.dumps(envelope)}}]}
+        actions, errors = native_tools.actions_from_tool_calls(
+            message, valid_names=agent.VALID_TOOLS, allowed=[CLUSTER],
+            object_input_tools=agent.OBJECT_INPUT_TOOLS)
+        self.assertEqual(errors, [])
+        self.assertEqual(actions, [{"tool": CLUSTER, "input": envelope}])
+        with mock.patch.object(agent, "describe_image",
+                               return_value="PATCHED") as handler:
+            self.assertEqual(agent._execute_tool_impl(actions[0]), "PATCHED")
+        handler.assert_called_once_with("a.png|what is here")
+
+    def test_a_native_call_without_the_envelope_row_is_refused(self):
+        # The other direction: remove the row and the native path must lose the
+        # act. Proven by passing an empty allowlist of envelope tools rather than
+        # editing production state, so no other leg can see the change.
+        message = {"tool_calls": [{
+            "id": "call_0", "type": "function",
+            "function": {"name": CLUSTER,
+                         "arguments": json.dumps({"action": "describe",
+                                                  "input": "a.png|x"})}}]}
+        actions, _errors = native_tools.actions_from_tool_calls(
+            message, valid_names=agent.VALID_TOOLS, allowed=[CLUSTER],
+            object_input_tools=())
+        self.assertEqual(actions, [{"tool": CLUSTER, "input": "a.png|x"}])
+        self.assertNotIn("action", actions[0]["input"])
+
 
 class ImagesAliasTests(unittest.TestCase):
     def test_the_collapse_adds_exactly_four_alias_rows(self):
-        self.assertEqual(len(tool_registry.ALIASES), ALIASES_AFTER)
+        # The live table, so it also carries the `security_lab` rows added after
+        # this cluster; `images`' own four are proven by the per-name legs below.
+        self.assertEqual(len(tool_registry.ALIASES), ALIASES_NOW)
 
     def test_each_retired_name_resolves_to_its_action(self):
         for old, action in RETIRED.items():
@@ -739,7 +792,7 @@ class ImagesPinTests(unittest.TestCase):
         self.assertEqual(stale, [], f"stale pins: {stale}")
 
     def test_the_live_declaration_census_agrees(self):
-        self.assertEqual(len(agent.TOOL_REGISTRY), DECLARATIONS_AFTER)
+        self.assertEqual(len(agent.TOOL_REGISTRY), DECLARATIONS_NOW)
 
     def test_the_before_figures_match_the_previous_cluster(self):
         # A chain is only honest if each link's `before` is the last link's `after`.

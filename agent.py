@@ -5584,7 +5584,7 @@ VALID_TOOLS = {
     "musicapp_control",
     "kali_task", "kali_scope",
     "screen", "files", "web", "tasks", "memory", "telegram", "gmail", "media",
-    "documents", "desktop", "images",
+    "documents", "desktop", "images", "security_lab",
 }
 
 
@@ -7354,6 +7354,63 @@ def images_tool(inp):
     return handler(argument)
 
 
+SECURITY_LAB_ACTIONS = {
+    # action: (handler name, whether the handler takes the input, minimum input
+    # length, what the input must hold). The `desktop` shape, because
+    # `list_quarantine()` takes no argument and handing it the envelope text would
+    # raise TypeError inside the turn.
+    #
+    # The three floors of 1 are not new numbers: `scan_file` already stripped its
+    # path and answered "ERROR: no path given", `scan_process` answered "ERROR: give
+    # a process name or PID", and `quarantine_file` fell through to "ERROR: not a
+    # file:". The cluster refuses a blank before any of that runs, which changes the
+    # sentence a model reads and nothing else -- the ruling `images` and `desktop`
+    # kept. `quarantine_list` has no floor because it takes no input at all.
+    "scan": ("scan_file", True, 1, "a full path to inspect"),
+    "process": ("scan_process", True, 1, "a process name or PID"),
+    "quarantine": ("quarantine_file", True, 1, "a full path to move"),
+    "quarantine_list": ("list_quarantine", False, 0, ""),
+}
+
+SECURITY_LAB_ACTION_EFFECTS = {
+    # The first time anything in this repo states these three are observation.
+    # None of them was in `LEGACY_READ_ONLY_TOOLS` and none had a spec, so
+    # `verification_adapter._actions_for` returned an empty verb set for a
+    # `scan_file` call and a claim built on one was unverifiable rather than
+    # verified. Stating it loosens the verifier for three acts on purpose, exactly
+    # as the `desktop` cluster's `list` row did. `quarantine` moves a file inside
+    # Downloads and is the only act here that the tool cannot undo.
+    "scan": "read_only",
+    "process": "read_only",
+    "quarantine": "write",
+    "quarantine_list": "read_only",
+}
+
+
+def security_lab_tool(inp):
+    """Scan a file or a process, quarantine a file, or list the quarantine.
+
+    Input: {"action": one of the security acts, "input": the argument}. The resolved
+    action picks the handler, and the handler is read off `security_tools` by name at
+    call time. These four are the first cluster whose implementations never lived in
+    agent.py, so the lookup cannot go through `_live_tool_func`: it searches this
+    module's globals, finds nothing, and would hand back whatever import-time
+    function the spec captured.
+    """
+    data = inp if isinstance(inp, dict) else {"input": inp}
+    action = str(data.get("action", "")).strip().lower()
+    if action not in SECURITY_LAB_ACTIONS:
+        return ("ERROR: unknown security_lab action %r. Use one of: %s."
+                % (action, ", ".join(sorted(SECURITY_LAB_ACTIONS))))
+    handler_name, takes_text, min_length, hint = SECURITY_LAB_ACTIONS[action]
+    argument = _cluster_input_text(data)
+    if len(argument.strip()) < min_length:
+        return (f"ERROR: security_lab '{action}' needs {hint} in its input. "
+                f'Example: {{"action": "' + action + '", "input": "' + hint + '"}')
+    handler = getattr(security_tools, handler_name)
+    return handler(argument) if takes_text else handler()
+
+
 # Mirrors the Kali wrapper's caps; the wrapper enforces all three too.
 KALI_MAX_STEPS = 8
 KALI_MAX_STEP_TIMEOUT = 600
@@ -8161,6 +8218,40 @@ def _build_tool_registry():
             func=sprite_control,
         ),
         ToolSpec(
+            name="security_lab",
+            description=(
+                "Inspect the machine with one action: scan hashes a file and "
+                "reports its entropy, suspicious strings and a verdict for a full "
+                "path, process gives a running program's path, command line, user "
+                "and connection count for a name or PID, quarantine moves a file to "
+                "Downloads\\Quarantine\\ (always show the scan result and get the "
+                "user's ok first), quarantine_list takes no input and lists what is "
+                "already there. Input: {\"action\": one of those, \"input\": the "
+                "argument}."),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": sorted(SECURITY_LAB_ACTIONS)},
+                    # Typed, for the reason `images` and `input_control` typed their
+                    # arms: all four handlers take text, so a dict reaching one would
+                    # raise inside `security_tools` instead of being refused.
+                    "input": {"type": "string"},
+                },
+                "required": ["action"],
+                "additionalProperties": False,
+            },
+            effect_class="write",
+            # The 45 the other collapsed clusters carry: `scan_process` sweeps
+            # `net_connections(kind="inet")` for up to five matched processes, which
+            # is the slowest leg here and the only reason this is not `kali_scope`'s
+            # 20. Nothing in the cluster issues an HTTP call, and the number is
+            # printed in the advertised line rather than enforced.
+            timeout=45,
+            func=security_lab_tool,
+            action_effects=dict(SECURITY_LAB_ACTION_EFFECTS),
+        ),
+        ToolSpec(
             name="kali_scope",
             description="Show the Kali lab's allowed targets and expiry.",
             input_schema=_input_string(max_length=0),
@@ -8235,11 +8326,18 @@ def _live_tool_func(func):
 
 
 # Tools whose input is a structured envelope rather than a "a|b" string.
+# A cluster listed in its own spec with `action_effects` MUST appear here:
+# `native_tools.actions_from_tool_calls` keeps only `args["input"]` for a name that
+# is not, so a native call to an unlisted cluster arrives with no action and the
+# dispatcher refuses it on `required: ["action"]`. The `images` cluster was missing
+# when it landed, which made all four of its acts unreachable from a native turn
+# while every text-protocol call kept working; `security_lab` is added here on that
+# evidence, and `tests/test_security_lab_cluster.py` pins the whole set.
 OBJECT_INPUT_TOOLS = frozenset({
     "edit_docx_safe", "sprite_control", "musicapp_control", "kali_task",
     "screen_copilot", "screen", "files", "system", "web", "tasks", "memory",
     "telegram", "delegate_task", "gmail", "media", "documents", "desktop",
-    "input_control",
+    "input_control", "images", "security_lab",
 })
 
 
@@ -8312,10 +8410,6 @@ def _execute_tool_impl(action):
     elif tool == 'rag_index':              return index_documents(inp)
     elif tool == 'hardware_scan':          return hardware_scan()
     elif tool == 'recommend_models':       return recommend_models()
-    elif tool == 'scan_file':              return security_tools.scan_file(inp)
-    elif tool == 'scan_process':           return security_tools.scan_process(inp)
-    elif tool == 'quarantine_file':        return security_tools.quarantine_file(inp)
-    elif tool == 'list_quarantine':        return security_tools.list_quarantine()
     else:                                  return f"ERROR: Unknown tool '{tool}'"
 
 

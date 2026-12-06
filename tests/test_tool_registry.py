@@ -331,6 +331,10 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         # never declared at all; the `images` cluster row is their first
         # registration, and the four retired spellings stay dispatchable aliases.
         "images",
+        # `scan_file`, `scan_process`, `quarantine_file` and `list_quarantine` were
+        # dispatcher branches with no spec at all; the `security_lab` row is their
+        # first registration and the four names stay dispatchable aliases.
+        "security_lab",
         "kali_task",
         "kali_scope",
         "tasks",

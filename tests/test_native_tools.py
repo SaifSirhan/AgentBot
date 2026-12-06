@@ -294,5 +294,19 @@ class RealRegistrySchemaTests(unittest.TestCase):
                 self.assertTrue(spec["function"]["description"].strip())
 
 
+    def test_every_cluster_that_takes_an_action_takes_an_envelope(self):
+        # The invariant `images` violated in step 6: a spec that classifies per act
+        # is called as `{"action": ..., "input": ...}`, and
+        # `actions_from_tool_calls` only keeps that object for a name listed in
+        # `OBJECT_INPUT_TOOLS`. Unlisted, the act is dropped and the dispatcher
+        # refuses the call on `required: ["action"]` --- for every native turn, with
+        # the text protocol unaffected, so no other leg notices.
+        import agent
+        missing = [spec.name for spec in agent.TOOL_REGISTRY.specs
+                   if getattr(spec, "action_effects", None)
+                   and spec.name not in agent.OBJECT_INPUT_TOOLS]
+        self.assertEqual(missing, [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

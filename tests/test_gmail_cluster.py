@@ -66,10 +66,10 @@ DECLARATIONS_BEFORE = 21
 DECLARATIONS_AFTER = 22
 # The live census. `documents` raised it by one after gmail landed and the
 # `desktop` cluster raised it again to 24; the `input_control` cluster brought it
-# back down to 21 by trading four member specs for one cluster row, and `images`
-# took it back to 22 by adding a cluster row of its own. The one-row delta credited
-# to gmail stays recorded in the pair above.
-DECLARATIONS_NOW = 22
+# back down to 21 by trading four member specs for one cluster row, `images` took
+# it back to 22 by adding a cluster row of its own and `security_lab` added one
+# more. The one-row delta credited to gmail stays recorded in the pair above.
+DECLARATIONS_NOW = 23
 
 
 def _call(action, text=None):
@@ -222,9 +222,9 @@ class GmailAliasTests(unittest.TestCase):
     def test_the_alias_table_grew_by_exactly_the_collapsed_names(self):
         # 64 after the telegram cluster, plus three, plus the seven `media`
         # names, the five `documents` names, the three `desktop` names, the seven
-        # `input_control` names and the four `images` names retired by the next
-        # collapses.
-        self.assertEqual(len(tool_registry.ALIASES), 93)
+        # `input_control` names, the four `images` names and the four
+        # `security_lab` names retired by the next collapses.
+        self.assertEqual(len(tool_registry.ALIASES), 97)
 
     def test_no_name_to_name_row_exists(self):
         for name, value in tool_registry.ALIASES.items():
@@ -648,10 +648,11 @@ class GmailPromptTests(unittest.TestCase):
         # *advertised* without ever being registered, so it removes two names net
         # instead of one. The media collapse then took the count to 54,
         # `documents` to 50, `desktop` to 48, `input_control` to 42 by taking
-        # its seven member names out and putting one cluster name back, and
-        # `images` to 39 the same way with its four members (42 - 4 + 1).
+        # its seven member names out and putting one cluster name back, `images`
+        # to 39 the same way with its four members (42 - 4 + 1), and `security_lab`
+        # to 36 the same way with its four (39 - 4 + 1).
         names = [n.strip() for n in agent._PROMPT_TOOL_NAMES.split(",")]
-        self.assertEqual(len(names), 39)
+        self.assertEqual(len(names), 36)
         self.assertIn("gmail", names)
         for old in RETIRED:
             self.assertNotIn(old, names, old)
