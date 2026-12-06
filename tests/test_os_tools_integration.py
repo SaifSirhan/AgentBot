@@ -32,14 +32,32 @@ OS_TOOLS = (
 
 
 class OSToolRegistryTests(unittest.TestCase):
+    # Three of these names are aliases since the `input_control` cluster, so the
+    # advertised row and the manual line belong to the cluster. Each maps to the
+    # act that carries its teaching now.
+    COLLAPSED = {
+        "click_coordinates": "input_control[click] —",
+        "type_text": "input_control[type] —",
+        "get_pixel_color": "input_control[read_pixel] —",
+    }
+
     def test_tools_registered_once(self):
+        import tool_registry
         manual = agent.load_skill_tool("core_tools")
+        self.assertIn("input_control", agent.TOOL_DESCRIPTIONS)
         for name in OS_TOOLS:
             self.assertIn(name, agent.VALID_TOOLS, name)
-            self.assertIn(name, agent.TOOL_DESCRIPTIONS, name)
             self.assertNotIn(name, agent.SAFE_GROUP_TOOLS, name)
-            pattern = f"{name}(input)"
-            self.assertEqual(manual.count(pattern), 1, pattern)
+            carrier = self.COLLAPSED.get(name)
+            if carrier is None:
+                self.assertIn(name, agent.TOOL_DESCRIPTIONS, name)
+                self.assertEqual(manual.count(f"{name}(input)"), 1, name)
+            else:
+                # "Once" still binds on an alias: exactly one alias row and one
+                # manual line for the act, and no advertised row of its own.
+                self.assertIn(name, tool_registry.ALIASES, name)
+                self.assertNotIn(name, agent.TOOL_DESCRIPTIONS, name)
+                self.assertEqual(manual.count(carrier), 1, carrier)
 
     def test_execute_tool_dispatches(self):
         with mock.patch.object(agent, "screenshot_background",

@@ -13,16 +13,17 @@ FILE_TOOLS = frozenset({
 })
 
 OS_TOOLS = frozenset({
-    "system", "desktop", "screen", "click_coordinates", "type_text",
-    "get_pixel_color", "uia_click", "uia_type",
-    "screen_copilot", "save_macro", "play_macro",
+    "system", "desktop", "screen", "input_control",
+    "screen_copilot",
     "clipboard_read", "clipboard_write", "watch_folder",
     "stop_watching", "delegate_task",
 })
 
-# The five tools the Stremio skill actually needs before it can see and click.
+# The three tools the Stremio skill actually needs before it can see, click and
+# replay its recording. Two of the four entries used to be members of the input
+# cluster, so the group is filed on the cluster name instead.
 STREMIO_TOOLS = frozenset({
-    "play_macro", "system", "screen", "click_coordinates",
+    "input_control", "system", "screen",
 })
 
 WEATHER_TOOLS = frozenset({"weather"})
@@ -83,6 +84,13 @@ DESCRIPTIONS = {
         "'play|pause|next|prev|stop', notify, beep. Input: "
         '{"action": status|battery|time|open_app|lock|sleep|shutdown|restart|'
         'volume|media|notify|beep, "input": the argument}.'),
+    "input_control": (
+        "Drive the mouse and keyboard with one action: click at 'x,y' (append "
+        "'| Window title'), type into the focused window, read_pixel for the hex "
+        "colour at 'x,y', uia_click to click 'window|element', uia_type to write "
+        "'window|element|text', save_macro to record 'name|steps_json', play_macro "
+        "to replay a saved macro. Input: {\"action\": one of those, \"input\": "
+        "the argument}."),
     "desktop": (
         "Work on desktop windows with one action: list returns the open window "
         "titles, focus activates the first window whose title contains the text, "
@@ -94,15 +102,9 @@ DESCRIPTIONS = {
         "app, or list a window's UI Automation elements. Input: "
         '{"action": read|describe|analyze|screenshot|save|dump_tree, '
         '"input": optional window title or question}.'),
-    "click_coordinates": "Click x,y in a fresh screenshot.",
-    "type_text": "Type into the focused window.",
-    "uia_click": "Click a UI Automation element: 'window|element'.",
-    "uia_type": "Type into a UI Automation field: 'window|element|text'.",
     "screen_copilot": (
         "Operate one open desktop window from a natural-language goal; asks for "
         "one inline approval before a bounded adaptive plan."),
-    "save_macro": "Save a reusable click/type/hotkey macro.",
-    "play_macro": "Run a saved macro by name.",
     "watch_system_condition": "Notify once when battery, CPU or RAM crosses a threshold. Input: condition|target_percent|message.",
     "telegram": (
         "Work Telegram with one action: notify 'text' through the bot, send "
@@ -156,17 +158,17 @@ EXTRA_KEYWORDS = {
             "search", "site", "summarize", "up", "url", "web", "website"),
     "screen": ("screen", "screenshot", "capture", "desktop", "look", "vision",
                "window", "ocr", "read", "elements", "automation", "tree"),
-    "click_coordinates": ("click", "desktop", "screen"),
-    "type_text": ("type", "write", "keyboard", "desktop", "terminal"),
-    "uia_click": ("uia", "automation", "window", "click", "button",
-                  "element"),
-    "uia_type": ("uia", "automation", "window", "type", "input", "text",
-                 "field"),
     "screen_copilot": ("screen", "copilot", "window", "application", "app",
                        "control", "operate", "click", "type", "navigate",
                        "desktop"),
-    "play_macro": ("macro", "play", "movie", "film", "episode", "stremio"),
-    "save_macro": ("macro", "save", "record"),
+    # The union of the six rows the members had, plus `pixel` and `color`:
+    # `get_pixel_color` used to get those two from its own name for free, so
+    # dropping them would stop "what colour is that pixel" surfacing the act.
+    "input_control": ("automation", "button", "click", "color", "desktop",
+                      "element", "episode", "field", "film", "input",
+                      "keyboard", "macro", "movie", "pixel", "play", "record",
+                      "save", "screen", "stremio", "terminal", "text", "type",
+                      "uia", "window", "write"),
     "weather": ("weather", "forecast", "temperature"),
     "air_quality": ("aqi", "air", "quality", "pollution"),
     "news": ("news", "headlines", "today"),

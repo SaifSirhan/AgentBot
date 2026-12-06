@@ -210,8 +210,9 @@ class WebAliasTests(unittest.TestCase):
         # 42 through the `web` cluster, plus the ten `tasks` names, the five
         # new `memory` names (`remember_fact` was already counted), the three
         # `gmail` names, the seven `telegram` names, the seven `media` names, the
-        # five `documents` names and the three `desktop` names.
-        self.assertEqual(len(tool_registry.ALIASES), 82)
+        # five `documents` names, the three `desktop` names and the seven
+        # `input_control` names.
+        self.assertEqual(len(tool_registry.ALIASES), 89)
 
     def test_an_old_name_runs_the_same_handler_as_the_cluster(self):
         seen = []

@@ -361,8 +361,13 @@ class AgentRoutingTests(unittest.TestCase):
         self.assertIn(pr.RULES["os"], prompt)
         self.assertNotIn(pr.RULES["python"], prompt)
         for name in ("play_macro", "open_app", "screen",
-                     "click_coordinates", "load_skill"):
+                     "input_control", "load_skill"):
             self.assertIn(name, prompt)
+        # `click_coordinates` was advertised here as its own row until the
+        # `input_control` cluster folded it in; only the cluster may be listed now,
+        # even though `play_macro` still reads inside that row's description.
+        for retired in ("click_coordinates", "play_macro"):
+            self.assertNotIn(f"- {retired}:", prompt, retired)
         self.assertIn(
             '{"tool": "tool_name", "input": "tool_input"}', prompt)
         self.assertNotIn("Use native tool calls", prompt)
@@ -405,9 +410,14 @@ class AgentRoutingTests(unittest.TestCase):
     def test_unmatched_request_keeps_core_os_and_python_tools(self):
         prompt = self.agent._build_plan_prompt("tell me a joke", "")
         self.assertIn("- files:", prompt)
-        for name in ("open_app", "type_text", "execute_python", "load_skill"):
+        for name in ("open_app", "input_control", "execute_python", "load_skill"):
             self.assertIn(name, prompt)
         for retired in ("read_file", "write_file"):
+            self.assertNotIn(f"- {retired}:", prompt, retired)
+        # The `input_control` collapse took these four rows out of the fallback
+        # catalog; the cluster row above is what reaches the model now.
+        for retired in ("type_text", "click_coordinates", "get_pixel_color",
+                        "uia_click"):
             self.assertNotIn(f"- {retired}:", prompt, retired)
         self.assertIn(pr.RULES["os"], prompt)
         self.assertIn(pr.RULES["python"], prompt)

@@ -21,20 +21,20 @@ and TV episodes belong here, in Stremio.
 2. **Click the search bar. Type the requested show/movie name. Press Enter.
    Wait 3 seconds.** Use
    `screen({"action": "analyze", "input": "Stremio|Where is the search bar?"})`
-   to get the X/Y, then `click_coordinates("x,y | Stremio")`, then
-   `type_text("<title>{enter}")`. Wait with
+   to get the X/Y, then `input_control[click]` ("x,y | Stremio"), then
+   `input_control[type]` ("<title>{enter}"). Wait with
    `execute_python("import time; time.sleep(3)")`.
 
 3. **Take a screenshot. Click the poster that exactly matches the title. Wait
    3 seconds.** Use
    `screen({"action": "analyze", "input": "Stremio|Where is the poster whose
    title exactly matches <title>?"})` to get the X/Y, then
-   `click_coordinates("x,y | Stremio")`. Wait 3 seconds.
+   `input_control[click]` ("x,y | Stremio"). Wait 3 seconds.
 
 4. **Take a screenshot. Find the Torrentio link that says '1080p'. Click it.**
    Use
    `screen({"action": "analyze", "input": "Stremio|Where is the Torrentio link
-   that says 1080p?"})` to get the X/Y, then `click_coordinates("x,y | Stremio")`.
+   that says 1080p?"})` to get the X/Y, then `input_control[click]` ("x,y | Stremio").
 
 - DO NOT click any other link.
 - DO NOT ask for permission.

@@ -76,8 +76,8 @@ class LoopGuard:
             self._normalize_guard_target(name) for name in polling_tools)
         self._exempt_tools = frozenset(
             self._normalize_guard_target(name) for name in exempt_tools)
-        self._click_targets = ({(self.CLICK_TOOL, None)}
-                               | {self._normalize_click_target(target)
+        self._click_targets = ({self._canonical_click_target((self.CLICK_TOOL,))}
+                               | {self._canonical_click_target(target)
                                   for target in click_targets})
         self._threshold = threshold
         self._window: deque[tuple[str, str, str]] = deque(maxlen=window_size)
@@ -159,6 +159,20 @@ class LoopGuard:
                        for part in parts)):
             raise ValueError("click_targets must be (tool, action) tuples")
         return (parts[0], parts[1] if len(parts) == 2 else None)
+
+    @classmethod
+    def _canonical_click_target(cls, target: Any) -> tuple:
+        """The pair a configured click really answers to.
+
+        `CLICK_TOOL` names the coordinate click by its historical tool, and a caller
+        may configure either spelling. Both are resolved through the alias table
+        before they are compared, because `_is_click` matches the pair a *call*
+        produces. An unresolved literal is not merely out of date: it stops
+        recognizing a click at all, and the radius rule goes quietly blind instead
+        of failing. `autonomous_loop.py:244` resolves its probe set the same way.
+        """
+        name, action = cls._normalize_click_target(target)
+        return call_action(name, {"action": action} if action else None)
 
     @staticmethod
     def _normalize_guard_target(entry: Any) -> tuple | None:

@@ -1563,7 +1563,7 @@ def _build_plan_prompt(user_request, context, correction=None, native=False):
             "- web[browse] and every other web action but search/summarize "
             "(browser control is disabled in groups)\n"
             "- execute_python, documents[inspect] (local code and file access)\n"
-            "- click_coordinates, type_text, get_pixel_color, save_macro, play_macro (OS control)\n"
+            "- input_control (any action) (OS control)\n"
             "- All system tools (volume, media, lock, shutdown)\n\n"
             "If a user asks for any blocked capability, reply briefly: you "
             "can't do that in a group, DM the bot directly. Do NOT attempt "
@@ -5550,6 +5550,11 @@ VALID_TOOLS = {
     "screenshot_background", "analyze_screenshot", "click_coordinates",
     "type_text", "get_pixel_color", "uia_dump_tree", "uia_click",
     "uia_type", "save_macro", "play_macro", "screen_copilot",
+    # The seven names above stay listed on purpose: a retired spelling has to
+    # remain a valid name for `actions_from_tool_calls`, whose alias resolution
+    # lands on the cluster, and for the recorded prompts and eval fixtures that
+    # still spell them.
+    "input_control",
     "delegate_task",
     "beep", "done", "set_reminder_at", "list_reminders", "list_brains",
     "close_window", "watch_folder", "stop_watching", "watch_system_condition",
@@ -6138,6 +6143,20 @@ def _domain_payload(raw_tool, action, inp):
     if (isinstance(inp, dict) and "input" not in inp
             and resolved in OBJECT_INPUT_MEMBERS):
         return {"action": payload["action"], "input": dict(inp)}
+    # A flat call can carry one sibling field beside `input`: `play_macro`'s
+    # variables mapping, which the manual documents. It has to travel into the
+    # cluster payload or the retired spelling silently plays a macro full of
+    # `{{TITLE}}`. Only a property the target schema declares may travel —
+    # anything else keeps its old shape. This is not hypothetical: `screen`'s
+    # `{"tool": ..., "args": ...}` envelope and `write_file`'s ignored `folder`
+    # sibling are both undeclared, and carrying them turned a working call into
+    # an `additionalProperties` refusal and a silent drop into a loud one.
+    spec = TOOL_REGISTRY.get(resolved[0])
+    declared = set((spec.input_schema.get("properties") or {})) if spec else set()
+    siblings = action if isinstance(action, dict) else {}
+    for key, value in siblings.items():
+        if key in declared and key not in payload:
+            payload[key] = value
     return payload
 
 
@@ -7209,6 +7228,72 @@ def desktop_tool(inp):
     return handler(argument) if takes_text else handler()
 
 
+INPUT_CONTROL_ACTIONS = {
+    # action: (handler name, minimum input length, what the input must hold). The
+    # `files`/`documents` shape: unlike `desktop`, no act is argument-free, so there
+    # is no "takes the text" column and no branch that would never be taken.
+    #
+    # The seven floors are the members' own numbers, not new ones: four of the seven
+    # had a `_input_string` schema and three had nothing at all.
+    #
+    # The two regexes those schemas carried are deliberately not moved here. Every
+    # handler already refuses a malformed argument by itself
+    # (`os_control._parse_click_input`, `uia_control.py:172`, `agent.py:6811`), so the
+    # pattern only decided which error sentence the model read, never whether the
+    # call ran. This is the same ruling that folded `telegram`'s member patterns.
+    "click": ("click_coordinates", 1, "'x,y', or 'x,y | Window title'"),
+    "type": ("type_text", 1, "the text to type; '{enter}' submits"),
+    "read_pixel": ("get_pixel_color", 1, "'x,y' for one pixel's colour"),
+    "uia_click": ("uia_click", 3, "'window|element'"),
+    "uia_type": ("uia_type", 5, "'window|element|text'"),
+    "save_macro": ("save_macro", 1, "'name|steps_json'"),
+    "play_macro": ("play_macro", 1, "a macro name, or 'name|{json}'"),
+}
+
+INPUT_CONTROL_ACTION_EFFECTS = {
+    # `click` and `type` post real input events and `play_macro` replays a stored
+    # recording of them, so all three keep the class `system[open_app]` carries. The
+    # UIA pair writes into one field of one window, which is `write`, exactly as its
+    # spec said before. `read_pixel` only observes: it was already listed as
+    # read-only in `verification_adapter.LEGACY_READ_ONLY_TOOLS`, and this row is the
+    # first place the classifier itself states it.
+    "click": "system_control",
+    "type": "system_control",
+    "read_pixel": "read_only",
+    "uia_click": "write",
+    "uia_type": "write",
+    "save_macro": "write",
+    "play_macro": "system_control",
+}
+
+
+def input_control_tool(inp):
+    """Click, type, read a pixel, drive a UIA element, or replay a macro.
+
+    Input: {"action": one of the input_control actions, "input": the argument, and
+    for `play_macro` an optional "variables" object}. The resolved action picks the
+    handler, and the handler is looked up by name at call time, so a patched
+    `agent.click_coordinates` still answers.
+    """
+    data = inp if isinstance(inp, dict) else {"input": inp}
+    action = str(data.get("action", "")).strip().lower()
+    if action not in INPUT_CONTROL_ACTIONS:
+        return ("ERROR: unknown input_control action %r. Use one of: %s."
+                % (action, ", ".join(sorted(INPUT_CONTROL_ACTIONS))))
+    handler_name, min_length, hint = INPUT_CONTROL_ACTIONS[action]
+    argument = _cluster_input_text(data)
+    if len(argument.strip()) < min_length:
+        return (f"ERROR: input_control '{action}' needs {hint} in its input. "
+                f'Example: {{"action": "' + action + '", "input": "' + hint + '"}')
+    handler = _live_tool_func(globals()[handler_name])
+    if action == "play_macro":
+        # The one handler that took a second argument. An absent `variables` is still
+        # passed as None rather than omitted, because `play_macro` parses the inline
+        # `name|{json}` form only when it is not handed an explicit mapping.
+        return handler(argument, data.get("variables"))
+    return handler(argument)
+
+
 # Mirrors the Kali wrapper's caps; the wrapper enforces all three too.
 KALI_MAX_STEPS = 8
 KALI_MAX_STEP_TIMEOUT = 600
@@ -7556,26 +7641,40 @@ def _build_tool_registry():
             polling_actions=FILES_POLLING_ACTIONS,
         ),
         ToolSpec(
-            name="click_coordinates",
+            name="input_control",
             description=(
-                "Hide the GUI, focus the window, click 'x,y'."),
-            input_schema=_input_string(
-                min_length=1,
-                pattern=(
-                    r"^\s*-?\d+\s*(?:,|\s)\s*-?\d+"
-                    r"\s*(?:\|.*)?$")),
+                "Move the mouse and keyboard with one action: click posts at "
+                "'x,y' (append '| Window title' to focus first), type writes into "
+                "the focused window ('{enter}' submits), read_pixel returns the hex "
+                "colour at 'x,y', uia_click clicks a UI Automation element by "
+                "'window|element', uia_type writes 'window|element|text', "
+                "save_macro records 'name|steps_json', play_macro replays a saved "
+                "name (or 'name|{\"TITLE\":\"x\"}', or a variables object). "
+                "Input: {\"action\": one of those, \"input\": the argument}."),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": sorted(INPUT_CONTROL_ACTIONS)},
+                    # A string, not the open field `desktop` used: four of the
+                    # seven members arrived with `_input_string`, and an untyped arm
+                    # would let a dict through to a handler that splits text.
+                    "input": {"type": "string"},
+                    # `play_macro` only. Declared because the manual tells the model
+                    # to pass the mapping, and an undeclared property is rejected.
+                    "variables": {"type": "object"},
+                },
+                "required": ["action"],
+                "additionalProperties": False,
+            },
             effect_class="system_control",
-            timeout=20,
-            func=click_coordinates,
-        ),
-        ToolSpec(
-            name="type_text",
-            description=(
-                "Type into the focused window; '{enter}' submits."),
-            input_schema=_input_string(min_length=1),
-            effect_class="system_control",
-            timeout=30,
-            func=type_text,
+            # The slowest member said 30s and three members advertised nothing at
+            # all. 45 is the figure `desktop` used for a cluster whose members were
+            # dispatcher branches, and `play_macro` is the long pole: a stored
+            # Stremio recording waits between its clicks.
+            timeout=45,
+            func=input_control_tool,
+            action_effects=dict(INPUT_CONTROL_ACTION_EFFECTS),
         ),
         ToolSpec(
             name="screen",
@@ -7598,27 +7697,6 @@ def _build_tool_registry():
             func=screen_tool,
             action_effects=dict(SCREEN_ACTION_EFFECTS),
             polling_actions=SCREEN_POLLING_ACTIONS,
-        ),
-        ToolSpec(
-            name="uia_click",
-            description=(
-                "Click a UIA element: 'window|element'."),
-            input_schema=_input_string(
-                min_length=3, pattern=r"^[^|]+\|.+$"),
-            effect_class="write",
-            timeout=20,
-            func=uia_click,
-        ),
-        ToolSpec(
-            name="uia_type",
-            description=(
-                "Type into a UIA field: "
-                "'window|element|text'."),
-            input_schema=_input_string(
-                min_length=5, pattern=r"^[^|]+\|[^|]+\|[\s\S]+$"),
-            effect_class="write",
-            timeout=20,
-            func=uia_type,
         ),
         ToolSpec(
             name="screen_copilot",
@@ -8062,6 +8140,7 @@ OBJECT_INPUT_TOOLS = frozenset({
     "edit_docx_safe", "sprite_control", "musicapp_control", "kali_task",
     "screen_copilot", "screen", "files", "system", "web", "tasks", "memory",
     "telegram", "delegate_task", "gmail", "media", "documents", "desktop",
+    "input_control",
 })
 
 
@@ -8096,11 +8175,6 @@ def _execute_tool_impl(action):
                 f"{type(inp).__name__}.")
 
     if tool == 'chat':                     return f"AI: {inp}"
-    elif tool == 'click_coordinates':      return click_coordinates(inp)
-    elif tool == 'type_text':              return type_text(inp)
-    elif tool == 'get_pixel_color':        return get_pixel_color(inp)
-    elif tool == 'save_macro':             return save_macro(inp)
-    elif tool == 'play_macro':             return play_macro(inp, action.get("variables"))
     elif tool == 'post_to_social':
         parts = inp.split("|", 2)
         act = parts[0].strip().lower()

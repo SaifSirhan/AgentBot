@@ -312,16 +312,16 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         "system",
         "web",
         "files",
-        "click_coordinates",
-        "type_text",
+        # `click_coordinates`, `type_text`, `uia_click` and `uia_type` were listed
+        # here until the `input_control` cluster folded all four into dispatchable
+        # aliases, so the one cluster row replaces them.
+        "input_control",
         "screen",
         "weather",
         "news",
         "memory",
         "telegram",
         "gmail",
-        "uia_click",
-        "uia_type",
         "screen_copilot",
         "sprite_control",
         "media",
@@ -524,9 +524,13 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         self.assertTrue(effective_is_polling(screen, {"action": "dump_tree"}))
         for name in ("uia_click", "uia_type"):
             with self.subTest(name=name):
-                spec = registry.get(name)
-                self.assertEqual(spec.effect_class, "write")
-                self.assertFalse(spec.is_polling)
+                # Both are `input_control` actions now, so their class resolves per
+                # action exactly as the `screen` rows above do. The claims are the
+                # ones the retired specs made: a write, never a poll.
+                cluster = registry.get("input_control")
+                payload = {"action": name}
+                self.assertEqual(effective_effect_class(cluster, payload), "write")
+                self.assertFalse(effective_is_polling(cluster, payload))
 
     def test_polling_tools_are_flagged_in_the_registry(self):
         registry = self.agent.TOOL_REGISTRY

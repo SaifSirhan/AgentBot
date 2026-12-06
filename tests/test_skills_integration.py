@@ -37,7 +37,11 @@ root = Path(__file__).resolve().parent.parent
 # guard measures only what a slice adds. The `tasks` cluster nets +339 chars:
 # ten action rows replace seven retired ones, and the cluster is the first place
 # the manual states the ledger's 200-char title ceiling and the group-chat rule.
-MANUAL_BASELINE_CHARS = 41_798   # measured 2026-12-03, skills/core_tools/SKILL.md
+# The `input_control` cluster nets +478 over its own parent (41,793 measured
+# 2026-12-06): one block with a seven-action census replaces six member rows,
+# and every prose reference grows from `uia_click` to `input_control[uia_click]`
+# because four members keep their exact name as an action.
+MANUAL_BASELINE_CHARS = 42_276   # measured 2026-12-06, skills/core_tools/SKILL.md
 
 
 def write_skill(root, name, description, body):

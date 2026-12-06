@@ -85,9 +85,10 @@ DESKTOP UI AUTOMATION
 For inspection or an approved simple deterministic action, try the screen
 tool's dump_tree action first:
 screen({"action": "dump_tree", "input": "Notepad"}).
-If the elements you need are visible in the tree, use uia_click or
-uia_type. This is faster and more reliable than screenshots. Only fall back
-to screen({"action": "screenshot", "input": "Notepad"}) and click_coordinates
+If the elements you need are visible in the tree, use
+input_control[uia_click] or input_control[uia_type]. This is faster and more
+reliable than screenshots. Only fall back
+to screen({"action": "screenshot", "input": "Notepad"}) and input_control[click]
 if the application does not support UI Automation.
 
 You are an autonomous agent. After Screen Copilot's single plan approval, execute the bounded adaptive sequence without asking for repeated permission. For approved simple deterministic OS actions, use the available control tools directly and verify the result.
@@ -701,21 +702,26 @@ OS CONTROL
     read / describe — OCR the visible screen and return its text.
     analyze — capture and answer a vision question. Input is "question" or
       "App title|question". To click, analyze, read X/Y, then
-      click_coordinates. Never ask the user for coordinates. Missing button
+      click at the returned coordinates. Never ask the user for coordinates. Missing button
       twice: Stop, take a fresh screenshot, and look again.
     screenshot — hide the GUI, focus the app (title optional), capture,
       return vision coordinates.
     save — write a PNG to Downloads; the only action that writes there.
     dump_tree — list interactive UI Automation elements by window title (or
       partial title). Returns JSON with name/type/automation_id.
-  uia_click(input) — click a UI Automation element: "window|element".
-    Element may be a visible name or automation_id from a dump_tree call.
-  uia_type(input) — type into a UI Automation field:
-    "window|element|text".
-  click_coordinates(input) — hide GUI, focus the target, click "x,y" in
-    screenshot pixels, restore GUI. Format: "x,y" or "x,y | App title".
-  type_text(input) — types in the focused window; append "{enter}" to submit.
-  get_pixel_color(input) — hex colour at "x,y".
+  input_control(input) — one object; its action is one of
+    input_control[click], input_control[type], input_control[read_pixel],
+    input_control[uia_click], input_control[uia_type],
+    input_control[save_macro], input_control[play_macro], and "input" holds
+    the argument.
+    input_control[click] — hide GUI, focus the target, click "x,y" in
+      screenshot pixels, restore GUI. Format: "x,y" or "x,y | App title".
+    input_control[type] — types in the focused window; append "{enter}" to submit.
+    input_control[read_pixel] — hex colour at "x,y".
+    input_control[uia_click] — click a UI Automation element: "window|element".
+      Element may be a visible name or automation_id from a dump_tree call.
+    input_control[uia_type] — type into a UI Automation field:
+      "window|element|text".
 
   QODER DELEGATION
   delegate_task(task_title, goal, verify_cmd?) — run the active persistent
@@ -734,22 +740,23 @@ OS CONTROL
 
 MACROS
   For repetitive tasks (like opening a specific folder or app), first try
-  play_macro. If it doesn't exist or fails, use screen_copilot for adaptive
+  input_control[play_macro]. If it doesn't exist or fails, use screen_copilot for adaptive
   multi-step app work when available; use OS Control with Vision only for
-  approved simple actions. Once you succeed, use save_macro to record the
+  approved simple actions. Once you succeed, use input_control[save_macro] to record the
   coordinates so you don't have to guess next time.
   If a macro contains placeholders like {{TITLE}}, you MUST pass the
-  variables dictionary when calling play_macro. Example:
-  play_macro("stremio_search", variables={"TITLE": "Naruto"}).
+  variables dictionary when calling input_control[play_macro]. Example:
+  {"tool": "input_control", "action": "play_macro", "input": "stremio_search",
+  "variables": {"TITLE": "Naruto"}}.
   When creating a macro, ALWAYS prefer using hotkeys (like win, ctrl+f,
   alt+tab) for opening apps or focusing search bars instead of clicking.
   Only use click for elements that have no keyboard shortcut, like specific
   search results or posters.
-  save_macro(input) — "name|steps_json"; type text may contain {{TITLE}}
+  input_control[save_macro] — "name|steps_json"; type text may contain {{TITLE}}
     variables; steps are {"action":"click","x":..,"y":..},
     {"action":"type","text":".."}, {"action":"hotkey","keys":["ctrl","f"]},
     {"action":"wait","seconds":..}.
-  play_macro(input) — "name", or name|{"TITLE":"Naruto"} to fill {{VAR}}
+  input_control[play_macro] — "name", or name|{"TITLE":"Naruto"} to fill {{VAR}}
     placeholders; clicks and hotkeys settle 0.5s.
 
 SELF-SUFFICIENCY

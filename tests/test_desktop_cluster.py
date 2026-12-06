@@ -88,15 +88,21 @@ SAMPLE = {"list": "", "focus": TITLE, "close": TITLE}
 # with no spec, so this collapse *adds* a registration: the census goes 23 to 24,
 # the `gmail`/`documents` situation rather than the `media` one.
 DECLARATIONS_BEFORE = 23
-DECLARATIONS_AFTER = 24
+# Live, like the two totals below: `desktop` stopped at 24, and the
+# `input_control` cluster traded four member specs for one cluster row, so the AST
+# count this suite reads is now 21.
+DECLARATIONS_AFTER = 21
 ALIASES_BEFORE = 79
-ALIASES_AFTER = 82
+# 82 where `desktop` stopped; the `input_control` collapse added seven rows.
+ALIASES_AFTER = 89
 VALID_TOOLS_BEFORE = 131
-VALID_TOOLS_AFTER = 132
+# 132 where `desktop` stopped; `input_control` added one name of its own.
+VALID_TOOLS_AFTER = 133
 # The advertised static line loses the three retired spellings and gains one:
-# 50 measured at the pre-collapse tree, 50 - 3 + 1.
+# 50 measured at the pre-collapse tree, 50 - 3 + 1. `input_control` then took
+# seven member names out and put one cluster name back, so the line is 42.
 STATIC_BEFORE = 50
-STATIC_AFTER = 48
+STATIC_AFTER = 42
 
 
 def _call(action, text=None):

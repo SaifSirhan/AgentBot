@@ -369,7 +369,9 @@ class ProviderStopTests(unittest.TestCase):
         self.assertEqual(len(prompts), 3)
         self.assertIn("Original request: 'watch a movie'", prompts[1][0])
         self.assertIn("continue", prompts[1][0].lower())
-        self.assertIn("- type_text:", prompts[1][2])
+        # The grant lands on the cluster: `type_text` is an alias, so the resumed
+        # prompt advertises `input_control`, which is the row the model can call.
+        self.assertIn("- input_control:", prompts[1][2])
         self.assertIn("Here are the notes.", "\n".join(log))
         direct.assert_not_called()
 

@@ -64,9 +64,13 @@ class RequestToolTests(unittest.TestCase):
             ({"tool": "request_tool", "input": "type_text"}, None),
             ({"tool": "chat", "input": "ok"}, None),
         ])
-        self.assertIn("System: Tool 'type_text' is now available", "\n".join(step_log))
-        self.assertIn("type_text", observed["allowed"])
-        self.assertIn("- type_text:", observed["prompt"])
+        # A retired spelling resolves to its cluster before the grant, so the turn
+        # is handed the row the model can actually call rather than an unadvertised
+        # name the validator would reject on the next step.
+        self.assertIn("System: Tool 'input_control' is now available", "\n".join(step_log))
+        self.assertIn("input_control", observed["allowed"])
+        self.assertNotIn("type_text", observed["allowed"])
+        self.assertIn("- input_control:", observed["prompt"])
 
     def test_request_tool_does_not_execute_a_tool(self):
         calls = []
@@ -118,7 +122,7 @@ class RequestToolTests(unittest.TestCase):
         self.assertFalse(agent._tool_allowed("web_search"))
 
     def test_typo_and_module_names_map_to_real_catalog_names(self):
-        for requested, canonical in (("type_txt", "type_text"),
+        for requested, canonical in (("type_txt", "input_control"),
                                      ("serach_web", "web"),
                                      ("weather_news", "weather")):
             with self.subTest(requested=requested):

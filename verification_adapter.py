@@ -76,7 +76,7 @@ LEGACY_READ_ONLY_TOOLS = frozenset({
     "rag_search", "web_fetch", "map_site", "crawl_site", "crawl_managed",
     "describe_image", "describe_images", "ocr_image",
     "extract_text", "scrutinize_text",
-    "get_pixel_color", "clipboard_read", "show_last_result", "inspect_docx",
+    "clipboard_read", "show_last_result", "inspect_docx",
     "list_symbols", "repo_map", "list_dir", "system_status",
     "check_battery_health", "weather", "air_quality", "news", "search_web",
     "serp_search", "read_file", "find_files", "current_time", "read_artifact",
@@ -324,6 +324,15 @@ DOMAIN_ACTION_EVIDENCE = {
     # name had rather than buying a read exemption the machine cannot support.
     ("documents", "edit"): TOOL_EVIDENCE["edit_document"],
     ("documents", "edit_safe"): TOOL_EVIDENCE["edit_docx_safe"],
+    # The `input_control` cluster. Two rows, carried by identity from the flat
+    # table for the only two members that had a verb at all. The other five need
+    # no row and gain none: `click`, `type` and the UIA pair drive the machine but
+    # report nothing replayable, so a click claim was unprovable before and stays
+    # unprovable. `read_pixel` is the parity case worth naming — it falls through
+    # the action table to `read` now instead of the legacy list it used to be in,
+    # which is why its name left that list rather than staying in both places.
+    ("input_control", "save_macro"): TOOL_EVIDENCE["save_macro"],
+    ("input_control", "play_macro"): TOOL_EVIDENCE["play_macro"],
 }
 
 

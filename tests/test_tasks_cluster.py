@@ -263,8 +263,8 @@ class TasksAliasTests(unittest.TestCase):
         # 42 through the `web` cluster, plus the ten `tasks` names, the five
         # new `memory` names, the three `gmail` names, the seven `telegram`
         # names, the seven `media` names, the five `documents` names and the
-        # three `desktop` names.
-        self.assertEqual(len(tool_registry.ALIASES), 82)
+        # three `desktop` names and the seven `input_control` names.
+        self.assertEqual(len(tool_registry.ALIASES), 89)
 
     def test_an_old_name_runs_the_same_handler_as_the_cluster(self):
         seen = []
@@ -405,12 +405,13 @@ class TasksAliasTests(unittest.TestCase):
     def test_every_replaced_branch_is_gone_from_the_dispatcher(self):
         # A branch left behind is a second path around the cluster's guard, and
         # it keeps the retired name in the prompt census by accident. The call
-        # form is the leftover shape here, so `click_coordinates(inp)`, which the
-        # dispatcher really does call, shows the needles match this source.
-        # (`edit_docx_safe(inp)` was the control until the `documents` collapse
-        # took that arm out; a positive control has to be a live arm.)
+        # form is the leftover shape here, so the control needle has to name an
+        # arm the dispatcher really still owns. It has been repointed twice:
+        # `edit_docx_safe(inp)` until the `documents` collapse took that arm out,
+        # then `click_coordinates(inp)` until the `input_control` collapse did the
+        # same. `watch_folder(inp)` is a live arm and no planned cluster covers it.
         source = inspect.getsource(agent._execute_tool_impl)
-        self.assertIn("click_coordinates(inp)", source)
+        self.assertIn("watch_folder(inp)", source)
         self.assertNotIn("list_reminders()", source)
         self.assertNotIn("set_reminder_at(inp)", source)
         self.assertNotIn("todo(inp)", source)

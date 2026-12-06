@@ -433,12 +433,18 @@ class MacroToolTests(unittest.TestCase):
     # Registry and prompt
     # ------------------------------------------------------------------
     def test_tools_are_registered_once(self):
+        import tool_registry
         manual = self.agent.load_skill_tool("core_tools")
+        # Both names are aliases since the `input_control` cluster landed, so the
+        # advertised row and the manual definition belong to the cluster. The
+        # invariant is the same one: dispatchable, unadvertised, taught once.
+        self.assertIn("input_control", self.agent.TOOL_DESCRIPTIONS)
         for name in ("save_macro", "play_macro"):
             self.assertIn(name, self.agent.VALID_TOOLS, name)
-            self.assertIn(name, self.agent.TOOL_DESCRIPTIONS, name)
+            self.assertIn(name, tool_registry.ALIASES, name)
+            self.assertNotIn(name, self.agent.TOOL_DESCRIPTIONS, name)
             self.assertNotIn(name, self.agent.SAFE_GROUP_TOOLS, name)
-            pattern = f"{name}(input)"
+            pattern = f"input_control[{name}] —"
             self.assertEqual(manual.count(pattern), 1, pattern)
 
     def test_execute_tool_dispatches_macros(self):
@@ -464,13 +470,15 @@ class MacroToolTests(unittest.TestCase):
 
     def test_prompt_contains_the_self_learning_rule(self):
         flat = " ".join(self.agent.load_skill_tool("core_tools").split())
+        # The sentences are the manual's own; the carrier moved to
+        # `input_control[...]` when the cluster folded the six member rows.
         self.assertIn(
             "For repetitive tasks (like opening a specific folder or app), "
-            "first try play_macro. If it doesn't exist or fails, use "
+            "first try input_control[play_macro]. If it doesn't exist or fails, use "
             "screen_copilot for adaptive multi-step app work when available; "
             "use OS Control with Vision only for approved simple actions. "
-            "Once you succeed, use save_macro to record the coordinates so "
-            "you don't have to guess next time.",
+            "Once you succeed, use input_control[save_macro] to record the "
+            "coordinates so you don't have to guess next time.",
             flat,
         )
 
@@ -478,21 +486,23 @@ class MacroToolTests(unittest.TestCase):
         flat = " ".join(self.agent.load_skill_tool("core_tools").split())
         self.assertIn(
             "If a macro contains placeholders like {{TITLE}}, you MUST pass "
-            "the variables dictionary when calling play_macro. Example: "
-            'play_macro("stremio_search", variables={"TITLE": "Naruto"}).',
+            "the variables dictionary when calling input_control[play_macro]. "
+            "Example: "
+            '{"tool": "input_control", "action": "play_macro", '
+            '"input": "stremio_search", "variables": {"TITLE": "Naruto"}}.',
             flat,
         )
 
     def test_save_macro_docs_mention_placeholders(self):
         text = self.agent.load_skill_tool("core_tools")
-        start = text.index("save_macro(input)")
-        end = text.index("play_macro(input)")
+        start = text.index("input_control[save_macro] —")
+        end = text.index("input_control[play_macro] —")
         self.assertIn("{{TITLE}}", text[start:end])
 
     def test_save_macro_docs_mention_hotkey_steps(self):
         text = self.agent.load_skill_tool("core_tools")
-        start = text.index("save_macro(input)")
-        end = text.index("play_macro(input)")
+        start = text.index("input_control[save_macro] —")
+        end = text.index("input_control[play_macro] —")
         self.assertIn('"hotkey"', text[start:end])
 
     def test_prompt_prefers_hotkeys_in_macros(self):

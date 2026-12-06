@@ -97,7 +97,8 @@ One known flake: `tests/test_uia_control.py:100`
 (`LiveWindowTests.test_uia_type_writes_text_that_can_be_read_back`) types into a
 live window, so under load it can drop or interleave keystrokes and fail with
 `'hello from UIA' not found in 'hello from UIcAan'`, or the keystrokes can land
-nowhere and fail with `'hello from UIA' not found in ''` while `uia_type` still
+nowhere and fail with `'hello from UIA' not found in ''` while
+`input_control[uia_type]` still
 reports success. Both are timing/focus artifacts of the real desktop, not code
 regressions. Re-running does not always clear it — if it fails repeatedly,
 confirm against a clean checkout (`git worktree add ../head HEAD`) before

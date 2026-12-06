@@ -26,8 +26,8 @@ screen alone.
 When the request is a setting or command with no API tool, drive the real UI:
 
 1. `screen({"action": "screenshot"})` — see the current screen.
-2. `click_coordinates("x,y")` or `click_coordinates("x,y | App title")`.
-3. `type_text("text{enter}")` — type, then submit.
+2. `input_control[click]` ("x,y") or ("x,y | App title").
+3. `input_control[type]` ("text{enter}") — type, then submit.
 
 Say what you are about to click before clicking, and confirm first when the
 step is destructive or irreversible.

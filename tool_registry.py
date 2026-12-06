@@ -163,6 +163,21 @@ ALIASES = {
     "list_windows": ("desktop", "list"),
     "focus_window": ("desktop", "focus"),
     "close_window": ("desktop", "close"),
+    # The `input_control` cluster (roadmap Phase 1 step 6). Four of these names had
+    # a ToolSpec and three were dispatcher branches with no schema, no effect class
+    # and no advertised timeout, so `get_pixel_color`, `save_macro` and `play_macro`
+    # get their first validation here. Two of the seven action words are unchanged
+    # from the tool they replace: the `uia_` prefix is the distinction the model has
+    # to choose (an element, not a coordinate), and a bare `click` beside it would be
+    # ambiguous. `save` and `play` keep theirs for the same reason in the other
+    # direction — `screen[save]` and `media[play]` already own those words.
+    "click_coordinates": ("input_control", "click"),
+    "type_text": ("input_control", "type"),
+    "get_pixel_color": ("input_control", "read_pixel"),
+    "uia_click": ("input_control", "uia_click"),
+    "uia_type": ("input_control", "uia_type"),
+    "save_macro": ("input_control", "save_macro"),
+    "play_macro": ("input_control", "play_macro"),
 }
 
 

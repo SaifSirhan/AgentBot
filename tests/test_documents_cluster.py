@@ -89,21 +89,24 @@ SAMPLE = {
 # goes 22 to 23, which is the `gmail` situation rather than the `media` one.
 DECLARATIONS_BEFORE = 22
 # Live, like the alias total below: `documents` took the census from 22 to 23 and
-# the `desktop` cluster added one more, so the AST count this suite reads is 24.
-DECLARATIONS_AFTER = 24
+# the `desktop` cluster added one more, then `input_control` traded four member
+# specs for one cluster row, so the AST count this suite reads is 21.
+DECLARATIONS_AFTER = 21
 ALIASES_BEFORE = 74
 # Read live, so it tracks the collapses after this one: 79 where `documents`
-# stopped, 82 once the three `desktop` names joined the table.
-ALIASES_AFTER = 82
+# stopped, 82 once the three `desktop` names joined the table and 89 once the
+# seven `input_control` names did.
+ALIASES_AFTER = 89
 # Two different "advertised" carriers, measured separately at c1bbfef rather than
 # conflated: the static tool line in the plan prompt (`_PROMPT_TOOL_NAMES`, 54
 # names) and the per-turn native payload (56 rows, recorded in the roadmap
 # section). This leg pins the first; the second loses the same five and gains the
 # same one.
 STATIC_BEFORE = 54
-# 50 where `documents` left the static line and 48 once `desktop` took the three
-# window spellings out and put one cluster name back (50 - 3 + 1, measured).
-STATIC_AFTER = 48
+# 50 where `documents` left the static line, 48 once `desktop` took the three
+# window spellings out and put one cluster name back (50 - 3 + 1, measured), and 42
+# once `input_control` took its seven members out and put one back (48 - 7 + 1).
+STATIC_AFTER = 42
 
 # The keyword rows exactly as `bb40d84`-and-later HEAD carried them, transcribed
 # from `git show c1bbfef:prompt_catalog.py`. The collapse must reproduce this

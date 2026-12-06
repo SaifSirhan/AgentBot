@@ -64,10 +64,11 @@ SAMPLE = {
 # row is a new declaration rather than a trade.
 DECLARATIONS_BEFORE = 21
 DECLARATIONS_AFTER = 22
-# The live census, which `documents` raised by one after gmail landed and the
-# `desktop` cluster raised again. The one-row delta credited to gmail stays
-# recorded in the pair above.
-DECLARATIONS_NOW = 24
+# The live census. `documents` raised it by one after gmail landed and the
+# `desktop` cluster raised it again to 24; the `input_control` cluster brought it
+# back down to 21 by trading four member specs for one cluster row. The one-row
+# delta credited to gmail stays recorded in the pair above.
+DECLARATIONS_NOW = 21
 
 
 def _call(action, text=None):
@@ -112,8 +113,9 @@ class GmailRegistryTests(unittest.TestCase):
         # The honest difference from `memory` and `telegram`: none of the three
         # gmail names ever held a ToolSpec, so nothing is traded for the cluster
         # row. This is the first step-6 cluster that raises the count, 21 to 22.
-        # The live census is 24 because `documents` and `desktop` each raised it
-        # again the same way.
+        # The live census is the constant above: `documents` and `desktop` each
+        # raised it the same way, and `input_control` traded four member specs for
+        # one cluster row to bring it back to 21.
         self.assertEqual(len(agent.TOOL_REGISTRY), DECLARATIONS_NOW)
         self.assertEqual(_toolspec_sites(), DECLARATIONS_NOW)
         self.assertEqual(DECLARATIONS_AFTER, DECLARATIONS_BEFORE + 1)
@@ -218,9 +220,9 @@ class GmailAliasTests(unittest.TestCase):
 
     def test_the_alias_table_grew_by_exactly_the_collapsed_names(self):
         # 64 after the telegram cluster, plus three, plus the seven `media`
-        # names, the five `documents` names and the three `desktop` names retired
-        # by the next collapses.
-        self.assertEqual(len(tool_registry.ALIASES), 82)
+        # names, the five `documents` names, the three `desktop` names and the
+        # seven `input_control` names retired by the next collapses.
+        self.assertEqual(len(tool_registry.ALIASES), 89)
 
     def test_no_name_to_name_row_exists(self):
         for name, value in tool_registry.ALIASES.items():
@@ -643,9 +645,10 @@ class GmailPromptTests(unittest.TestCase):
         # cluster: 60. gmail is the first step-6 cluster whose members were
         # *advertised* without ever being registered, so it removes two names net
         # instead of one. The media collapse then took the count to 54,
-        # `documents` to 50 and `desktop` to 48.
+        # `documents` to 50, `desktop` to 48, and `input_control` to 42 by taking
+        # its seven member names out and putting one cluster name back.
         names = [n.strip() for n in agent._PROMPT_TOOL_NAMES.split(",")]
-        self.assertEqual(len(names), 48)
+        self.assertEqual(len(names), 42)
         self.assertIn("gmail", names)
         for old in RETIRED:
             self.assertNotIn(old, names, old)
