@@ -93,7 +93,7 @@ Counts are existing handler names that will become enum values.
 | `screen` | 6 | **mixed**: `read_only` except `screenshot_background` (`system_control`) and `save_screenshot` (`write`) |
 | `files` | 10 | **mixed** |
 | `web` | 11 | `read_only` mostly |
-| `info` | 3 | `read_only` |
+| `info` | ~~3~~ **5, as landed 2026-12-07 (§9.21)**: `weather`, `air_quality`, `news` as planned, plus `hardware_scan` and `recommend_models`, which step 7 deferred here by ruling | `read_only` |
 | `gmail` | 3 | ~~**mixed**~~ → **`read_only` for all three**, as landed 2026-12-05 (§9.14): the library behind the handlers holds only the `gmail.readonly` scope, so no act can write |
 | `telegram` | 7 | **mixed** |
 | `documents` | 5 | `write` |
@@ -3588,6 +3588,213 @@ vocabulary: a phrase none of them contains could still route differently, and th
 one this A/B can answer. §14 items 29, 32, 37, 43 and 50 remain
 the open reach questions, and this cluster adds item 59 to them.
 
+### 9.21 Step 8 landed: `info` (2026-12-07)
+
+**Five members, two of them handed over by ruling.** §8 sequences step 8 as "`info`, then `skills`
+last", and §14 item 64 deferred exactly two names to it: `hardware_scan` and `recommend_models` leave
+`security_lab`'s neighbourhood and arrive here as the acts `hardware` and `models`. The cluster is
+`weather`, `air_quality`, `news`, `hardware`, `models` — five read-only acts, `agent.py:7420`
+(`INFO_ACTIONS`), `agent.py:7443` (`INFO_ACTION_EFFECTS`), `agent.py:7458` (`info_tool`),
+`agent.py:7941` (`ToolSpec`). The third deferred name, the autocorrect word-list editor `whitelist`,
+does **not** come here: it writes a stored list rather than reading anything, so its home is `skills`
+in step 8b (§14 item 69 records the choice for confirmation).
+
+**The table shape is `desktop`'s minus two columns, for the opposite reason.** `desktop` needed a
+four-column table because two of its acts required a floor, and `security_lab` needed one because its
+handlers disagree about argument shape. `info` needs neither: `INFO_ACTIONS` is a 2-tuple
+`{action: (handler_name, takes_text)}` because no member has a minimum length and none needs a hint
+string. A blank `air_quality` input is not an error — the handler answers for the configured default
+city; a blank `news` input is not an error — it returns the top-five world list; a blank `weather`
+input passes through. Inventing a floor for those three would have been this step adding a validation
+the dispatcher does not enforce, which §14 item 56 exists to prevent.
+
+**Declarations fell, and my own premise about this cluster was wrong.** I recorded `info` as a pure
+addition (23 → 24, the `documents`/`images` pattern) and wrote the roadmap row before measuring. The
+AST census says **23 → 22**: `scratch/step8_ast_pair.py` reads `37c0316:agent.py` and finds `weather`
+**and** `news` declaring `ToolSpec`s, while `air_quality`, `hardware_scan` and `recommend_models` never
+did — two specs out, one cluster in. That makes it the first net reduction since `input_control` took
+three out, and the reason the roadmap row says 23 → 22 rather than the figure I predicted.
+
+**Effect classes are `read_only` for all five, and item 57's loosening recurs.** `info_tool` carries
+`effect_class="read_only"` and `action_effects=dict(INFO_ACTION_EFFECTS)`, every act mapping to
+`READ_ACTION`. `verification_adapter._actions_for` falls through TOOL_EVIDENCE → DOMAIN_ACTION_EVIDENCE
+→ `tool_is_read_only`, so before this cluster `hardware` and `models` were **invisible** to the verifier
+and an unadvertised name produced an empty evidence set. Declaring their effects hands them the generic
+read row, which is *more* claim-accepting than silence: the second instance of the mechanism §14 item 57
+opened for `security_lab`. No `DOMAIN_ACTION_EVIDENCE` row was added — all five acts read, so the
+generic row is the correct answer for each and a per-act table would only restate it.
+
+**The group gate is deliberately narrower than the cluster.** `SAFE_GROUP_TOOLS` goes 10 → 8 (`weather`,
+`air_quality`, `news` out, `info` in) and `GROUP_SAFE_ACTIONS` 4 → 5 rows, the new row being
+`"info": frozenset({"weather", "air_quality", "news"})` at `agent.py:257`. The two machine acts are
+excluded on purpose: `hardware_scan` and `recommend_models` never held an allowlist entry, and a group
+turn reading GPU, VRAM, RAM and CPU cores is not a permission a naming change gets to grant. Because
+`_group_call_allowed` resolves the alias first and a cluster absent from `GROUP_SAFE_ACTIONS` is allowed
+whole, naming `info` in the safe set *without* that row would have handed a group all five acts.
+
+**The native envelope keeps every constraint the dispatcher enforces.** `OBJECT_INPUT_TOOLS` 20 → 21
+(the invariant §9.20 landed: a spec with `action_effects` must be in the object-input set, or a native
+call reaches the string check and refuses a dict the schema just required). `tool_registry.ALIASES`
+97 → 102, all five rows `(info, <act>)`, `VALID_TOOLS` 135 → 136 — one name added, none removed, so all
+five retired spellings stay dispatchable and `native_tools.step_head` prints a retired spelling as
+`weather[weather](Kuala Lumpur)`. `agent._live_tool_func` resolution sites 13 → 14.
+
+**An undeclared advertised name costs more payload than a declared one.** The pre-collapse rows, from
+`docs/reports/tool-payload-2026-12-06-pre-info.json`: `air_quality` 288, `recommend_models` 265,
+`hardware_scan` 256 — the three that never had a spec — against `weather` 246 and `news` 249, the two
+that did. `native_tools.build_specs:119-123` and `_string_input_schema:71-77` put the same description
+string in **both** `function.description` and `parameters.properties.input.description` for a schemaless
+name, so a name with no spec pays for its prose twice while a spec pays once and buys an enum. It is the
+first time this step the census and the cost disagree in an exploitable way: five names arrived at
+1,304 chars between them, and the row that replaced them costs 656 (§14 item 67).
+
+**The prompt cost, measured on two deterministic pairs.** Payload first: **38 → 34 rows** and
+**17,886 → 17,238 chars (−648)** in `default` and `group_chat`, with `autonomous_loop` following exactly
+(**42 → 38** rows, **19,100 → 18,452**), five rows out carrying 1,304 against 656 in, and **zero**
+surviving rows changing text — `scratch/step8_difftar.py` proves the arithmetic closes in all three
+scenarios (17,886 − 1,304 + 656 = 17,238) and that the pre-side figures are §9.20's dirty figures, so the
+two clusters chain. Static prompt second, and it rose: the bare `hello` turn went **18,069 → 18,356
+(+287)** while its line count fell **142 → 138**, which is the 291-char cluster row less the four newline
+terminators the removed stub lines carried. The first A/B could not see the rest, because a neutral turn
+matches no intent and therefore prints no `RULES` text at all. `scratch/step8_prompt_ab2.py` adds the two
+turns the collapse also retargeted — `prompt_router.RULES["weather"]` and `["air_quality"]` now say
+`info[weather]` / `info[air_quality]`, following the `research`/`music` precedent already in that table —
+and they measure **17,914 → 18,198** and **17,913 → 18,197**, i.e. +284 each = the same +291 rows, less
+3 chars of shortened rule text, less 4 terminators. **Zero characters unexplained on all three surfaces**,
+which makes this the first cluster of the step whose rule prose got cheaper, and the only one whose prompt
+figure needed two probes to close.
+
+**The manual moved the opposite way, by four characters.** `skills/core_tools/SKILL.md` — the file the ratchet
+pins — went **42,268 → 42,264** (809 lines → 808) against the pinned **42,276**, so headroom rose from 8
+characters to **12**. The edit is three `weather`/`air_quality`/`news` stub lines becoming one shared
+`info[...]` line plus a second for the two machine acts, and `hardware_scan()`/`recommend_models` losing their
+standalone entries; `scratch/step8_manual_pair.py` measures both sides out of git objects and lists the **ten**
+suites that re-assert the pin, the widest re-pin of the step, which is why the manual edit is inside the cluster
+commit rather than a cleanup after it.
+
+**Gate state, and the character half of §4.1 is met for the first time.** §4.1 asks for "top-level
+declarations ≤ 20 and total tool chars down ≥ 50%", the measured target being ≤ 17,857 chars. The tree
+now reads **17,238**, so `default` and `group_chat` are **619 chars under** a line this step has chased
+since §9.3 called it unreachable by renaming; `autonomous_loop` is at 18,452, still 595 above. The two
+payload counts this step quotes are different metrics and are kept apart here on purpose: **34** is the dump's
+row count, **32** is the static catalog's name count (`_PROMPT_TOOL_NAMES`), and `scratch/step8_rows_vs_static.py`
+shows the gap exactly — `kali_task` and `kali_scope` are advertised as specs but withheld from the catalog by
+`prompt_catalog.SECURITY_TOOLS`, which is what the "leave Kali alone" ruling kept, and the autonomous turn's
+four extra legs (`finish`, `request_tool`, `scratchpad_read`, `scratchpad_write`) are the whole 34 → 38 step
+between scenarios. The declarations half moves the other way: 34 advertised rows remain, and all eleven `skills` names are
+advertised (`skill_manage`, `load_skill`, `clipboard_read`, `clipboard_write`, `watch_folder`,
+`stop_watching`, `watch_system_condition`, `post_to_social`, `send_maps_url`, `send_maps_list`,
+`whitelist` — 3,231 chars), so step 8b's best case is **34 − 11 + 1 = 24 rows**. §4.1's ≤ 20 is
+therefore not reachable inside step 8, which corrects the roadmap's §4 note that "the seven remaining
+clusters were [sequenced to reach it]" (§14 items 65 and 66).
+
+**Unit gate.** `tests/test_info_cluster.py` — 86 legs across 12 classes, 846 lines. It covers the act
+dispatch for all five, the alias rows, the group gate narrower-than-cluster rule, the object-envelope
+invariant, the retired-name reachability, the `VALID_TOOLS`/`ALIASES`/advertised censuses, and the
+description-not-instructions property for `hardware`/`models` evidence.
+
+**Live gate.** `tests/gui_info_cluster_smoke.py` with `RUN_LIVE_GUI_TESTS=1`: **58/58 checks passed, no
+live skips, 1 inherited**, `provider-side counters: llm_direct=0 autonomous=0 transport=0`, recorders
+restored True. The one inherited leg is worth the paragraph because the first version of it lied: the
+"does the answer name the place you asked for" leg sat *after* the stub recorders were re-installed, so
+it received `STUB WEATHER for 'Tokyo'`, matched the city, and passed without leaving the process. Moving
+it inside the live window made it report `INHERITED got='Weather for Shikinejima, Japan:'` — the same
+blind-channel failure mode §9.20's rule-reach probe documents, caught by reading the log rather than the
+summary line.
+
+**Sweep pair, one variable, one runner.** Both sides ran `scratch/sweep_full.py` (one subprocess per
+module, 600 s cap, the two `execute_python` hang-family modules excluded per §9.1), the baseline side in
+the `37c0316` worktree and the dirty side here, with `scratch/keep_awake.py` holding the machine awake.
+
+| | baseline | dirty |
+| --- | --- | --- |
+| discovered / ran | 130 / 128 | 131 / **129** |
+| total tests | 3,773 | **3,861** |
+| red modules | 4 | **4 (same four names)** |
+| named failures | 15 | **15 (same 15 names)** |
+| `NO_RESULT` | none | **none** |
+| sweep wall | 679 s | 665 s |
+
+The module sets differ by exactly `tests.test_info_cluster` (86 tests), and **only two shared modules
+changed size**: `test_loop_guard` 44 → 45 and `test_tool_aliases` 7 → 8 — 3,773 + 86 + 1 + 1 = 3,861,
+which is the whole delta and nothing else. No module's pass/fail status moved. The baseline total is
+step 7's dirty 3,771 plus the two legs `37c0316` added to `test_tool_registry`, which independently
+confirms the worktree is at `37c0316` and not somewhere older, and it is why the control tree for this
+cluster is `37c0316` rather than `bf77f78`: the two extra legs are not this cluster's work.
+
+**The 15 reds are identical by test name, not by count.** Each red module was re-run solo in each tree
+(`scratch/step8_red_base_<module>.txt`, `scratch/step8_red_dirty_<module>.txt`, driven by
+`scratch/step8_red_pair.py` sequentially because the four families contend), and the `FAIL:`/`ERROR:`
+lines extracted and diffed. `test_autonomous_task_integration`: `test_real_python_creates_docx_and_host_inspects_its_contents`.
+`test_stop_signal`: `test_cancelled_python_does_not_count_as_a_failed_run`,
+`test_stop_terminates_a_running_python_process`. `test_verification_adapter`:
+`test_extensionless_python_path_receives_a_matching_receipt`,
+`test_f_string_python_path_receives_a_matching_receipt`,
+`test_joined_python_path_receives_a_matching_receipt`,
+`test_malformed_or_forged_python_receipts_are_rejected`,
+`test_python_file_creation_supports_create_and_save_claims`,
+`test_python_file_deletion_supports_delete_claim`,
+`test_python_file_edit_supports_edit_claim_with_matching_receipt`,
+`test_python_receipt_binds_explicit_file_targets`,
+`test_python_stdout_cannot_replay_a_prior_mutation_receipt`,
+`test_python_without_a_file_change_does_not_support_edit_claim`. `test_verification_turn`:
+`test_python_docx_edit_claim_is_accepted_with_receipt`,
+`test_python_file_edit_claim_is_accepted_with_receipt`. Every one of the fifteen names an
+`execute_python` leg, and the two trees produce the same set with no base-only and no dirty-only entry.
+Six of the fifteen print one of this machine's two sandbox refusal lines — 2× "Python sandbox setup
+exceeded its time limit", 4× "The existing Python sandbox profile has no ACL state; refusing to reuse
+it." — and the other nine fail on the assertion that refusal drives (`'before' != 'after'`,
+`False is not true`, `1 != 0`, and one `JSONDecodeError` on an empty receipt). These are the same four red
+modules §9.20 recorded; the extraction itself needed a fix, because `^(?:FAIL|ERROR): (\S+)` also matched
+the application's own log lines `ERROR: access denied` and counted 17.
+
+**Repoint fan-out, counted off the diff rather than off my notes — and it has two species.** Over
+`git diff -U0 37c0316 -- tests/ prompt_router.py`, **eighteen sibling suites** move: **+227 / −97**
+lines, of which 19 added lines are `*_AFTER`/`*_NOW` module constants and 159 are assertions. Thirteen of
+the eighteen are the pin species every previous cluster produced (counts: declarations 23 → 22, aliases
+97 → 102, static-prompt names 36 → 32, dump rows 38 → 34, `VALID_TOOLS` 135 → 136, `SAFE_GROUP_TOOLS`
+10 → 8). The other **five are a
+species the step had not seen**, and the reason it is new: those suites used `weather` as their
+**exemplar of a tool that is not a cluster**, and the collapse made that exemplar false —
+`test_step_line.py` (3 legs), `test_loop_guard.py` (2), `test_prompt_router.py` (1),
+`test_request_tool.py` (1), `test_tool_aliases.py` (1). Eight legs, all red on the first sweep of the
+committed tree, and none of them a defect in the cluster. Each was repointed to `capability_health`,
+which §8 keeps standalone so step 8b cannot re-break it, except where the retired name is the *subject*
+of the leg — `test_tool_aliases.test_a_collapsed_read_name_is_now_an_alias` and
+`test_loop_guard.test_two_retired_names_of_one_cluster_stay_distinct` now assert the collapse directly.
+`test_no_suite_anywhere_pins_a_pre_X_count` cannot see this second species at all: it greps for numbers,
+and a stale exemplar is a name (§14 item 68). **No test was deleted or weakened, with a denominator:**
+the thirteen pinned siblings hold **1,188 methods before and 1,188 after**, with class counts unchanged
+per file, and the eighteen together hold **1,314 → 1,316** — `scratch/step8_method_census2.py`, counting
+methods and classes out of `git show 37c0316:<f>` and `git show HEAD:<f>` for every file
+`git diff --name-only 37c0316 HEAD -- tests/` lists. The probe needed that fix: the first version compared
+the working tree against `HEAD`, so once the retarget commits landed it found no test files and printed
+"**0 → 0**" over a real 1,188 — a denominator that silently empties when the diff it measures gets
+committed. Nothing lost a method or a class, and the only new files are `tests/test_info_cluster.py`
+(86 legs, 12 classes) and `tests/gui_info_cluster_smoke.py` (zero `def test_` — a script-style live smoke).
+The sweep total moved 3,773 → 3,861 by addition only: 86 new cluster legs, 2 new guard legs, 2 from
+`37c0316`.
+
+**Deliberately not changed.** No handler body: `get_weather`, `get_air_quality`, `get_news`,
+`get_hardware_info`, `recommend_models_for_budget` stay where they are and are resolved by name at call
+time. `capability_health`, `execute_python`, `run_command`, `sprite_control`, `screen_copilot`,
+`delegate_to_qoder` stay standalone where §5/§F require it. `whitelist` keeps its own declaration until
+step 8b. `MAX_BATCH_ACTIONS`, the flat `TOOL_EVIDENCE` rows the cluster borrows by identity, and the eval
+fixtures' sizes, which §14 item 19 still owns.
+
+**Not verified.** Whether the model now prefers `info[weather]` to the retired `weather` is unmeasured —
+the §3.2 selection eval still needs approval for paid calls. And the live weather legs cannot prove the
+right **place** was answered: `get_weather("Tokyo")` returns `Weather for Shikinejima, Japan:` and
+`get_weather("Osaka")` returned `Mei Tian, Japan`, with `wttr.in` read timeouts intermittently on the
+same path. That is upstream of this cluster and inherited by it — the legs prove the dispatcher reaches
+the handler with the caller's string, not that the handler honours it (§14 item 71).
+
+**Docs corrected in this change.** Roadmap §4 cluster table: the `info` row's landing date
+(2026-12-06 → 2026-12-07). Roadmap §4 item 3's declaration chain gains `security_lab` 22 → 23 and
+`info` 23 → 22 with the two-had-specs reason. Roadmap §4.1's gate bullet gains the crossed char figure,
+the 595-char autonomous overshoot and the 24-row floor. Spec §4 table `| info | 3 |` → `| info | 5 |`.
+Spec §14 item 63 annotated closed by `37c0316`.
+
 ## 12. Out of scope, restated
 
 Phase 2 retrieval exposure, Phase 3 `brief`/`tier` budgeting, Phase 4 outcome/undo (except keeping the
@@ -4383,6 +4590,9 @@ commit or push without a new explicit ask.
     nothing caught it. **Ruling owed:** delete the duplicate in a housekeeping commit (it changes no `in` test but
     moves every element-count-derived figure by one), or leave it and require every doc to name its metric.
     Recommendation: fix it *outside* a cluster commit, so a cluster's own census stays a clean one-variable diff.
+    **Closed 2026-12-06 by `37c0316`**, the housekeeping commit this item asked for: the literal now spells no name
+    twice, and `tests/test_tool_registry.py` gained `test_the_literal_spells_no_name_twice` and
+    `test_element_count_matches_the_built_set` so a re-added duplicate is red rather than a one-off counter gap.
 
 40. **A retired name can be pinned by a test that never mentions a count, so the literal grep cannot find them** —
     opened by §9.18, 2026-12-06. Six modules outside the cluster suites went red on first run
@@ -4690,6 +4900,10 @@ commit or push without a new explicit ask.
     before step 8:** deduplicate `VALID_TOOLS` as its own commit (and re-point the len-vs-AST pins), or let
     step 8's collapse fix it as a side effect and restate item 39. Recommendation: its own commit, because the
     dedup changes two frozen counters and that should not hide inside a cluster rename.
+    **Closed 2026-12-06 by `37c0316`, which took the recommendation** — its own commit, before `info` landed. The
+    three-roles-one-string collision this item predicted still arrives with step 8b: `whitelist` becomes an alias
+    target and a retired member while holding the single spelling the dedup left behind, so the pins that counted
+    135 before and 136 after (§9.21) will move again when it collapses.
 
 64. **§4's member census for this step was wrong by more than half, and the corrections had to be written
     back into three places** — opened by §9.20, 2026-12-06, the census-gate case of item 38 arriving on a
@@ -4703,6 +4917,70 @@ commit or push without a new explicit ask.
     per-cluster section should end with a short "docs corrected" list, which §9.20 now does, so a reader can
     grep for the correction set instead of trusting that it happened.
 
+65. **The char half of §4.1 is met, and nothing in the gate says which scenario it is measured on** — opened by
+    §9.21, 2026-12-07. `default` and `group_chat` now read **17,238** against §4.1's "≤ 17,857 chars (50% of
+    35,715)": **619 under**. `autonomous_loop` reads **18,452**: **595 over**. One tree, one commit, both verdicts,
+    and §4.1's sentence ("top-level declarations ≤ 20 and total tool chars down ≥ 50%") names no scenario.
+    **Ruling owed:** is the ≥50% gate a claim about the default turn, about every scenario, or about the autonomous
+    turn — the surface the collapse was always meant to protect? The second half of this item is that the anchor is
+    unproven: §4.1 derives 17,857 from **35,715**, and §2's baseline table cites
+    `docs/reports/tool-payload-2026-12-01.json` for "118 specs / 35,715 chars" on the *default* row — but that dump
+    carries default **114 / 35,048** and autonomous **118 / 36,262**, so the row took its count from the autonomous
+    scenario and its char figure from neither, while §15 names 35,048 as the provenance. Halving the recorded
+    baseline gives **≤ 17,524**: the tree is **286 under** that and `autonomous_loop` is **928 over**. Both
+    conclusions survive either anchor; what does not survive is quoting 17,857 as "50% of the measured baseline"
+    when the measured baseline is another number. The fix belongs in §2's table and §4.1's anchor, not in a cluster.
+
+66. **§4.1's ≤ 20 declarations cannot be reached inside step 8, and the roadmap has been sequencing clusters
+    toward it** — 34 dump rows remain after `info`. `skills` is the last cluster §8 names; its eleven members are
+    all advertised and **none holds a `ToolSpec`** — `scratch/step8_schemaless.py` finds 13 of the 34 rows with no
+    spec, 3,746 chars, and eleven of those thirteen are the `skills` names at 3,231 chars — so its best case is
+    **34 − 11 + 1 = 24** rows, and `skills` will also *add* a `ToolSpec` site (22 → 23). **Ruling owed:** restate
+    the step-8 exit as ≤ 24 and move ≤ 20 into §14 item 12's schema pass — the only place further rows can come
+    from, since renames cannot reduce a count below one row per domain — or keep 20 and name a further collapse
+    that gets there.
+
+67. **An advertised name with no `ToolSpec` costs more payload than the same name with one** — the pre-collapse
+    rows: `air_quality` 288, `recommend_models` 265, `hardware_scan` 256 (no spec) against `weather` 246 and
+    `news` 249 (spec) (§9.21). Mechanism: `native_tools.build_specs:119-123` and `_string_input_schema:71-77` put
+    the same description string in **both** `function.description` and `parameters.properties.input.description`,
+    so a schemaless name pays for its prose twice and buys no enum. **Proposal owed:** either spec the thirteen
+    remaining specless rows before their clusters land, or stop duplicating the string for a schemaless name — the
+    second is the smaller change, applies to every future cluster at once, and needs no collapse first. What this
+    item still cannot state is the per-row saving, because the dump stores only `{name, chars}`; measuring it needs
+    `build_specs` run against a name with and without the duplicate, which is an `agent`-importing probe.
+
+68. **The pin scanner cannot see the species of stale assertion this cluster actually produced** —
+    `test_no_suite_anywhere_pins_a_pre_X_count` greps numeric literals, and the eight legs that went red after
+    `info` named no number at all: they used `weather` as their exemplar of *a tool that is not a cluster*, and the
+    collapse made that exemplar false (§9.21's fan-out). **Proposal owed:** a carrier rule — no suite may use a
+    collapsible name as its not-a-cluster control; use a name §8/§F keep standalone, `capability_health` — and
+    optionally a leg asserting each exemplar's control name is in that standalone set, so `skills` cannot re-break
+    five suites silently. Recommendation: the rule now, the leg only if step 8b repeats the pattern.
+
+69. **`whitelist`'s home is `skills`, which the deferral ruling did not decide** — §9.20's ruling deferred
+    `whitelist`, `hardware_scan` and `recommend_models` to "step 8" without naming a cluster. The two machine-read
+    names arrived in `info` as `hardware`/`models`; the autocorrect word-list editor **writes** a stored list, so
+    putting it in a `read_only` cluster would have forced either a false `effect_class` or a mixed cluster whose
+    declared class is its worst act — the `media`/`documents` tradeoff, declined here. **Confirm or redirect before
+    step 8b commits:** `skills` (what §4's table and the eleven-name census assume) versus keeping it standalone.
+
+70. **Item 62's six legs moved a fifth time and none of the six names moved with them** — all six now assert
+    **32**: `test_desktop_cluster.py:700`, `test_documents_cluster.py:840`, `test_input_control_cluster.py:1087`
+    and `test_media_cluster.py:736` through a `STATIC_AFTER`/`ADVERTISED_AFTER` constant, `test_gmail_cluster.py:645`
+    and `test_telegram_cluster.py:716` with the literal hard-coded and the whole chain written into the comment
+    (62 → 60 → 54 → 50 → 48 → 42 → 39 → 36 → 32). The names still read `forty_eight`, `fifty`, `fifty`, `forty_two`,
+    `fifty`, `lists_fifty`. Item 62's recommendation (rename to `advertises_the_advertised_names`) is unchanged and
+    now cheaper to take: every number those six names assert is already wrong.
+
+71. **A live weather leg proves the dispatcher reached the handler, not that the handler honoured the place** —
+    `get_weather("Tokyo")` returned `Weather for Shikinejima, Japan:` and `get_weather("Osaka")` returned
+    `Mei Tian, Japan`, with `wttr.in` read timeouts intermittently on the same path (§9.21's "Not verified"). The
+    smoke's location leg passes on any reply that names *a* place, so it is a channel that cannot see this failure —
+    the same shape as §9.21's relocated leg, which was caught and moved inside the live window before it could be
+    quoted as a pass. **Ruling owed:** fix upstream in `get_weather`'s place resolution (or its default-weather
+    fallback), or point the leg at a fixture so the eval stops inheriting an upstream geography bug. Either way the
+    live gate's 58/58 should be read as "the cluster routes", not "weather works".
 
 ## 15. Where this step's evidence lives
 
@@ -5201,3 +5479,40 @@ earlier iterations kept as `step7_smoke4/5/6.log`). Baseline comparison tree: th
 `C:/Users/USER/AgentBot-step7base` at `fc45feb`, removed once this pair is name-clean. Scratch is gitignored
 and dies with the checkout; **§9.20, §14 items 56-64, the two user rulings and this paragraph are the durable
 record.**
+
+**Step 8's evidence adds:** the payload pair `docs/reports/tool-payload-2026-12-06-pre-info.json`
+(**38 / 17,886**; autonomous 42 / 19,100) and `docs/reports/tool-payload-2026-12-06-post-info.json`
+(**34 / 17,238**; autonomous 38 / 18,452), both stamped `commit: 37c0316` per §9.20's convention, and
+`docs/reports/tool-payload-2026-12-06.json` is byte-identical to the post side here and to the pre side in the
+baseline worktree (`scratch/step8_report_hash.py`) — which is why no third dump was taken: a dump needs an
+`agent` import, and the two files already carry both states. Row arithmetic: `scratch/step8_difftar.py`
+(−1,304 out / +656 in, zero shared rows changing size, all three scenarios) after the cluster-time
+`scratch/step8_row_diff.py`. Census: `scratch/step8_ast_pair.py 37c0316 HEAD` reads `agent.py` and
+`tool_registry.py` out of git objects rather than importing them, which is what made 23 → 22 provable while a
+sweep owned the tree — and its `aliases -> info []` line is a probe artifact (`_eval` folds a tuple to a list, so
+the domain filter never matched) rather than an empty table; the five rows are `tool_registry.py:212-216`.
+Two metrics kept apart: `scratch/step8_rows_vs_static.py` (34 dump rows vs 32 static names, the gap being
+`kali_task`/`kali_scope` behind `prompt_catalog.SECURITY_TOOLS`) and `scratch/step8_schemaless.py` (13 specless
+advertised rows, 3,746 chars, eleven of them the `skills` names at 3,231 — §14 items 66 and 67). Prompt A/B:
+`scratch/step8_prompt_ab.py` (bare `hello`, 18,069 → 18,356; `step8_base_prompt.txt`, `step8_dirty_prompt.txt`,
+`step8_ab_dirty.log`) and `scratch/step8_prompt_ab2.py` (the two rule-bearing turns, `step8_ab2_{base,dirty}.txt`
+and `.prompts`). Manual: `scratch/step8_manual_pair.py` (42,268 → 42,264 against the 42,276 pin, ten pinning
+suites) after `scratch/step8_manual_len.py`. Sweep pair, one runner both sides: `scratch/step8_sweep_base.log`
+(**130 discovered / 128 run / 3,773 tests / 4 red / 0 no-result / 678.7 s**) and
+`scratch/step8_sweep_dirty2.log` (**131 / 129 / 3,861 / 4 red / 0 no-result / 665.4 s**);
+`scratch/step8_sweep_dirty.log` is the same 129-module sweep taken before the exemplar repairs, at **9 red /
+3,859 tests**, which is the sweep that found the eight legs §9.21 names. Both wall figures are the sum of
+per-module seconds, re-derived by `scratch/step8_sweep_totals.py` rather than read off a summary line, with
+`scratch/keep_awake.py` holding the machine awake (`step8_awake_dirty*.log`). Name-by-name:
+`scratch/step8_red_pair.py` driving the eight solo runs into `scratch/step8_red_{base,dirty}_<module>.txt`,
+summarised in `scratch/step8_red_pair.log` — **15 identical names**, and the header figures in that log (17) are
+the over-count §9.21 records, because its first regex matched application `ERROR:` lines. Deletion check:
+`scratch/step8_method_census2.py` (13 pin siblings 1,188 → 1,188, all eighteen 1,314 → 1,316, nothing lost),
+which supersedes `scratch/step8_method_census.py` for the reason §9.21 gives. Gate sources:
+`tests/test_info_cluster.py` (86 legs, twelve classes, 846 lines; `scratch/step8_info_run{1,2}.log` are its red
+midpoints, `step8_info_run3.log` and `scratch/step8_suite_test_info_cluster.log` the OK) and
+`tests/gui_info_cluster_smoke.py` (58/58 plus one inherited note, `scratch/step8_smoke{1..5}.log`, the passing run
+`step8_smoke5.log`). Repoint repairs: `scratch/step8_fix_{loop_guard,step_line,prompt_router,request_tool,tool_aliases}.log`.
+Baseline comparison tree: the detached worktree `C:/Users/USER/AgentBot-step8-baseline` at `37c0316`, removed once
+this pair is name-clean. Scratch is gitignored and dies with the checkout; **§9.21, §14 items 65-71, the two
+names `hardware`/`models` that step 7 handed over, and this paragraph are the durable record.**
