@@ -104,9 +104,10 @@ SAMPLE = {
 # Measured against HEAD by `scratch/img_census.py`, which parses the literals rather
 # than trusting a carried figure. `agent.py` carries 21 ToolSpec call sites and none
 # of the four members is one of them, so the collapse removes zero and adds one.
-# The `VALID_TOOLS` set has 133 distinct names from 134 literal elements because
-# agent.py:5576 spells `"whitelist"` twice (spec §14 item 39); these figures are the
-# distinct-count metric.
+# The `BEFORE`/`AFTER` pair is the tree as it stood for this cluster: 133 distinct
+# names from 134 literal elements, because `agent.py` spelled `"whitelist"` twice
+# (spec §14 item 39). That duplicate is now removed, so the live set has 135 distinct
+# names from 135 literal elements and `VALID_TOOLS_NOW` below is both figures at once.
 VALID_TOOLS_BEFORE = 133
 VALID_TOOLS_AFTER = 134
 ALIASES_BEFORE = 89

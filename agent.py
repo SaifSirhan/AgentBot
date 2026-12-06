@@ -5573,7 +5573,7 @@ VALID_TOOLS = {
     "telegram_user_send", "telegram_user_delete", "telegram_user_edit", "send_image_telegram",
     "find_files", "move_files",
     "patch_file", "list_symbols", "repo_map",
-    "whitelist", "send_maps_list",    "whitelist", "deep_research", "hardware_scan", "recommend_models",
+    "whitelist", "send_maps_list", "deep_research", "hardware_scan", "recommend_models",
     "crawl_site", "map_site", "web_fetch", "run_recipe", "crawl_managed",
     "scan_file", "scan_process", "quarantine_file", "list_quarantine",
     "generate_image", "describe_image", "reply_with_gif", "send_gif",

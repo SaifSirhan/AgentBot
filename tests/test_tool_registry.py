@@ -914,5 +914,39 @@ class PromptCatalogIntegrationTests(unittest.TestCase):
         self.assertIn("use memory[search] and cite the retrieved source", prompt)
 
 
+class ValidToolsLiteralTests(unittest.TestCase):
+    # `VALID_TOOLS` is a set, so a spelling repeated inside the literal is silent at
+    # runtime and only visible as a gap between the literal's element count and the
+    # built set's length. The `security_lab` census found `whitelist` written twice
+    # (spec §14 item 39); this leg is what stops that returning unnoticed.
+    @classmethod
+    def setUpClass(cls):
+        import ast
+        from pathlib import Path
+
+        tree = ast.parse((Path(__file__).resolve().parent.parent / "agent.py")
+                         .read_text(encoding="utf-8"))
+        cls.elements = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign) and any(
+                    isinstance(t, ast.Name) and t.id == "VALID_TOOLS"
+                    for t in node.targets):
+                cls.elements = [e.value for e in node.value.elts
+                                if isinstance(e, ast.Constant)]
+                break
+        if not cls.elements:
+            raise AssertionError("no VALID_TOOLS literal found in agent.py")
+
+    def test_the_literal_spells_no_name_twice(self):
+        dupes = sorted({n for n in self.elements if self.elements.count(n) > 1})
+        self.assertEqual([], dupes,
+                         f"VALID_TOOLS spells {dupes} more than once")
+
+    def test_element_count_matches_the_built_set(self):
+        import agent
+
+        self.assertEqual(len(self.elements), len(agent.VALID_TOOLS))
+
+
 if __name__ == "__main__":
     unittest.main()
