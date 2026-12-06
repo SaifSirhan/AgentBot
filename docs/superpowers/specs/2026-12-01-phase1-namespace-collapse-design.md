@@ -22,7 +22,10 @@ duplicated across siblings.
 - No retrieval-based exposure (Phase 2).
 - No typed per-action parameter schemas beyond `action` + one `input` carrier (Phase 5.3).
 - No new tools, no new pages/windows/splitters, no Focus Mode, no `/task` or `/autonomous` change.
-- No change to the Kali scope/approval wrapper underneath `security_lab`.
+- No change to the Kali scope/approval wrapper underneath `security_lab`. — **re-reading this on 2026-12-06,
+  the row was ambiguous about membership and the user ruled it: "leave Kali alone."** `kali_task` and
+  `kali_scope` are not `security_lab` acts at all (§9.20), so the wrapper is not "underneath" the cluster; it
+  sits behind two separate declarations that keep their own routing and timeouts.
 - No handler bodies moved. Collapsed tools are thin dispatchers over existing handlers.
 - No commit or push without explicit user authorization.
 
@@ -98,7 +101,7 @@ Counts are existing handler names that will become enum values.
 | `memory` | 5 | `write` |
 | `media` | 7 | ~~`system_control`~~ → **`system_control` for six acts, `write` for `musicapp`**, as landed 2026-12-06 (§9.15): the declared class is the cluster's worst act, so the row's `system_control` survives; only `musicapp` differs, and it already declared `write` at `bb40d84` (`agent.py:7633`) |
 | `images` | 4 | **mixed** |
-| `security_lab` | 9 | `system_control`, wrapper unchanged |
+| `security_lab` | ~~9~~ **4, as landed 2026-12-06 (§9.20)**: `scan_file`, `scan_process`, `quarantine_file`, `list_quarantine` — `kali_task`/`kali_scope` stay standalone by ruling and `hardware_scan`/`recommend_models`/`whitelist` defer to step 8 | `system_control`, wrapper unchanged |
 | `skills` | 14 | mixed; several stay standalone |
 
 The `gmail` + `telegram` merge into one `messaging` tool is **not** in this plan: the 20-tool gate is
@@ -404,14 +407,17 @@ prompts, skill docs, and stored macros rather than live config.
 6. `web` (+`read_and_summarize`), `tasks`, `memory`, `telegram`, `gmail`, `media`, `documents`,
    `desktop`, `input_control`, `images`. **`web` landed 2026-12-03 (§9.10), `tasks` the same day (§9.11),
    `memory` and `telegram` on 2026-12-04 (§9.12, §9.13), `gmail` on 2026-12-05 (§9.14), and `media`,
-   `documents`, `desktop`, `input_control` on 2026-12-06 (§9.15, §9.16, §9.17, §9.18)** — nine of the ten
-   down, one to go: `images`. (This tally line was corrected on 2026-12-06 with the eighth
+   `documents`, `desktop`, `input_control` on 2026-12-06 (§9.15, §9.16, §9.17, §9.18)** — ~~nine of the ten
+   down, one to go: `images`~~ **restated 2026-12-06: `images` landed the same day (§9.19), so step 6 is
+   complete, ten of ten, and step 7 has since landed (§9.20).** (This tally line was corrected on 2026-12-06 with the eighth
    cluster and had lagged by two: it still read "five down, five to go" after `media` and `documents` landed,
    because each of those clusters' own sections recorded the progress without restating this bullet. §14 item
    38's census-gate proposal is meant to catch exactly this class of stale count. The same bullet was stale
-   again by one the following day for `input_control`, which is the point of item 38.)
-7. **`security_lab`** — collapse the declaration only; the scope check and two-tier approval
-   underneath stay byte-identical.
+   again by one the following day for `input_control`, which is the point of item 38. It went stale a third
+   time within the same day — `images` closed step 6 while this line still said "one to go", and §9.20 is
+   where the correction lives, which is the outcome item 38 predicted rather than a new failure mode.)
+7. **`security_lab`** — **landed 2026-12-06 (§9.20)** with **4** members, not §4's original 9: the collapse is
+   declaration-only and the scope check and two-tier approval underneath stay byte-identical.
 8. `info`, then `skills` last, with `capability_health`, `execute_python`, `run_command`,
    `sprite_control`, `screen_copilot`, `delegate_to_qoder` kept standalone where §5/§F require it.
 9. Re-run §3.1 payload dump and §3.2 eval suite; update docs in the same change as step 8.
@@ -3352,6 +3358,236 @@ record for other clusters, with one twist unique to this one: five GIF words (`g
 stated in the code comment (`prompt_catalog.py:196-200`) rather than slipped in, and **§14 item 50** asks whether it
 should have been made inside a rename commit.
 
+### 9.20 Step 7 landed: `security_lab` (2026-12-06)
+
+**Two rulings cut this step in half before it started, and the measurements show the cut rather than
+the prose.** The roadmap row (`docs/AGENTBOT_CAPABILITY_ROADMAP.md:164`) listed **nine** members. The
+user ruled *"leave Kali alone"* — `kali_task` and `kali_scope` keep their own declarations, their
+hidden-unless-security-turn routing, their own timeouts and their approval path — and *"defer to step
+8"* for the autocorrect editor `whitelist`, `hardware_scan` and `recommend_models`. What collapsed is
+therefore the four scan/quarantine acts only: `scan`, `process`, `quarantine`, `quarantine_list`, from
+`scan_file`, `scan_process`, `quarantine_file`, `list_quarantine`. The Kali ruling is proven rather than
+promised: in the rule-reach A/B (`scratch/step7_rule_reach.py`, run byte-identically from both trees),
+`kali_scope,kali_task` appear in the routed tool set on **exactly the two security-intent lines in the
+baseline and in this tree**, and on no other line in either. §11's non-goal at `:25` ("No change to the
+Kali scope/approval wrapper") is satisfied by non-participation, which is a stronger form of satisfied
+than a wrapper that was edited and re-tested.
+
+**Fifth pure-addition cluster of the step, after `gmail`, `documents`, `desktop` and `images`.** None of
+the four members ever had a `ToolSpec` — they were `VALID_TOOLS` entries, catalog rows, and four `elif`
+arms in `_execute_tool_impl` — so the declaration census rises **22 → 23** and trades nothing away. The
+four retired spellings became `tool_registry.ALIASES` rows (**93 → 97**, `tool_registry.py:200-203`), and
+`VALID_TOOLS` moves **134 → 135** by `len()` (the metric every cluster pin asserts) while the AST element
+count reads **135 → 136**, because `agent.py:5576` still lists `"whitelist"` twice — §14 item 39, whose
+line reference survives unchanged. `audit_tools.SPECIAL_TARGETS` drops from **10 to 6** rows: the four
+`security_tools.*` targets were the only entries in that table whose implementation lived in another
+module, and a name that reaches a cluster must not be listed there or the audit stops seeing the cluster.
+
+**The only cluster so far whose handlers never lived in `agent.py`.** All four are attributes of
+`security_tools` (`security_tools.py:79`, `:170`, `:231`, `:248`), which breaks the resolution idiom the
+thirteen cluster handlers in this file otherwise use: `_live_tool_func(globals()[handler_name])`, measured at
+**13** sites (`agent.py:4367` through `:7353`), searches *this* module's globals — and here it would find
+nothing, or worse, silently hand back the import-time function the spec captured. So `security_lab_tool`
+(`agent.py:7390`) reads the handler off `security_tools` at call time instead. This is also why the four old
+dispatcher arms already called `security_tools.scan_file(inp)`: the handlers were never here. The
+consequence a reader has to hold: there is **no** `agent.scan_file` attribute (grep finds the string only in
+`VALID_TOOLS` at `:5578`, in the action table at `:7369` and in comments), so patching a function named
+`scan_file` onto the `agent` module does not answer a `security_lab` call.
+
+**The table shape is `desktop`'s, not `images`', for one concrete reason.** `SECURITY_LAB_ACTIONS`
+(`agent.py:7357`) carries `(handler name, takes the input, minimum length, hint)` because
+`list_quarantine()` takes **no** argument; the three-arity form would hand it the envelope text and raise
+`TypeError` inside the turn. The three floors of **1** are not new numbers — `scan_file` already answered
+"ERROR: no path given", `scan_process` "ERROR: give a process name or PID", `quarantine_file` fell
+through to "ERROR: not a file:" — so the cluster refuses a blank before any handler runs, which changes
+the sentence a model reads and nothing else. Same ruling `images` and `desktop` kept (§9.19, §9.17).
+
+**Effect classes, and the third time the classifier itself converts unverifiable claims into supported
+ones.** `SECURITY_LAB_ACTION_EFFECTS` (`agent.py:7375`) declares `scan`/`process`/`quarantine_list`
+`read_only` and `quarantine` `write`; the `ToolSpec` (`agent.py:8221`) is `write`, the cluster's worst
+act. `verification_adapter.DOMAIN_ACTION_EVIDENCE` gains **one** row,
+`("security_lab", "quarantine"): TOOL_EVIDENCE["quarantine_file"]` (`verification_adapter.py:355`),
+carried by identity from the flat table at `:224` and asserted with `assertIs` rather than a restated
+verb set. The three reads have **no** row and fall through to the generic `read`, exactly as
+`files[read]` and `desktop[list]` do. Read statically against the baseline, that is a real loosening and
+not a no-op: `verification_adapter._actions_for` looks in `TOOL_EVIDENCE` (no `scan_file` row), then
+`DOMAIN_ACTION_EVIDENCE` (no row for a flat tool), then `tool_is_read_only` — and at `fc45feb` none of
+`scan_file`/`scan_process`/`list_quarantine` was in `LEGACY_READ_ONLY_TOOLS` (`:81`) or had a spec, so
+the function returned `frozenset()`: a claim built on a scan was **unverifiable**, not verified. §14 item
+57 opens what it now takes to say "I scanned it". `timeout=45` (`agent.py:8250`) is the sibling default,
+chosen because `scan_process` sweeps `net_connections(kind="inet")` for up to five matched processes, and
+it is advertised rather than enforced — §14 item 51 now covers nine clusters.
+
+**The group gate was deliberately *not* written, and the refusal text differs from `images`' for that
+reason.** `security_lab` joins neither `SAFE_GROUP_TOOLS` (`agent.py:225`) nor `GROUP_SAFE_ACTIONS`
+(`:242`) — measured live: the allowlist still holds **10** names and the act table **4** rows, so §14 item
+47's six group-safe-whole names are unchanged. A cluster absent from the allowlist is refused **whole**,
+which is exactly what the four flat names were in a group turn, so parity needed no code. The visible
+consequence is the string: a wholly-refused cluster names only the tool
+(`ERROR: Tool 'security_lab' is disabled in group chats.`), whereas a partly-safe cluster such as `images`
+names the act (`images[describe]`). That difference was read out of the dispatcher rather than assumed,
+via `scratch/step7_strings.py`, because the first draft of the suite asserted the `images` form and was
+wrong.
+
+**The native path is where step 6 shipped a defect, so step 7 closed the class instead of re-testing the
+instance.** `security_lab` joins `OBJECT_INPUT_TOOLS` (`agent.py:8340`), and `native_tools` now has a
+cross-cluster invariant — `test_every_cluster_that_takes_an_action_takes_an_envelope` asserts every spec
+with `action_effects` is in that tuple, which fails on the next cluster that forgets it. `images` got the
+legs it never had (membership, a behavioural round-trip through `actions_from_tool_calls` into the
+handler, and a counterfactual with the row removed proving the act is dropped and the dispatcher refuses
+on `required: ["action"]`). §14 item 56 records what the invariant still cannot see.
+
+**The prompt cost, measured on one deterministic pair.** Payload rows: the four retired rows leave
+carrying **1,163** chars and `security_lab` arrives at **766**, so **41 → 38 rows** and **18,283 → 17,886
+chars (−397)** with **zero** shared rows changing text; the arithmetic closes (18,283 − 1,163 + 766 =
+17,886) and the same −397 lands in `group_chat` (41 → 38, identical to default in both trees) and in
+`autonomous_loop` (**45 → 42** rows / **19,497 → 19,100** chars). Both dumps are saved durably as
+`docs/reports/tool-payload-2026-12-06-pre-security_lab.json` (stamped `fc45feb`) and
+`…-post-security_lab.json` (this tree), and `scratch/step7_payload_diff.py` is the differ. **The static
+catalog moved the other way, and the sign is the finding**: the bare plan prompt went **17,563 → 18,069**
+characters (**+506**) while its line count fell **145 → 142** (**−3**), measured by
+`scratch/step7_prompt_ab.py` run byte-identically in both trees (baseline `C:\Users\USER\AgentBot-step7base`
+at `fc45feb`, reading **17,563** — the exact figure §9.19 recorded as its own dirty side, so the two
+clusters' numbers chain) and dumped to `C:/Users/USER/AppData/Local/Temp/kestrel_probe/step7_bare_base.txt`
+/ `step7_bare_dirty.txt`. `scratch/step7_catalog_parse.py` then accounts the whole delta from those files:
+the four retired rows cost **57 + 42 + 56 + 34 = 189** chars, `security_lab` arrives at **698**, and with the
+three line terminators the block gives back the arithmetic closes at **+506 with +0 unexplained** — and
+`scratch/step7_no_second_mech.py` proves there is no second mechanism: with the five touched rows deleted from
+both dumps, the remainders are **141 lines / 17,371 chars each** and differ on exactly **one** line,
+`CURRENT DATE AND TIME: … 05:58 PM` against `… 05:57 PM`, the same clock-minute artefact §14 item 52
+documents. The prompt grew
+while the native payload shrank because the two artifacts price prose differently: `DESCRIPTIONS` prints one
+six-sentence cluster paragraph where the flat names each had a clause, and the OpenAI-style schema the payload
+dump measures carries a short `description` per tool. The baseline's 17,563 is also the number §14 item 52
+says is not durable — `scratch/step7_store_digests.py` taken before the probe reads `conversation.json` 131 B,
+`task_ledger.json` 982 B, `mood.json` 40 B (rewritten 17:25:23), `facts.json` 14,393 B, hashes
+`ac25c2535099496c / 127d1c12259c4fce / ef57def803caba7e / cf0dfc62f4721a28`, metadata only. Advertised names **39 → 36** (`39 − 4 + 1`), `DESCRIPTIONS` **31 → 29** (three retired rows
+out, one cluster row in), `EXTRA_KEYWORDS` **25 → 26**, `FILE_TOOLS` **8 → 5** (`scan_file`,
+`quarantine_file` and `list_quarantine` were members; `scan_process` never was, which is the row's own
+census error rather than this change's). The `core_tools` manual went **42,260 → 42,268** characters
+against the pinned **42,276**, so slack falls **16 → 8** — the first cluster since `images` to spend the
+ratchet rather than widen it, and it spent it on four lines that got *shorter*, because the old spelling
+`quarantine_file(input)` is longer than `security_lab[quarantine]` while
+`security_lab[quarantine_list]` is not shorter than `list_quarantine()`.
+
+**Keyword reach was bought inside a rename commit for the second time, and this one is bigger.** No
+member of this cluster ever had an `EXTRA_KEYWORDS` row, so the four names' reach was exactly the tokens
+their own spellings contribute — `scan`, `file`, `process`, `quarantine`, `list`. A rowless `security_lab`
+would keep only `security` and `lab` and lose all five, which is the loss `input_control` recorded for
+`pixel` (§14 item 43). The row (`prompt_catalog.py:218-219`) therefore holds **12** tokens: the five
+inherited plus `malware`, `virus`, `suspicious`, `hash`, `entropy`, `pid`, `restore`. §14 item 59 asks for
+the ruling item 50 asked for, because two clusters have now deviated and the second deviation is seven new
+words, not five.
+
+**Unit gate.** `tests/test_security_lab_cluster.py` reports **`Ran 83 tests | OK`** in twelve classes
+(Registry, Alias, Dispatch, Batch, EffectClass, Evidence, GroupGate, StepLine, Catalog, Manual, Pin,
+Wiring). The legs that carry weight: each retired name still dispatches to its own handler; an unknown act
+is refused before any handler runs and the refusal lists all four acts; `quarantine_list` reaches a
+zero-argument handler without the envelope text; `quarantine` of a missing path refuses **and creates
+nothing** (the temp dir is still empty afterwards); batch mode treats two `scan` calls as parallel and
+never batches two `quarantine` calls; the group gate refuses the cluster and all four retired names; the
+evidence row is carried by identity and the three read acts evidence only reading; and the pin class runs
+the census §14 item 38 asked for, including the leg `test_no_suite_anywhere_pins_a_pre_security_lab_count`
+that greps every suite for a stale figure. Two legs state inherited behaviour rather than a claim: the
+`security_tools.scan_file` handler *is* an `ALIASES` key, so the suite asserts the coincidence is harmless
+(ALIASES is keyed by the name the model calls; the cluster reaches the handler by attribute, so the two
+namespaces never meet) instead of asserting a separation that does not exist. `tests/test_images_cluster.py`
+**69 → 72** and `tests/test_native_tools.py` **23 → 24** in the same tree.
+
+**Live gate.** `python tests/gui_security_lab_cluster_smoke.py` reports **61/61 legs passed**, rc 0, with
+`provider-side counters: llm_direct=0 autonomous=0 transport=0`. Nothing is asserted off a handler's
+sentence: `scan` is checked against a SHA-256 computed independently in the test, a known file size, and
+sentinel strings; `process` is driven with a **live PID** read from the harness itself (positive control)
+and a name that must not match (negative control); `quarantine` moves real bytes with
+`security_tools.QUARANTINE_DIR` redirected to a temp dir, and the log prints
+`real quarantine dir untouched: True` and `temp dir gone: True`. Two turns run through a real
+`AgentWindow` and assert the step heads `security_lab[scan](` and `scan_file[scan](`, i.e. both spellings
+render the act. The slash-command legs read `w.conversation_history` (the command handler returns `None`,
+so reading the return value tests nothing) and prove non-persistence from the conversation file's
+`(st_mtime_ns, st_size)` **metadata only** — the store's contents are never opened, per the standing
+rule. One inherited defect is pinned rather than fixed: a bogus PID raises `psutil.NoSuchProcess` out of
+`scan_process`, and the same raise was reproduced in the baseline worktree at `fc45feb`, so
+`a_dead_pid_still_raises_as_it_did_pre_collapse` records the behaviour as inherited (§14 item 60).
+
+**Sweep pair, one variable, one runner.** Dirty = this tree with the uncommitted change; baseline = the
+detached worktree `C:\Users\USER\AgentBot-step7base` at `fc45feb`, the step-6 docs commit the change was
+written against. Both sides ran `scratch/sweep_full.py` (one subprocess per `tests/test_*.py`, 600 s cap,
+`test_python_sandbox`/`test_execute_python` excluded, `scratch/keep_awake.py` held for the duration) —
+sequentially, never concurrently, and no file in either tree was edited while a pass was in flight:
+
+| | baseline | dirty |
+| --- | --- | --- |
+| discovered / ran | 129 / 127 | 130 / **128** |
+| total tests | 3,684 | **3,771** |
+| red modules | 4 | **4 (same four names)** |
+| named failures | 15 | **15 (same 15 names)** |
+| `NO_RESULT` | none | **none** |
+
+`scratch/step7_pair_diff.py` derives all of that from the two logs. The module sets differ by exactly
+`tests.test_security_lab_cluster` (83 tests), and **only two shared modules changed size**:
+`test_images_cluster` 69 → 72 and `test_native_tools` 23 → 24 — 3,684 + 83 + 3 + 1 = 3,771, which is the
+whole delta and nothing else. The baseline total **is** the 3,684 §9.19's dirty side reported, which
+independently confirms the worktree is at `fc45feb` and not somewhere older.
+
+**The 15 reds are identical by test name, not by count.** Each red module was re-run solo in each tree
+(`scratch/step7_red_dirty_<module>.txt`, `scratch/step7_red_base_<module>.txt`), and the `FAIL:`/`ERROR:`
+lines extracted and diffed: **1 / 2 / 2 / 10 = 15 names, all fifteen identical in both trees** —
+`test_real_python_creates_docx_and_host_inspects_its_contents` (autonomous_task_integration);
+`test_cancelled_python_does_not_count_as_a_failed_run` and `test_stop_terminates_a_running_python_process`
+(stop_signal); `test_python_docx_edit_claim_is_accepted_with_receipt` and
+`test_python_file_edit_claim_is_accepted_with_receipt` (verification_turn); and the ten
+`test_*_python_*receipt*` legs of `test_verification_adapter`. Every one of them exercises sandboxed
+`execute_python`, which is the excluded-hang family §9.19 describes, and none touches a tool name: this
+cluster adds no red and repoints none. The solo runs also re-measure the slowest module without the sweep's
+contention — 477.9 s dirty, 419.1 s baseline, against 461.9 s / 405.8 s inside the pair sweeps.
+
+**Repoint fan-out, counted off the diff rather than off my notes.** `scratch/step7_diff_pairs.py`
+classifies every non-comment `+`/`-` line in `git diff -U0 -- tests/`: **29 stale lines removed and 67
+added across thirteen suites**, and all thirteen are siblings, not the new cluster's own file. The
+removals are the carriers — `images` 5, `desktop` 4, `input_control` 4, `documents` 3, `gmail` 3, `media`
+3, `telegram` 3, `memory` 1, `system` 1, `tasks` 1, `web` 1 — and they are two different species: **15 are
+a `*_AFTER`/`*_NOW` module constant and 14 are inline `assertEqual` literals** (`gmail` is one of each;
+`images`' five are all inline). That split is why a grep for one form under-counts the fan-out, and why a
+"how many pins moved" number has to state which species it counted. A multi-line `assertEqual` splits
+across lines, so 29 is a **line** denominator and the per-suite figures above are the audit unit, not a leg
+count. Beyond the repoints only three files add anything: `test_images_cluster.py` (+36: four `*_NOW`
+constants plus the three native-envelope legs), `test_native_tools.py` (+6: the cross-cluster invariant)
+and `test_tool_registry.py` (+1: `security_lab` joins the frozen `CORE_TOOLS` name census — the four
+retired names were never in it, because it lists specs and they had none, so nothing leaves). Every moved
+constant still carries its chain comment naming the `security_lab` step, in the established form: "…39
+after `images` took four out and put one back (42 − 4 + 1), and 36 after `security_lab` took its four out
+and put one back (39 − 4 + 1)". Only `images` needed a live/historical
+split (`DECLARATIONS_NOW`/`ALIASES_NOW`/`VALID_TOOLS_NOW`/`ADVERTISED_NOW` alongside its `*_AFTER`),
+because its `test_the_chain_arithmetic_closes` leg ties `*_AFTER` to its own historical delta — which is
+the duality §14 item 53 warns about, and this is the first cluster to break it. Six repointed legs still
+carry a count in their **name** that stopped matching several clusters ago (§14 item 62).
+
+**Deliberately not changed.** The four handlers and their docstrings in `security_tools.py`, which the
+GUI, the Kali module and `file_tools.py` import directly. `kali_task`/`kali_scope`, their routing rule,
+their timeouts and their two-tier approval wrapper (user ruling). `whitelist`, `hardware_scan`,
+`recommend_models` (user ruling; step 8). `MAX_BATCH_ACTIONS`, the flat `TOOL_EVIDENCE` rows the cluster
+borrows by identity, and the eval fixtures' sizes, which §14 item 19 still owns.
+
+**Not verified.** Whether the model now prefers `security_lab[scan]` to the retired `scan_file` is
+unmeasured — the §3.2 selection eval still needs approval for paid calls.
+
+**Rule reach: the seven new tokens bought nothing measurable and broke nothing.** The A/B
+(`scratch/step7_rule_reach.py`, run byte-identically in both trees, outputs
+`scratch/step7_reach_pre.txt` / `step7_reach_post.txt`) prints `prompt_router.matching_intents`, the resolved
+groups and the advertised name inventory for **eight** probes — five security-flavoured and three controls
+(`read …`, `what is the weather in Kuala Lumpur`, `hello`). Across all eight, **not one line changed its
+intents or its groups**: the pre/post inventories differ only by the four retired names leaving and
+`security_lab` arriving, and the counts move 39 → 36 on six lines and 41 → 38 on the two `intents=security`
+lines. So the ruling "leave Kali alone" is not merely asserted — `kali_scope,kali_task` appear on exactly
+those two lines in both trees and nowhere else. What the run also shows, and it is the honest limit of the
+probe: `scan this file for malware C:\Users\USER\Downloads\setup.exe` resolves to `intents=- groups=os,python`
+in **both** trees, so `malware` does not reach the intent router at all — `EXTRA_KEYWORDS` feeds the prompt
+catalog's keyword match, not the router, and the row's reach claim is therefore about which tool lines are
+printed, not about which turn becomes a security turn. Eight probes are a sample, not the router's
+vocabulary: a phrase none of them contains could still route differently, and that is a §3.2 question, not
+one this A/B can answer. §14 items 29, 32, 37, 43 and 50 remain
+the open reach questions, and this cluster adds item 59 to them.
+
 ## 12. Out of scope, restated
 
 Phase 2 retrieval exposure, Phase 3 `brief`/`tier` budgeting, Phase 4 outcome/undo (except keeping the
@@ -4351,6 +4587,122 @@ commit or push without a new explicit ask.
     same class of gap item 40 describes for tests: the fix exists on this machine and is not part of the
     repository.
 
+56. **Step 6 shipped a cluster whose native path nothing tested, and the new invariant closes only one
+    direction** — opened by §9.20, 2026-12-06. `images` declared `action_effects` but never joined
+    `OBJECT_INPUT_TOOLS`, so `native_tools.actions_from_tool_calls` kept `args["input"]` as a string and
+    dropped `action`; the dispatcher then refused every native call on the schema's `required: ["action"]`.
+    All 69 tests stayed green because the text protocol reaches the cluster fine — the defect lived on the
+    route no leg walked. Step 7 cannot repeat it silently: `test_native_tools.py::
+    test_every_cluster_that_takes_an_action_takes_an_envelope` asserts membership for every spec with
+    `action_effects`. Measured on this tree (`scratch/step7_item_census.py`, AST only): **14** specs declare
+    `action_effects`, all **14** are in the tuple, and the tuple has **20** rows. The other six
+    (`delegate_task`, `edit_docx_safe`, `kali_task`, `musicapp_control`, `screen_copilot`,
+    `sprite_control`) take an object input without selecting an act, so **the asymmetry is correct and the
+    invariant must not be made bidirectional** — a two-way assert fails on six legitimate rows.
+    **Ruling owed:** accept the remaining blind spot, which is a spec whose handler reads envelope keys
+    other than `action`/`input` (the invariant checks the row exists, not that the payload shape matches the
+    handler), and say so in the test comment so the next reader does not "fix" the direction.
+
+57. **A rename commit quietly moved three tools from "cannot be evidenced" to "believed on sight", and only
+    the code comment says so** — opened by §9.20, sibling of item 36. `_actions_for`
+    (`verification_adapter.py:370`) falls through `TOOL_EVIDENCE` → `DOMAIN_ACTION_EVIDENCE` →
+    `tool_is_read_only` → empty, and the recording loop does `if not actions: continue` (`:731`). Before the
+    collapse, `scan_file`, `scan_process` and `list_quarantine` hit that empty branch — no `TOOL_EVIDENCE`
+    row, no `LEGACY_READ_ONLY_TOOLS` row, no spec declaring them read-only — so a scan call was **invisible**
+    to the verifier: an honest "I scanned it" could neither be supported nor contradicted. After it, the
+    cluster's own `action_effects` makes `tool_is_read_only` true and the three reads register with the
+    generic `{read}` verifier, which accepts the recorded output text as proof of reading. `quarantine` is
+    unchanged, carried by identity from `TOOL_EVIDENCE["quarantine_file"]` (`:355`, asserted with
+    `assertIs`). Proven statically on both trees rather than by importing during the sweep. **Ruling owed:**
+    whether a *security* claim deserves more than `{read}`. Item 36's precedent says yes in shape — the four
+    no-artifact system rows were added per-action and opt-in precisely so an observation cannot support a
+    mutation claim — and `scan` is the first read whose output is a *verdict*, not a listing. Options: leave
+    it (a scan is a read; the claim "I scanned" is now evidenced and "the file is clean" was never a verifier
+    claim), or give `scan` its own evidence callable that re-hashes the path from the tool input.
+    Recommendation: leave it, and record in `SKILL.md` that a scan verdict is the handler's opinion, not
+    verified fact.
+
+58. **A wholly-refused cluster's refusal names the tool, and a partly-safe one names the act — the gate has
+    two message shapes and no test ties them to the sets** — opened by §9.20, 2026-12-06. `security_lab` was
+    added to **neither** `SAFE_GROUP_TOOLS` (`agent.py:225`, 10 names) nor `GROUP_SAFE_ACTIONS` (`:242`, 4
+    rows: `web`, `tasks`, `memory`, `images`), which is what the four flat names did before, so the whole
+    cluster is refused to a group and the refusal reads `ERROR: Tool 'security_lab' is disabled in group
+    chats.` — no act in brackets — while `images`, which *is* in both, refuses as `images[describe]`. The
+    asymmetry is correct (naming an act a group may never call is noise) but it is emergent, and item 47's
+    pairing rule — a name in `GROUP_SAFE_ACTIONS` must also sit in `SAFE_GROUP_TOOLS` — is still unenforced,
+    so a future cluster can list acts the gate never consults. **Proposal owed:** one leg per shape asserting
+    the refusal text, and the pairing assert, both in the shared pin class rather than in each cluster suite.
+
+59. **Keyword reach was bought inside a rename commit for the second time, and the second deviation is
+    bigger** — opened by §9.20, extending item 50. None of the four members ever had an `EXTRA_KEYWORDS` row,
+    so their reach was only the tokens their own spellings contribute: `file`, `quarantine`, `list`, `scan`,
+    `process`. A rowless `security_lab` would keep `security` and `lab` and lose all five — the `pixel` loss
+    `input_control` recorded in item 43, but for the whole cluster. The row (`prompt_catalog.py:218-219`)
+    therefore carries **12** tokens: the five inherited plus `malware`, `virus`, `suspicious`, `hash`,
+    `entropy`, `pid`, `restore`. Seven new words were added by a commit whose stated purpose was renaming.
+    **Ruling owed:** the same one item 50 asks — are keyword rows part of a collapse's diff, or a separate
+    reach-budget commit that can be reviewed on its own merits? Two clusters have now answered "part of the
+    diff" and neither asked first.
+
+60. **`scan_process` raises instead of answering for a dead PID, and the cluster inherited it** — opened by
+    §9.20, 2026-12-06. A bogus PID propagates `psutil.NoSuchProcess` out of `security_tools.scan_process`
+    (`:170`) rather than returning an `ERROR:` string the model can read. Reproduced in the baseline worktree
+    at `fc45feb` with the same input, so it is inherited, not introduced; the smoke leg
+    `a_dead_pid_still_raises_as_it_did_pre_collapse` pins the behaviour instead of asserting a fix. **Ruling
+    owed:** catch it in the cluster handler and return text (cheap, one act, and a model that gets a traceback
+    instead of a sentence tends to retry), or leave the raise so the turn-level error path stays visible.
+    Recommendation: catch, because every other act in this cluster returns a string on failure and the
+    inconsistency is the bug.
+
+61. **The manual ratchet has 8 characters of slack left and one owner plus eight importers** — opened by
+    §9.20, extending item 44. `skills/core_tools/SKILL.md` went **42,260 → 42,268** against
+    `MANUAL_BASELINE_CHARS = 42_276` (`test_skills_integration.py:44`), so headroom fell **16 → 8**: the first
+    cluster since `images` to *spend* the ratchet rather than widen it, and it spent it on four lines that got
+    shorter, because `quarantine_file(input)` is longer than `security_lab[quarantine]` while
+    `security_lab[quarantine_list]` is not shorter than `list_quarantine()`. Census (`scratch/step7_item_census.py`,
+    section B): the constant is defined **once** and referenced by **nine** files — the owner plus
+    **eight** cluster suites (`desktop`, `documents`, `gmail`, `images`, `input_control`, `media`,
+    `security_lab`, `telegram`), each with an import and one `assertLessEqual`, which is item 44's design
+    working: one raise moves every copy. **Ruling owed before step 8:** 8 characters cannot survive another
+    manual edit, so either re-measure and raise the pin with this cluster's evidence, or cut the manual. The
+    pin should not be lowered to make a number pass.
+
+62. **Six test methods are named after counts that stopped existing several clusters ago, and renaming them
+    is a second edit at each site** — opened by §9.20, 2026-12-06. `scratch/step7_item_census.py` section C
+    finds **16** test methods repo-wide whose name embeds a spelled-out count; **six** of them assert the
+    advertised-name total and all six now assert **36**: `test_desktop_cluster.py:699`
+    (`advertises_forty_eight_names`), `test_documents_cluster.py:838` and `test_gmail_cluster.py:643`
+    (`fifty`), `test_input_control_cluster.py:1083` (`forty_two`), `test_media_cluster.py:733` (`fifty`),
+    `test_telegram_cluster.py:713` (`lists_fifty`). Four read a `STATIC_AFTER`/`ADVERTISED_AFTER` constant and
+    two hard-code the literal, which is the same constant-vs-inline split item 53 says a single regex census
+    cannot see. The remaining ten names carry per-cluster action counts (`twelve`, `eleven`, `twenty`) that
+    this step did not touch. **Ruling owed:** rename to `advertises_the_advertised_names` (accurate, churns
+    six names, breaks nothing since no runner selects them by name), or keep the number and add a leg asserting
+    the name matches the value (a real gate, but it makes the name a second pin every cluster must move).
+    Recommendation: rename — a name that lies about a number is worse than a name without one.
+
+63. **Item 39's duplicate `"whitelist"` survives step 7 and collides with step 8's plan** — opened by §9.20,
+    2026-12-06. `agent.py:5576` lists `"whitelist"` twice, so `len(VALID_TOOLS)` is **135** while the AST
+    literal has **136** elements; both figures are pinned deliberately in the suites that count them, and this
+    cluster's row was added without touching the duplicate. Step 8 absorbs the autocorrect word-list editor
+    `whitelist` (the deferral ruling of 2026-12-06), so the name will simultaneously be an alias target, a
+    `VALID_TOOLS` entry appearing twice, and a retired member — three roles and one string. **Ruling owed
+    before step 8:** deduplicate `VALID_TOOLS` as its own commit (and re-point the len-vs-AST pins), or let
+    step 8's collapse fix it as a side effect and restate item 39. Recommendation: its own commit, because the
+    dedup changes two frozen counters and that should not hide inside a cluster rename.
+
+64. **§4's member census for this step was wrong by more than half, and the corrections had to be written
+    back into three places** — opened by §9.20, 2026-12-06, the census-gate case of item 38 arriving on a
+    planning row rather than a stale prose tally. The roadmap and §4's table both claimed `security_lab` has
+    **9** members; three of them (`hardware_scan`, `recommend_models`, `whitelist`) are flat `elif` branches
+    with no relation to security-tool-surface, and two (`kali_task`, `kali_scope`) are the ones the user
+    explicitly ruled to leave alone. The cluster landed with **4**. `docs/AGENTBOT_CAPABILITY_ROADMAP.md`'s
+    member row, this spec's §4 table row and §5's step-7 bullet all needed the same edit, and §5's step-6
+    tally ("nine of the ten down, one to go") had gone stale the same day `images` closed the step — so one
+    cluster's landing produced four doc corrections in two files, none of them code. **Proposal owed:** the
+    per-cluster section should end with a short "docs corrected" list, which §9.20 now does, so a reader can
+    grep for the correction set instead of trusting that it happened.
+
 
 ## 15. Where this step's evidence lives
 
@@ -4816,3 +5168,36 @@ no key read). Baseline comparison tree: the detached worktree `C:/Users/USER/Age
 kept until this pair is name-clean and removed after the commit so step 7 can start from a fresh baseline. Scratch is
 gitignored and dies with the checkout; **§9.19, §14 items 46-55, the §14 item 44 update and this paragraph are the
 durable record.**
+
+**Step 7's evidence adds:** the sweep pair `scratch/sweep_base_fc45feb.txt` (**129 discovered / 127 run /
+3,684 tests / 4 red / 15 names / 0 NO_RESULT**) against `scratch/sweep_full_step7.txt` (**130 / 128 / 3,771 /
+4 / 15 / 0**), run one subprocess per module by `scratch/sweep_full.py` with `ROOT` pointed at each tree,
+sequentially, with `scratch/keep_awake.py` held for both; `scratch/step7_pair_diff.py` is the comparison and
+`scratch/step7_red_base_<module>.txt` / `scratch/step7_red_dirty_<module>.txt` (eight files) are the solo
+re-runs behind the name-clean claim, including the two timings the sweep contention hid (477.9 s dirty /
+419.1 s baseline for `test_verification_adapter`). Census, AST-only so it never imports the agent beside a
+runner: `scratch/step7_census_ast.py` (declarations 22 → 23, ALIASES 93 → 97, `VALID_TOOLS` literal 135 → 136
+with 134 → 135 unique, `DESCRIPTIONS` 31 → 29, `EXTRA_KEYWORDS` 25 → 26) and `scratch/step7_item_census.py`
+(the `action_effects`/`OBJECT_INPUT_TOOLS` correspondence behind item 56, the nine files referencing
+`MANUAL_BASELINE_CHARS` behind item 61, and the 16-number-named-legs denominator behind item 62). Prompt:
+`scratch/step7_prompt_ab.py`, run byte-identically in both trees, dumping
+`C:/Users/USER/AppData/Local/Temp/kestrel_probe/step7_bare_base.txt` (17,563) and `step7_bare_dirty.txt`
+(18,069), with `scratch/step7_catalog_parse.py` doing the per-row arithmetic and
+`scratch/step7_no_second_mech.py` proving the remainder is one clock-minute line — the first pair here whose
+catalog line count *fell* while its character count *rose*, which is item 52's two-units rule arriving with
+opposite signs. Payload: `scratch/step7_payload_diff.py` over the durably saved
+`docs/reports/tool-payload-2026-12-06-pre-security_lab.json` (stamped `fc45feb`) and
+`…-post-security_lab.json`. Routing: `scratch/step7_rule_reach.py` → `scratch/step7_reach_pre.txt` /
+`step7_reach_post.txt` (eight probes, zero intent or group changes). Strings rather than invented refusal
+text: `scratch/step7_strings.py` → `scratch/step7_strings.out`. Manual: `scratch/ic_manual_chars.py`
+(42,260 → 42,268 against the 42,276 pin), and store volatility: `scratch/step7_store_digests.py` (metadata
+and hashes only). Wiki: `scratch/step7_wiki_census.py` and `scratch/step7_wiki_context.py` against a copy of
+`wiki.v1.db` at `C:/Users/USER/AppData/Local/Temp/kestrel_probe/wiki_step7.db` (56 sections,
+`wiki_page_audit` 0 rows, partition commit `8267599`). Gate sources:
+`tests/test_security_lab_cluster.py` (83 tests, twelve classes — `scratch/step7_green1.log` and
+`step7_green2.log` are its 80-test red midpoints, `step7_green3.log` the first OK) and
+`tests/gui_security_lab_cluster_smoke.py` (61 legs, `scratch/step7_smoke7.log` the passing run, three
+earlier iterations kept as `step7_smoke4/5/6.log`). Baseline comparison tree: the detached worktree
+`C:/Users/USER/AgentBot-step7base` at `fc45feb`, removed once this pair is name-clean. Scratch is gitignored
+and dies with the checkout; **§9.20, §14 items 56-64, the two user rulings and this paragraph are the durable
+record.**
