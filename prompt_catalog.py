@@ -111,7 +111,6 @@ DESCRIPTIONS = {
         "'Contact|message', edit 'Contact|old|new', image 'Contact|path', "
         "delete 'Contact|text' (previews; '|execute' asks for approval), "
         "search or grep the exported group chat."),
-    "send_gif": "Send a GIF to a named contact as the user.",
     "send_maps_url": "Build and send one Google Maps link.",
     "send_maps_list": "Build and send several Google Maps links.",
     "gmail": (
@@ -123,8 +122,11 @@ DESCRIPTIONS = {
         '{"fact": str, "source": "user"|"web"|"agent"}, forget \'the exact '
         "fact text\', search '2-5 keywords' across the user's indexed "
         "documents, name 'the new display name', brains lists the stores."),
-    "generate_image": "Generate an AI image from a prompt.",
-    "describe_image": "Describe an image with vision.",
+    "images": (
+        "Work with pictures with one action: generate makes an AI image from a "
+        "prompt ('prompt|filename.png'), describe answers a question about an image "
+        "file with vision ('image.png|question'), reply_gif answers the current chat "
+        "with a GIF for an emotion, send_gif sends a GIF to 'contact|search_term'."),
     "scan_file": "Hash and scan a file for malware indicators.",
     "scan_process": "Inspect a running process.",
     "quarantine_file": "Move a suspicious file to quarantine.",
@@ -191,8 +193,13 @@ EXTRA_KEYWORDS = {
     "memory": ("search", "documents", "notes", "files", "rag", "remember",
                "save", "memory", "fact", "forget", "delete", "list", "brains",
                "set", "name"),
-    "generate_image": ("image", "picture", "generate", "draw", "create"),
-    "describe_image": ("image", "picture", "describe", "look"),
+    # The union of the two retired rows, plus five GIF words. The union is parity.
+    # The five are a deliberate gain, stated here rather than slipped in: neither
+    # `reply_with_gif` nor `send_gif` ever had a keyword row, so "send me a gif"
+    # reached them only through the manual a model has to load first. If the ruling
+    # is strict parity instead, drop the five and the two acts return to that route.
+    "images": ("image", "picture", "generate", "draw", "create", "describe",
+               "look", "gif", "gifs", "emotion", "reaction", "meme"),
     # The union of the six retired rows. `get_video_links` never had one, so
     # folding the members in adds no keyword for it: parity, not improvement.
     "media": ("youtube", "music", "video", "stream", "play", "song", "songs",

@@ -178,6 +178,17 @@ ALIASES = {
     "uia_type": ("input_control", "uia_type"),
     "save_macro": ("input_control", "save_macro"),
     "play_macro": ("input_control", "play_macro"),
+    # The `images` cluster (roadmap Phase 1 step 6). None of the four names ever had
+    # a ToolSpec, so all four arrive with their first schema, effect class, timeout
+    # and batch verdict here. `send_gif` keeps its word rather than shrinking to
+    # `send`: `telegram[send]` already owns that action, and inside one cluster the
+    # distinction that matters is current-chat answer versus a named contact.
+    # `reply_with_gif` shortens to `reply_gif` because the `_with_` carried no choice
+    # the model had to make.
+    "generate_image": ("images", "generate"),
+    "describe_image": ("images", "describe"),
+    "reply_with_gif": ("images", "reply_gif"),
+    "send_gif": ("images", "send_gif"),
 }
 
 

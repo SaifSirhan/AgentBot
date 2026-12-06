@@ -72,9 +72,15 @@ READ_ACTION = "read"
 
 # Names the registry has not migrated yet. Registered tools report their own
 # effect_class, so this list only covers the legacy dispatcher.
+# `describe_image` left with the `images` collapse: `images[describe]` states
+# read_only in `IMAGES_ACTION_EFFECTS`, so the spec answers it and keeping the name
+# here too is the double-listing the `read_pixel` ruling in the `input_control`
+# block below argued against.
+# `describe_images` stays: it is the plural batch helper in `agent.py`, never a tool
+# name, and nothing resolves it.
 LEGACY_READ_ONLY_TOOLS = frozenset({
     "rag_search", "web_fetch", "map_site", "crawl_site", "crawl_managed",
-    "describe_image", "describe_images", "ocr_image",
+    "describe_images", "ocr_image",
     "extract_text", "scrutinize_text",
     "clipboard_read", "show_last_result", "inspect_docx",
     "list_symbols", "repo_map", "list_dir", "system_status",
@@ -333,6 +339,14 @@ DOMAIN_ACTION_EVIDENCE = {
     # which is why its name left that list rather than staying in both places.
     ("input_control", "save_macro"): TOOL_EVIDENCE["save_macro"],
     ("input_control", "play_macro"): TOOL_EVIDENCE["play_macro"],
+    # The `images` cluster. Three rows, carried by identity from the flat table for
+    # the only three members that had a verb at all. `describe` needs none and gains
+    # none: it is the cluster's read_only act, so it falls through to `read` exactly
+    # as `files[read]` does, and giving it a verb would let an observation support a
+    # mutation claim.
+    ("images", "generate"): TOOL_EVIDENCE["generate_image"],
+    ("images", "reply_gif"): TOOL_EVIDENCE["reply_with_gif"],
+    ("images", "send_gif"): TOOL_EVIDENCE["send_gif"],
 }
 
 

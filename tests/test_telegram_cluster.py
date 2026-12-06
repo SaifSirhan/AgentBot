@@ -109,10 +109,11 @@ class TelegramRegistryTests(unittest.TestCase):
         # `documents` cluster and to 24 in the `desktop` cluster. It fell back to
         # 21 in the `input_control` cluster, which took out the four member specs
         # `click_coordinates`, `type_text`, `uia_click` and `uia_type` and added
-        # one cluster row. Every rise after telegram is proven in its own suite.
+        # one cluster row, and rose to 22 when `images` added a cluster row of its
+        # own. Every rise after telegram is proven in its own suite.
         # What stays true here is that telegram contributes exactly one
         # declaration and no member rows.
-        self.assertEqual(len(agent.TOOL_REGISTRY), 21)
+        self.assertEqual(len(agent.TOOL_REGISTRY), 22)
         self.assertEqual([name for name in agent.TOOL_REGISTRY.names
                           if "telegram" in name], ["telegram"])
 
@@ -215,10 +216,10 @@ class TelegramAliasTests(unittest.TestCase):
     def test_the_alias_table_grew_by_exactly_the_collapsed_names(self):
         # 57 after the memory cluster, plus these seven, plus the three `gmail`
         # names, the seven `media` names, the five `documents` names, the three
-        # `desktop` names and the seven `input_control` names retired later. A
-        # silent extra row would mean a name was aliased that the roadmap never
-        # listed.
-        self.assertEqual(len(tool_registry.ALIASES), 89)
+        # `desktop` names, the seven `input_control` names and the four `images`
+        # names retired later. A silent extra row would mean a name was aliased
+        # that the roadmap never listed.
+        self.assertEqual(len(tool_registry.ALIASES), 93)
         self.assertEqual(
             {n for n, t in tool_registry.ALIASES.items() if t[0] == "telegram"},
             set(RETIRED))
@@ -713,10 +714,11 @@ class TelegramPromptTests(unittest.TestCase):
         # plus one cluster), 60 after gmail, 54 after the media collapse took six
         # advertised members out and added one cluster name, 50 after `documents`
         # took four net names out the same way, 48 after `desktop` took three out
-        # and put one back, and 42 after `input_control` took its seven member
-        # names out and put one cluster name back (48 - 7 + 1, measured).
+        # and put one back, 42 after `input_control` took its seven member
+        # names out and put one cluster name back (48 - 7 + 1, measured), and 39
+        # after `images` took four out and put one back (42 - 4 + 1).
         names = [n.strip() for n in agent._PROMPT_TOOL_NAMES.split(",")]
-        self.assertEqual(len(names), 42)
+        self.assertEqual(len(names), 39)
         self.assertIn("telegram", names)
         for old in RETIRED:
             self.assertNotIn(old, names, old)

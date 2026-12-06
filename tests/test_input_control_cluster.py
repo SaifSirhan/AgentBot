@@ -123,15 +123,18 @@ SAMPLE = {
 # collapse left 132 valid names, 82 alias rows and 48 advertised names. An earlier
 # note said 133: that was the literal's *occurrence* count, and `agent.py:5571`
 # spells `"whitelist"` twice on one line, so the set is one smaller than the text.
-# Seven members leave the advertised line and one cluster enters it.
+# Seven members leave the advertised line and one cluster enters it. The three
+# totals below are read live, so they also carry the later `images` collapse: 134
+# valid names, 93 alias rows, 39 advertised names.
 VALID_TOOLS_BEFORE = 132
-VALID_TOOLS_AFTER = 133
+VALID_TOOLS_AFTER = 134
 ALIASES_BEFORE = 82
-ALIASES_AFTER = 89
-STATIC_AFTER = 42
+ALIASES_AFTER = 93
+STATIC_AFTER = 39
 # `agent.py` carried 24 ToolSpec declarations; four members had one and three did
-# not, so the collapse removes four and adds one.
-DECLARATIONS_AFTER = 21
+# not, so the collapse removes four and adds one. `images` then added a cluster
+# row of its own, so the live AST count is 22.
+DECLARATIONS_AFTER = 22
 
 
 def _call(action, text=None):

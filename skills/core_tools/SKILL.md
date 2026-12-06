@@ -588,7 +588,7 @@ COMMUNICATION
   telegram(action="edit", input="Contact|old text|new text") — within 48h.
   telegram(action="image", input="contact|image_path") — send an image as the
     user; "me" as in send; a bare filename means Downloads. Use after
-    generate_image.
+    images[generate].
   telegram(action="search", input="query") — search the exported Telegram group
     chat; "query", "query|year" or "query|YYYY-MM". NEVER other folders.
   telegram(action="grep", input="keyword") — EXACT substring search in the
@@ -598,10 +598,10 @@ COMMUNICATION
   gmail(action="unread" | "read" | "search") — list unread (count 1-20,
     default 5), open a message id, or run a Gmail query. Read-only.
   whitelist(input) — "add <word>", "remove <word>", or "list".
-  reply_with_gif(input) — reply in the CURRENT chat with a GIF for an emotion
+  images[reply_gif] — reply in the CURRENT chat with a GIF for an emotion
     ("celebration", "facepalm", "confused"). Use sparingly, only when text
     would feel flat.
-  send_gif(input) — send a GIF to a NAMED contact as the user:
+  images[send_gif] — send a GIF to a NAMED contact as the user:
     "contact|search_term"; "me" = Saved Messages. Prefers the group library,
     then Giphy. Search the emotion, not a scene.
 
@@ -630,9 +630,9 @@ MISC
     on screen, tell the user to open it rather than retrying.
 
 IMAGE
-  generate_image(input) — AI image from a prompt: "prompt|filename"
+  images[generate] — AI image from a prompt: "prompt|filename"
     (filename optional). Saves to Downloads. Free, no API key.
-  describe_image(input) — describe an image with vision: "path|question"
+  images[describe] — describe an image with vision: "path|question"
     (question optional).
 
 SECURITY

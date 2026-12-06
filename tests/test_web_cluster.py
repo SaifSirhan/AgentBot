@@ -210,9 +210,9 @@ class WebAliasTests(unittest.TestCase):
         # 42 through the `web` cluster, plus the ten `tasks` names, the five
         # new `memory` names (`remember_fact` was already counted), the three
         # `gmail` names, the seven `telegram` names, the seven `media` names, the
-        # five `documents` names, the three `desktop` names and the seven
-        # `input_control` names.
-        self.assertEqual(len(tool_registry.ALIASES), 89)
+        # five `documents` names, the three `desktop` names, the seven
+        # `input_control` names and the four `images` names.
+        self.assertEqual(len(tool_registry.ALIASES), 93)
 
     def test_an_old_name_runs_the_same_handler_as_the_cluster(self):
         seen = []
@@ -419,8 +419,10 @@ class WebGroupModeTests(unittest.TestCase):
 
     def test_the_group_permission_is_declared_per_action(self):
         # `tasks` joined the narrowed set in its own collapse, then `memory` for
-        # its read-only `brains`; the web half of the rule is unchanged.
-        self.assertEqual(set(agent.GROUP_SAFE_ACTIONS), {"web", "tasks", "memory"})
+        # its read-only `brains`, then `images` for `generate` only; the web half
+        # of the rule is unchanged.
+        self.assertEqual(set(agent.GROUP_SAFE_ACTIONS),
+                         {"web", "tasks", "memory", "images"})
         self.assertEqual(set(agent.GROUP_SAFE_ACTIONS["web"]), set(GROUP_ACTIONS))
 
     def test_search_still_runs_in_a_group_turn(self):

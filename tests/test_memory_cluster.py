@@ -255,10 +255,11 @@ class MemoryAliasTests(unittest.TestCase):
         self.assertEqual(bare, set())
         # 57 after this cluster, plus the three `gmail` names, the seven
         # `telegram` names and the seven `media` names the later collapses
-        # retired, the five `documents` names, the three `desktop` names and the
-        # seven `input_control` names. The literal is the point: a silent extra
-        # row would mean a name was aliased that the roadmap never listed.
-        self.assertEqual(len(tool_registry.ALIASES), 89)
+        # retired, the five `documents` names, the three `desktop` names, the
+        # seven `input_control` names and the four `images` names. The literal is
+        # the point: a silent extra row would mean a name was aliased that the
+        # roadmap never listed.
+        self.assertEqual(len(tool_registry.ALIASES), 93)
 
     def test_the_last_name_to_name_alias_now_carries_an_action(self):
         name, payload = tool_registry.resolve_alias_target("remember_fact", "x")
@@ -492,8 +493,9 @@ class MemoryGroupModeTests(unittest.TestCase):
             self.assertNotIn(old, agent.SAFE_GROUP_TOOLS, old)
 
     def test_the_group_permission_is_declared_per_action(self):
+        # `images` joined when its own collapse narrowed the set to `generate`.
         self.assertEqual(set(agent.GROUP_SAFE_ACTIONS),
-                         {"web", "tasks", "memory"})
+                         {"web", "tasks", "memory", "images"})
         self.assertEqual(set(agent.GROUP_SAFE_ACTIONS["memory"]),
                          set(GROUP_ACTIONS))
 

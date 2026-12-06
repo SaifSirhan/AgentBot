@@ -384,7 +384,7 @@ try:
     check("turn_logged_the_cluster_step_head",
           step_line(steps, "input_control[type]") is not None, True)
     check("turn_logged_no_retired_step_head",
-          any(line.startswith("Action: type_text(") for line in steps), False)
+          any(line.startswith("Action: type_text[") for line in steps), False)
     check("turn_took_only_the_scripted_planner_rounds", planner_calls, [2])
     check("turn_text_reached_the_entry",
           wait_for(lambda: TOKEN in entry.get()), True)

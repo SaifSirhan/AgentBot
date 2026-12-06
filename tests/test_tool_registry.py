@@ -327,6 +327,10 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         "media",
         "documents",
         "desktop",
+        # `generate_image`, `describe_image`, `reply_with_gif` and `send_gif` were
+        # never declared at all; the `images` cluster row is their first
+        # registration, and the four retired spellings stay dispatchable aliases.
+        "images",
         "kali_task",
         "kali_scope",
         "tasks",

@@ -85,20 +85,22 @@ SAMPLE = {
 # Counts this cluster must move, and the counts it must not. `media` is the
 # second step-6 cluster that trades a registration for a cluster row rather than
 # adding one, so its own delta is zero; the live census below rose to 24 as the
-# `documents` and `desktop` clusters each added one, then fell back to 21 when
-# `input_control` traded four member specs for one cluster row.
-DECLARATIONS = 21
+# `documents` and `desktop` clusters each added one, fell back to 21 when
+# `input_control` traded four member specs for one cluster row, and rose to 22 when
+# `images` added a cluster row of its own.
+DECLARATIONS = 22
 ALIASES_BEFORE = 67
 # The table keeps growing after this cluster lands: the `documents` collapse added
-# five rows, the `desktop` collapse three more and the `input_control` collapse
-# seven, and the leg below reads the live table, so the figure is the current
-# total rather than the number `media` itself stopped at.
-ALIASES_AFTER = 89
+# five rows, the `desktop` collapse three more, the `input_control` collapse seven
+# and the `images` collapse four, and the leg below reads the live table, so the
+# figure is the current total rather than the number `media` itself stopped at.
+ALIASES_AFTER = 93
 ADVERTISED_BEFORE = 60
 # 54 where `media` left it (seven advertised members out, one cluster back), 50
-# after `documents`, 48 after `desktop` took three names out and added one, and 42
-# after `input_control` took seven out and added one.
-ADVERTISED_AFTER = 42
+# after `documents`, 48 after `desktop` took three names out and added one, 42
+# after `input_control` took seven out and added one, and 39 after `images` took
+# four out and added one.
+ADVERTISED_AFTER = 39
 
 # The keyword rows exactly as HEAD carried them, transcribed from
 # `git show HEAD:prompt_catalog.py`. The collapse must reproduce this union and

@@ -314,12 +314,27 @@ def send_local_animation(path):
 
 
 def _extract_generated_images(step_log):
-    """Paths from 'Action: generate_image(...) -> Result: Image saved: <path>' lines."""
+    """Paths from 'Action: ...[generate](...) -> Result: Image saved: <path>' lines.
+
+    The line is parsed, not prefix-matched. `generate_image` was a literal prefix
+    here until the `images` collapse, and a cluster head writes
+    `generate_image[generate](` or `images[generate](`, so the old test stopped
+    matching silently: no exception, just an attachment that never arrives. Resolving
+    through `call_action` is what keeps all three spellings working, including the
+    bare heads stored in transcripts written before any collapse.
+    """
+    import native_tools
+    from tool_registry import call_action
+
     paths = []
     for line in step_log or []:
-        if not line.startswith("Action: generate_image(") or "-> Result: " not in line:
+        parsed = native_tools.parse_action_line(line)
+        if parsed is None:
             continue
-        result = line.split("-> Result: ", 1)[-1].strip()
+        if call_action(parsed["tool"], {"action": parsed["action"]}) != (
+                "images", "generate"):
+            continue
+        result = (parsed["result"] or "").strip()
         if not result.startswith("Image saved:"):
             continue
         p = result.split("Image saved:", 1)[1].strip().strip('"').strip("'")

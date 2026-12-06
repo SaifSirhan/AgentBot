@@ -225,7 +225,7 @@ GROUP_MODE = False
 SAFE_GROUP_TOOLS = {
     "chat", "web", "weather", "air_quality", "news",
     "show_last_result",
-    "generate_image", "tasks", "memory", "load_skill",
+    "images", "tasks", "memory", "load_skill",
 }
 
 # The actions of a partly-safe cluster a group may call. `web` is one name for
@@ -243,6 +243,12 @@ GROUP_SAFE_ACTIONS = {
     "web": frozenset({"search", "summarize"}),
     "tasks": frozenset({"reminders"}),
     "memory": frozenset({"brains"}),
+    # `images` is one name for four acts and only one of them was ever group-safe.
+    # `generate_image` held the allowlist entry; `describe_image` is on the BLOCKED
+    # list the group prompt prints, and both GIF acts answer other people. Because
+    # the gate resolves the alias before it consults the set, naming the cluster
+    # without this row would have handed a group all four.
+    "images": frozenset({"generate"}),
 }
 
 
@@ -1559,7 +1565,7 @@ def _build_plan_prompt(user_request, context, correction=None, native=False):
             "- memory[remember], memory[forget], memory[name] "
             "(personal memory writes)\n"
             "- telegram (any action)\n"
-            "- describe_image\n"
+            "- images[describe]\n"
             "- web[browse] and every other web action but search/summarize "
             "(browser control is disabled in groups)\n"
             "- execute_python, documents[inspect] (local code and file access)\n"
@@ -5578,7 +5584,7 @@ VALID_TOOLS = {
     "musicapp_control",
     "kali_task", "kali_scope",
     "screen", "files", "web", "tasks", "memory", "telegram", "gmail", "media",
-    "documents", "desktop",
+    "documents", "desktop", "images",
 }
 
 
@@ -7294,6 +7300,60 @@ def input_control_tool(inp):
     return handler(argument)
 
 
+IMAGES_ACTIONS = {
+    # action: (handler name, minimum input length, what the input must hold).
+    #
+    # All four floors are 1 because none of the four members ever advertised a
+    # schema: each handler validates its own argument and says so in its own words
+    # (`generate_image` -> "needs a prompt.", `send_gif` -> "format is
+    # 'contact|search_term'", `reply_with_gif` -> "needs a search term"). A floor
+    # that tried to express "both halves of the pipe" would answer those three
+    # sentences with a dispatcher string instead, which is a behavior change rather
+    # than a rename --- the same ruling `telegram` and `input_control` kept.
+    "generate": ("generate_image", 1, "a prompt, optionally 'prompt|filename.png'"),
+    "describe": ("describe_image", 1, "'image.png|what to look for'"),
+    "reply_gif": ("reply_with_gif", 1, "an emotion or search term"),
+    "send_gif": ("send_gif", 1, "'contact|search_term'; 'me' is Saved Messages"),
+}
+
+IMAGES_ACTION_EFFECTS = {
+    # `describe` was already stated read-only in
+    # `verification_adapter.LEGACY_READ_ONLY_TOOLS`, and this row is where the
+    # classifier itself says it, exactly as `read_pixel` did in the previous
+    # cluster. `generate` writes a file into Downloads and reports its path, which
+    # is the class `screen[save]` carries. The GIF pair puts an animation in front
+    # of other people and cannot be undone from here, which is `telegram[send]`'s
+    # class verbatim.
+    "generate": "write",
+    "describe": "read_only",
+    "reply_gif": "system_control",
+    "send_gif": "system_control",
+}
+
+
+def images_tool(inp):
+    """Generate an image, describe one, or answer with a GIF.
+
+    Input: {"action": one of the images actions, "input": the argument}. The
+    resolved action picks the handler, and the handler is looked up by name at call
+    time, so a patched `agent.describe_image` still answers --- which matters more
+    here than in any earlier cluster, because that function is also called directly
+    by `file_tools`, `screen_copilot` and `telegram_bridge`.
+    """
+    data = inp if isinstance(inp, dict) else {"input": inp}
+    action = str(data.get("action", "")).strip().lower()
+    if action not in IMAGES_ACTIONS:
+        return ("ERROR: unknown images action %r. Use one of: %s."
+                % (action, ", ".join(sorted(IMAGES_ACTIONS))))
+    handler_name, min_length, hint = IMAGES_ACTIONS[action]
+    argument = _cluster_input_text(data)
+    if len(argument.strip()) < min_length:
+        return (f"ERROR: images '{action}' needs {hint} in its input. "
+                f'Example: {{"action": "' + action + '", "input": "' + hint + '"}')
+    handler = _live_tool_func(globals()[handler_name])
+    return handler(argument)
+
+
 # Mirrors the Kali wrapper's caps; the wrapper enforces all three too.
 KALI_MAX_STEPS = 8
 KALI_MAX_STEP_TIMEOUT = 600
@@ -7675,6 +7735,45 @@ def _build_tool_registry():
             timeout=45,
             func=input_control_tool,
             action_effects=dict(INPUT_CONTROL_ACTION_EFFECTS),
+        ),
+        ToolSpec(
+            name="images",
+            description=(
+                "Work with pictures through one action: generate writes a prompt "
+                "to Pollinations and saves the result to Downloads using "
+                "'prompt|filename.png' (the filename may be left off), describe "
+                "answers a question about an image file with vision using "
+                "'image.png|what to look for' (the question may be left off), "
+                "reply_gif answers the current chat with a GIF for an emotion, "
+                "send_gif sends one to a named contact as the user using "
+                "'contact|search_term' ('me' is Saved Messages). Input: "
+                "{\"action\": one of those, \"input\": the argument}."),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": sorted(IMAGES_ACTIONS)},
+                    # A string, for the same reason `input_control` typed its arm.
+                    # None of these four ever advertised a schema, and every handler
+                    # splits or strips its argument, so a dict reaching one raised
+                    # AttributeError inside the dispatcher. Declaring the type turns
+                    # that crash into the wrapper's typed refusal without changing
+                    # what any legal call does.
+                    "input": {"type": "string"},
+                },
+                "required": ["action"],
+                "additionalProperties": False,
+            },
+            effect_class="system_control",
+            # Not the 45 the other collapsed clusters carry: `generate_image`
+            # issues its own `requests.get(url, timeout=60)` at agent.py:5641, and
+            # `describe_image` posts with `timeout=60` at `:5717`, so a
+            # smaller label would understate the one act that can run longest. The
+            # number is printed in the advertised line and enforces nothing, exactly
+            # as the 45s labels on `desktop`, `media` and `documents` do.
+            timeout=60,
+            func=images_tool,
+            action_effects=dict(IMAGES_ACTION_EFFECTS),
         ),
         ToolSpec(
             name="screen",
@@ -8208,8 +8307,6 @@ def _execute_tool_impl(action):
     elif tool == 'weather':                return weather(inp)
     elif tool == 'air_quality':            return air_quality(inp)
     elif tool == 'news':                   return news(inp)
-    elif tool == "reply_with_gif":         return reply_with_gif(action.get("input", ""))
-    elif tool == 'send_gif':               return send_gif(inp)
     elif tool == 'whitelist':              return whitelist(inp)
     elif tool == 'send_maps_list':         return send_maps_list(inp)
     elif tool == 'rag_index':              return index_documents(inp)
@@ -8219,8 +8316,6 @@ def _execute_tool_impl(action):
     elif tool == 'scan_process':           return security_tools.scan_process(inp)
     elif tool == 'quarantine_file':        return security_tools.quarantine_file(inp)
     elif tool == 'list_quarantine':        return security_tools.list_quarantine()
-    elif tool == 'generate_image':         return generate_image(inp)
-    elif tool == 'describe_image':         return describe_image(inp)
     else:                                  return f"ERROR: Unknown tool '{tool}'"
 
 

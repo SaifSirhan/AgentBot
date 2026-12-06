@@ -146,13 +146,24 @@ chip, pose = surfaces(steps)
 assert chip == "used read_file[read]  ·  1 step", chip
 assert pose == "reading", pose
 
-# 4. A tool that is not a cluster keeps its old head, byte for byte.
-steps = drive("What is my battery level?", {"tool": "system_status", "input": ""})
-line = only_action_line(steps, "Action: system_status(")
-assert line.startswith("Action: system_status() -> Result: "), line[:200]
-assert "[read]" not in line and "[" not in line.split(" -> ")[0], line[:200]
+# 4. A tool that is not a cluster keeps its old head, byte for byte. The carrier is
+#    `whitelist`, re-picked on 2026-12-06 because this leg used to name `system_status`,
+#    which has been `ALIASES["system_status"] == ("system", "status")` since the `system`
+#    collapse — so its head is `system_status[status](` and the old prefix could never
+#    match. A retired alias cannot carry this leg either: `step_head` gives every alias
+#    the `name[action]` shape by design. `whitelist` is neither: no `ToolSpec`, no alias,
+#    and not read-only, which is what keeps the `thinking` pose below meaningful.
+#    Because `whitelist` carries no verifier row, this turn's `done` claim is rejected
+#    and the extra `Action: chat(verification-blocked)` line below is expected: the
+#    scripted sentence claims an operation nothing evidences. The leg reads the step
+#    head and the chip, so the rejection changes neither.
+steps = drive("Show me the autocorrect whitelist entries",
+              {"tool": "whitelist", "input": "list"})
+line = only_action_line(steps, "Action: whitelist(")
+assert line.startswith("Action: whitelist(list) -> Result: "), line[:200]
+assert "[" not in line.split(" -> ")[0], line[:200]
 chip, pose = surfaces(steps)
-assert chip == "used system_status  ·  1 step", chip
+assert chip == "used whitelist  ·  1 step", chip
 assert pose == "thinking", pose
 
 # 5. The reply is still found by the literal chat prefix, so the annotated head
