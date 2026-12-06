@@ -26,11 +26,11 @@ RULES = {
         "and cite real URLs."
     ),
     "weather": (
-        "Weather: use the weather tool for live conditions, temperature, rain, "
+        "Weather: use info[weather] for live conditions, temperature, rain, "
         "or forecast questions; never guess current readings."
     ),
     "air_quality": (
-        "Air quality: use the air_quality tool for AQI, pollution, or smog "
+        "Air quality: use info[air_quality] for AQI, pollution, or smog "
         "questions; never guess current readings."
     ),
     "music": (
