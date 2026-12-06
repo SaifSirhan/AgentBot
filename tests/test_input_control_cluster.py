@@ -121,20 +121,24 @@ SAMPLE = {
 # Measured against `HEAD` by `scratch/ic_valid_tools_ab.py`, which parses the
 # `VALID_TOOLS` literal rather than trusting a carried figure. The `desktop`
 # collapse left 132 valid names, 82 alias rows and 48 advertised names. An earlier
-# note said 133: that was the literal's *occurrence* count, and `agent.py:5571`
-# spells `"whitelist"` twice on one line, so the set is one smaller than the text.
+# note said 133 for the set: that was the literal's *occurrence* count, and at the
+# time `agent.py` spelled `"whitelist"` twice on one line, so the set was one
+# smaller than the text. `37c0316` removed that duplicate, so occurrence and
+# distinct counts are now the same number (spec §14 item 63, closed).
 # Seven members leave the advertised line and one cluster enters it. The three
-# totals below are read live, so they also carry the later `images` and
-# `security_lab` collapses: 135 valid names, 97 alias rows, 36 advertised names.
+# totals below are read live, so they also carry the later `images`,
+# `security_lab` and `info` collapses: 136 valid names, 102 alias rows, 32
+# advertised names.
 VALID_TOOLS_BEFORE = 132
-VALID_TOOLS_AFTER = 135
+VALID_TOOLS_AFTER = 136
 ALIASES_BEFORE = 82
-ALIASES_AFTER = 97
-STATIC_AFTER = 36
+ALIASES_AFTER = 102
+STATIC_AFTER = 32
 # `agent.py` carried 24 ToolSpec declarations; four members had one and three did
 # not, so the collapse removes four and adds one. `images` and `security_lab` then
-# each added a cluster row of their own, so the live AST count is 23.
-DECLARATIONS_AFTER = 23
+# each added a cluster row of their own and `info` merged the two specs `weather`
+# and `news` carried into one, so the live AST count is 22.
+DECLARATIONS_AFTER = 22
 
 
 def _call(action, text=None):

@@ -223,7 +223,7 @@ GROUP_MODE = False
 # sends as the user — is blocked. Groups get information-only tools.
 # load_skill is read-only and lets groups read the core_tools manual.
 SAFE_GROUP_TOOLS = {
-    "chat", "web", "weather", "air_quality", "news",
+    "chat", "web", "info",
     "show_last_result",
     "images", "tasks", "memory", "load_skill",
 }
@@ -249,6 +249,12 @@ GROUP_SAFE_ACTIONS = {
     # the gate resolves the alias before it consults the set, naming the cluster
     # without this row would have handed a group all four.
     "images": frozenset({"generate"}),
+    # `info` is one name for five acts and only three of them were ever group-safe:
+    # `weather`, `air_quality` and `news` each held their own allowlist entry. The
+    # two machine acts never did, and a group turn reading GPU, VRAM, RAM and CPU
+    # cores is not a permission this collapse gets to grant. Naming the cluster
+    # without this row would have handed a group all five.
+    "info": frozenset({"weather", "air_quality", "news"}),
 }
 
 
@@ -5584,7 +5590,7 @@ VALID_TOOLS = {
     "musicapp_control",
     "kali_task", "kali_scope",
     "screen", "files", "web", "tasks", "memory", "telegram", "gmail", "media",
-    "documents", "desktop", "images", "security_lab",
+    "documents", "desktop", "images", "security_lab", "info",
 }
 
 
@@ -7411,6 +7417,61 @@ def security_lab_tool(inp):
     return handler(argument) if takes_text else handler()
 
 
+INFO_ACTIONS = {
+    # action: (handler name, whether the handler takes the input). The `desktop`
+    # shape minus its last two columns: this cluster has argument-free acts, so it
+    # needs a "takes the text" column, and it has no input floors, so it does not
+    # need the minimum-length and hint columns.
+    #
+    # No act gains a floor here, which is the opposite ruling to `desktop` and
+    # `security_lab` and for a different reason. Those clusters refused an argument
+    # that made their handlers do something wrong; all three text acts already
+    # answer a blank meaningfully -- `air_quality` substitutes a default city, `news`
+    # falls through to world headlines, `weather` passes the string straight to
+    # `weather_news.get_weather`, which is the sentence a model reads today. A floor
+    # would replace three working defaults with one dispatcher string.
+    "weather": ("weather", True),
+    "air_quality": ("air_quality", True),
+    "news": ("news", True),
+    # `hardware_scan()` and `recommend_models()` take no argument: the retired arms
+    # called them with nothing, so handing either the envelope text would raise
+    # TypeError inside the turn.
+    "hardware": ("hardware_scan", False),
+    "models": ("recommend_models", False),
+}
+
+INFO_ACTION_EFFECTS = {
+    # Three of these five were already stated read-only by
+    # `verification_adapter.LEGACY_READ_ONLY_TOOLS`, so those rows are parity. The
+    # two machine acts are the change: neither was in that list nor had a spec, so
+    # `_actions_for` returned an empty verb set and a claim built on a hardware scan
+    # was unverifiable rather than verified. Stating it loosens the verifier for two
+    # acts on purpose, exactly as `security_lab` did for its three scans.
+    "weather": "read_only",
+    "air_quality": "read_only",
+    "news": "read_only",
+    "hardware": "read_only",
+    "models": "read_only",
+}
+
+
+def info_tool(inp):
+    """Answer a weather, air-quality, headlines, hardware or model-fit question.
+
+    Input: {"action": one of the info acts, "input": the place or topic}. The
+    resolved action picks the handler, and the handler is looked up by name at call
+    time, so a patched `agent.news` still answers.
+    """
+    data = inp if isinstance(inp, dict) else {"input": inp}
+    action = str(data.get("action", "")).strip().lower()
+    if action not in INFO_ACTIONS:
+        return ("ERROR: unknown info action %r. Use one of: %s."
+                % (action, ", ".join(sorted(INFO_ACTIONS))))
+    handler_name, takes_text = INFO_ACTIONS[action]
+    handler = _live_tool_func(globals()[handler_name])
+    return handler(_cluster_input_text(data)) if takes_text else handler()
+
+
 # Mirrors the Kali wrapper's caps; the wrapper enforces all three too.
 KALI_MAX_STEPS = 8
 KALI_MAX_STEP_TIMEOUT = 600
@@ -7877,20 +7938,34 @@ def _build_tool_registry():
             func=_screen_copilot_tool,
         ),
         ToolSpec(
-            name="weather",
-            description="Current weather and forecast for a place.",
-            input_schema=_input_string(),
+            name="info",
+            description=(
+                "Answer a fact about the world or the machine with one action: "
+                "weather gives current conditions for a place, air_quality the AQI "
+                "for a place, news headlines for a 'topic|count', hardware the GPU, "
+                "VRAM, RAM and CPU cores, and models the Ollama models that fit "
+                "them. The last two take no input. Input: {\"action\": one of "
+                "those, \"input\": the place or topic}."),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": sorted(INFO_ACTIONS)},
+                    # Typed as text, for the reason `security_lab` typed its arm:
+                    # the three text acts hand their argument to a network helper,
+                    # so a dict reaching one would raise instead of being refused.
+                    # The two silent acts ignore the field entirely.
+                    "input": {"type": "string"},
+                },
+                "required": ["action"],
+                "additionalProperties": False,
+            },
             effect_class="read_only",
+            # The number both retired specs advertised. `weather` and `news` each
+            # issued one HTTP call at 20 s, and the two machine acts issue none, so
+            # the cluster keeps the slower member's label rather than inventing one.
             timeout=20,
-            func=weather,
-        ),
-        ToolSpec(
-            name="news",
-            description="Current headlines, optionally 'category|count'.",
-            input_schema=_input_string(),
-            effect_class="read_only",
-            timeout=20,
-            func=news,
+            func=info_tool,
+            action_effects=dict(INFO_ACTION_EFFECTS),
         ),
         ToolSpec(
             name="tasks",
@@ -8337,7 +8412,7 @@ OBJECT_INPUT_TOOLS = frozenset({
     "edit_docx_safe", "sprite_control", "musicapp_control", "kali_task",
     "screen_copilot", "screen", "files", "system", "web", "tasks", "memory",
     "telegram", "delegate_task", "gmail", "media", "documents", "desktop",
-    "input_control", "images", "security_lab",
+    "input_control", "images", "security_lab", "info",
 })
 
 
@@ -8402,14 +8477,9 @@ def _execute_tool_impl(action):
     elif tool == 'watch_folder':           return watch_folder(inp)
     elif tool == 'stop_watching':          return stop_watching()
     elif tool == 'send_maps_url':          return send_maps_url(inp)
-    elif tool == 'weather':                return weather(inp)
-    elif tool == 'air_quality':            return air_quality(inp)
-    elif tool == 'news':                   return news(inp)
     elif tool == 'whitelist':              return whitelist(inp)
     elif tool == 'send_maps_list':         return send_maps_list(inp)
     elif tool == 'rag_index':              return index_documents(inp)
-    elif tool == 'hardware_scan':          return hardware_scan()
-    elif tool == 'recommend_models':       return recommend_models()
     else:                                  return f"ERROR: Unknown tool '{tool}'"
 
 

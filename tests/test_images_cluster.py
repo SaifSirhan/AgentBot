@@ -121,12 +121,15 @@ ADVERTISED_AFTER = 39
 # figures above served as both this cluster's chain endpoint and the live census.
 # The `security_lab` collapse broke that duality: it adds a cluster row, four alias
 # rows and one valid name, and takes four advertised members out and puts one back.
+# The `info` collapse moved the same four figures again: five alias rows and one
+# valid name added, five advertised members out and one cluster back, and one
+# declaration fewer, because only `weather` and `news` ever carried a spec.
 # The pair above stays as the history the chain-arithmetic leg checks; the totals
 # below are what the legs that read the tree now assert.
-DECLARATIONS_NOW = 23
-ALIASES_NOW = 97
-VALID_TOOLS_NOW = 135
-ADVERTISED_NOW = 36
+DECLARATIONS_NOW = 22
+ALIASES_NOW = 102
+VALID_TOOLS_NOW = 136
+ADVERTISED_NOW = 32
 
 
 def _call(action, text=None):

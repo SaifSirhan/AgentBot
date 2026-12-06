@@ -265,7 +265,9 @@ class TasksAliasTests(unittest.TestCase):
         # names, the seven `media` names, the five `documents` names, the three
         # `desktop` names, the seven `input_control` names, the four `images`
         # names and the four `security_lab` names.
-        self.assertEqual(len(tool_registry.ALIASES), 97)
+        # The list above stops at `security_lab`; the `info` collapse then
+        # added five rows (spec §9.21), which is what the live total reads.
+        self.assertEqual(len(tool_registry.ALIASES), 102)
 
     def test_an_old_name_runs_the_same_handler_as_the_cluster(self):
         seen = []
@@ -503,9 +505,10 @@ class TasksGroupModeTests(unittest.TestCase):
             self.assertNotIn(old, agent.SAFE_GROUP_TOOLS, old)
 
     def test_the_group_permission_is_declared_per_action(self):
-        # `images` joined when its own collapse narrowed the set to `generate`.
+        # `images` joined when its own collapse narrowed the set to `generate`,
+        # and `info` joined when its collapse kept only the three reads.
         self.assertEqual(set(agent.GROUP_SAFE_ACTIONS),
-                         {"web", "tasks", "memory", "images"})
+                         {"web", "tasks", "memory", "images", "info"})
         self.assertEqual(set(agent.GROUP_SAFE_ACTIONS["tasks"]),
                          set(GROUP_ACTIONS))
 

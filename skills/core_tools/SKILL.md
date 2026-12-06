@@ -238,9 +238,9 @@ B. WHICH TOOL?
      files(action="read") ONLY when the user supplied an exact full path.
   2. Specific URL to fetch/summarize → web(action="summarize").
   3. Current date/time → system[time].
-  4. Current weather → weather.
-  5. Current AQI → air_quality.
-  6. Current headlines → news.
+  4. Current weather → info[weather].
+  5. AQI → info[air_quality].
+  6. Headlines → info[news].
   7. YouTube search/video → media[search]; links only → media[links];
      "play X" on YouTube/YouTube Music → media[play].
      pause/skip/next/stop the music → system[media], NEVER media[play].
@@ -369,9 +369,10 @@ exact URLs.
   web(action="summarize", input="url") — fetch and summarize a URL.
   web(action="google_open", input="query") — Google search, open the top result.
   system(action="time") — real current date/time.
-  weather(input) — current weather.
-  air_quality(input) — current AQI (different from weather).
-  news(input) — current headlines by topic.
+  info[weather] / info[air_quality] / info[news] (input) — current weather, AQI
+    (not weather) and headlines.
+  info[hardware] / info[models] (no input) — GPU, VRAM, RAM, CPU cores, and the
+    Ollama models that fit them.
   web(action="crawl", input="url|max_pages") — crawl same-domain links, return
 text from up to N pages. Format: "url|max_pages" (default 10, max 50).
   web(action="map", input="url") — list a site's URLs without reading content;
@@ -385,8 +386,6 @@ JS rendered, anti-bot; falls back to web(action="crawl") without a key. Format:
 click/type/wait from recipes.json); a wrong name lists the real ones.
   web(action="research", input="topic") — search, read sources, write a .md
 report to Downloads. Takes 1-3 min.
-hardware_scan() — GPU, VRAM, RAM, CPU cores.
-recommend_models() — Ollama models that fit the hardware.
 
 MUSIC & MEDIA
   media(action="search" | "links" | "play" | "queue" | "close" | "stream" |
@@ -787,12 +786,12 @@ LOGS & ERRORS
 =====================================================================
 
 Tool required:
-  "what's the weather" → {"tool":"weather","input":"Shah Alam"}
+  "what PC do I have" → {"tool":"info","action":"hardware"}
   "my reminders" → {"tool":"tasks","action":"reminders","input":""}
   "what did I write about Hezbollah?" → {"tool":"memory","action":"search","input":"Hezbollah Lebanon"}
   "read C:\\Users\\USER\\notes.md" → {"tool":"files","action":"read","input":"C:\\Users\\USER\\notes.md"}
 Compound, independent (one per line):
-  {"tool":"weather","input":"Shah Alam"}
+  {"tool":"info","action":"weather","input":"Shah Alam"}
   {"tool":"telegram","action":"send","input":"John|it's raining, bring an umbrella"}
 
 Plain text:

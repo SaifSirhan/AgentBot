@@ -102,6 +102,15 @@ DESCRIPTIONS_BEFORE, DESCRIPTIONS_AFTER = 31, 29
 # Three of the four sat in FILE_TOOLS; `scan_process` was never listed there.
 FILE_TOOLS_BEFORE, FILE_TOOLS_AFTER = 8, 5
 KEYWORDS_BEFORE, KEYWORDS_AFTER = 25, 26
+# The live census, which the `info` collapse moved: five alias rows and one valid
+# name added, one declaration removed (`weather` and `news` carried specs and the
+# cluster carries one), four advertised names out net (five members leave, one
+# cluster row enters) and two catalog rows fewer, because three DESCRIPTIONS rows
+# and three EXTRA_KEYWORDS rows became one each. The *_AFTER pair above stays the
+# history `test_the_chain_arithmetic_closes` reads.
+DECLARATIONS_NOW, ALIASES_NOW = 22, 102
+VALID_TOOLS_NOW, ADVERTISED_NOW = 136, 32
+DESCRIPTIONS_NOW, KEYWORDS_NOW = 27, 24
 
 
 def _call(action, text=None):
@@ -139,7 +148,9 @@ class SecurityLabRegistryTests(unittest.TestCase):
         self.assertIsNotNone(_spec())
 
     def test_the_collapse_adds_exactly_one_declaration(self):
-        self.assertEqual(len(_toolspec_sites()), DECLARATIONS_AFTER)
+        # The live census, so the figure carries the `info` collapse too; the
+        # one-declaration delta this cluster landed is kept by the chain leg.
+        self.assertEqual(len(_toolspec_sites()), DECLARATIONS_NOW)
 
     def test_no_member_is_registered_anymore(self):
         for old in RETIRED:
@@ -148,7 +159,7 @@ class SecurityLabRegistryTests(unittest.TestCase):
                                   f"{old} must reach the cluster, not a spec")
 
     def test_the_collapse_adds_exactly_one_valid_name(self):
-        self.assertEqual(len(agent.VALID_TOOLS), VALID_TOOLS_AFTER)
+        self.assertEqual(len(agent.VALID_TOOLS), VALID_TOOLS_NOW)
         self.assertIn(CLUSTER, agent.VALID_TOOLS)
 
     def test_the_members_stay_valid_names(self):
@@ -160,7 +171,7 @@ class SecurityLabRegistryTests(unittest.TestCase):
 
     def test_the_members_leave_the_advertised_line(self):
         names = [n.strip() for n in agent._PROMPT_TOOL_NAMES.split(",")]
-        self.assertEqual(len(names), ADVERTISED_AFTER)
+        self.assertEqual(len(names), ADVERTISED_NOW)
         self.assertIn(CLUSTER, names)
         for old in RETIRED:
             with self.subTest(name=old):
@@ -270,8 +281,10 @@ class SecurityLabRegistryTests(unittest.TestCase):
 
 
 class SecurityLabAliasTests(unittest.TestCase):
-    def test_the_collapse_adds_exactly_four_alias_rows(self):
-        self.assertEqual(len(tool_registry.ALIASES), ALIASES_AFTER)
+    def test_the_alias_table_holds_the_live_total(self):
+        # Was `adds_exactly_four_alias_rows`; the four rows this cluster added are
+        # the chain leg's job, and the live total moved again when `info` landed.
+        self.assertEqual(len(tool_registry.ALIASES), ALIASES_NOW)
 
     def test_each_retired_name_resolves_to_its_action(self):
         for old, action in RETIRED.items():
@@ -634,7 +647,7 @@ class SecurityLabCatalogTests(unittest.TestCase):
         for old in RETIRED:
             with self.subTest(name=old):
                 self.assertNotIn(old, pc.DESCRIPTIONS)
-        self.assertEqual(len(pc.DESCRIPTIONS), DESCRIPTIONS_AFTER)
+        self.assertEqual(len(pc.DESCRIPTIONS), DESCRIPTIONS_NOW)
 
     def test_the_cluster_has_keyword_reach(self):
         # Each retired name got tokens free from its own spelling
@@ -642,7 +655,7 @@ class SecurityLabCatalogTests(unittest.TestCase):
         # `list`. A rowless cluster would keep only `security` and `lab`, so
         # "quarantine that file" would lose the reach it has today.
         self.assertIn(CLUSTER, pc.EXTRA_KEYWORDS)
-        self.assertEqual(len(pc.EXTRA_KEYWORDS), KEYWORDS_AFTER)
+        self.assertEqual(len(pc.EXTRA_KEYWORDS), KEYWORDS_NOW)
 
     def test_the_free_tokens_the_names_carried_are_all_replaced(self):
         carried = set(pc.EXTRA_KEYWORDS[CLUSTER])
@@ -768,11 +781,24 @@ def _pin_sites(source, rel):
     tree = ast.parse(source)
     consts = {}
     for node in tree.body:
-        if isinstance(node, ast.Assign):
+        if not isinstance(node, ast.Assign):
+            continue
+        if isinstance(node.value, ast.Constant) and isinstance(node.value.value, int):
             for t in node.targets:
-                if isinstance(t, ast.Name) and isinstance(node.value, ast.Constant) \
-                        and isinstance(node.value.value, int):
+                if isinstance(t, ast.Name):
                     consts[t.id] = node.value.value
+        elif (isinstance(node.value, ast.Tuple) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Tuple)
+                and len(node.targets[0].elts) == len(node.value.elts)):
+            # `ALIASES_BEFORE, ALIASES_AFTER = 93, 97` pins the same figure the
+            # single-target form does. The first version of this scanner read only
+            # single assignments, so the suite that owns it was the one suite whose
+            # stale legs it could not see.
+            for t, v in zip(node.targets[0].elts, node.value.elts):
+                if isinstance(t, ast.Name) and isinstance(v, ast.Constant) \
+                        and isinstance(v.value, int):
+                    consts[t.id] = v.value
+
     derived = {}
     for node in ast.walk(tree):
         if not isinstance(node, ast.Assign):
@@ -849,7 +875,7 @@ class SecurityLabPinTests(unittest.TestCase):
         self.assertEqual(stale, [], f"stale pins: {stale}")
 
     def test_the_live_declaration_census_agrees(self):
-        self.assertEqual(len(agent.TOOL_REGISTRY), DECLARATIONS_AFTER)
+        self.assertEqual(len(agent.TOOL_REGISTRY), DECLARATIONS_NOW)
 
     def test_the_before_figures_match_the_previous_cluster(self):
         # A chain is only honest if each link's `before` is the last link's `after`.

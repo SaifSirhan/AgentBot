@@ -260,7 +260,9 @@ class MemoryAliasTests(unittest.TestCase):
         # `security_lab` names. The literal is
         # the point: a silent extra row would mean a name was aliased that the
         # roadmap never listed.
-        self.assertEqual(len(tool_registry.ALIASES), 97)
+        # The list above stops at `security_lab`; the `info` collapse then
+        # added five rows (spec §9.21), which is what the live total reads.
+        self.assertEqual(len(tool_registry.ALIASES), 102)
 
     def test_the_last_name_to_name_alias_now_carries_an_action(self):
         name, payload = tool_registry.resolve_alias_target("remember_fact", "x")
@@ -494,9 +496,10 @@ class MemoryGroupModeTests(unittest.TestCase):
             self.assertNotIn(old, agent.SAFE_GROUP_TOOLS, old)
 
     def test_the_group_permission_is_declared_per_action(self):
-        # `images` joined when its own collapse narrowed the set to `generate`.
+        # `images` joined when its own collapse narrowed the set to `generate`,
+        # and `info` joined when its collapse kept only the three reads.
         self.assertEqual(set(agent.GROUP_SAFE_ACTIONS),
-                         {"web", "tasks", "memory", "images"})
+                         {"web", "tasks", "memory", "images", "info"})
         self.assertEqual(set(agent.GROUP_SAFE_ACTIONS["memory"]),
                          set(GROUP_ACTIONS))
 

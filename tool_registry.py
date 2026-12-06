@@ -201,6 +201,19 @@ ALIASES = {
     "scan_process": ("security_lab", "process"),
     "quarantine_file": ("security_lab", "quarantine"),
     "list_quarantine": ("security_lab", "quarantine_list"),
+    # The `info` cluster (roadmap Phase 1 step 8). Two of the five names had a
+    # ToolSpec and lost it for the cluster row; the other three arrive with their
+    # first schema, effect class, timeout and batch verdict here. `weather`,
+    # `air_quality` and `news` keep their words because each is a distinct question
+    # a model picks between. The machine pair shrinks: `hardware_scan` becomes
+    # `hardware` and `recommend_models` becomes `models` because inside an `info`
+    # namespace there is nothing to scan or recommend -- the act names the fact the
+    # caller wants, and `scan` already belongs to `security_lab`.
+    "weather": ("info", "weather"),
+    "air_quality": ("info", "air_quality"),
+    "news": ("info", "news"),
+    "hardware_scan": ("info", "hardware"),
+    "recommend_models": ("info", "models"),
 }
 
 

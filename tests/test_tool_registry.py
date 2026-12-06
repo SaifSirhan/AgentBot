@@ -233,25 +233,30 @@ class BatchModeActionAwareTests(unittest.TestCase):
     def setUp(self):
         self.registry = ToolRegistry()
         self.registry.register(domain_spec())
-        self.registry.register(make_spec(name="weather"))
+        # `weather` was the second name here until the `info` collapse gave it an
+        # ALIASES row: the batch resolver follows the table, so a local registry
+        # that declares `weather` now sees an unregistered `info` instead. The
+        # stand-in is a real flat name with no alias, which is what these legs
+        # actually need.
+        self.registry.register(make_spec(name="capability_health"))
 
     def test_bare_names_keep_working(self):
         mode, rejection = batch_execution_mode(
-            ["weather", "files"], self.registry)
+            ["capability_health", "files"], self.registry)
         self.assertIsNone(rejection)
         self.assertEqual(mode, BATCH_SEQUENTIAL)
 
     def test_a_read_action_in_a_mixed_cluster_batches_in_parallel(self):
         mode, rejection = batch_execution_mode(
             [{"tool": "files", "action": "read", "input": "a.txt"},
-             {"tool": "weather", "input": "Tokyo"}], self.registry)
+             {"tool": "capability_health", "input": "Tokyo"}], self.registry)
         self.assertIsNone(rejection)
         self.assertEqual(mode, BATCH_PARALLEL)
 
     def test_a_write_action_in_the_same_cluster_forces_sequential(self):
         mode, rejection = batch_execution_mode(
             [{"tool": "files", "action": "write", "input": "a.txt"},
-             {"tool": "weather", "input": "Tokyo"}], self.registry)
+             {"tool": "capability_health", "input": "Tokyo"}], self.registry)
         self.assertIsNone(rejection)
         self.assertEqual(mode, BATCH_SEQUENTIAL)
 
@@ -269,7 +274,7 @@ class BatchModeActionAwareTests(unittest.TestCase):
         self.assertEqual(rejection, BATCH_UNKNOWN_ERROR)
 
     def test_more_than_three_action_dicts_is_rejected(self):
-        item = {"tool": "weather", "input": "x"}
+        item = {"tool": "capability_health", "input": "x"}
         mode, rejection = batch_execution_mode([item] * 4, self.registry)
         self.assertIsNone(mode)
         self.assertEqual(rejection, BATCH_SIZE_ERROR)
@@ -290,8 +295,14 @@ class ResolveAliasTargetTests(unittest.TestCase):
                         "input": {"fact": "x", "source": "web"}}))
 
     def test_an_unknown_name_passes_through(self):
+        # The example was `weather` until the `info` collapse put that name in the
+        # table, which makes it the opposite of unknown. A name the table has never
+        # heard of must come back untouched, and the guard is what stops this leg
+        # passing against a name that later acquires a row.
+        self.assertNotIn("not_a_tool_at_all", ALIASES)
         self.assertEqual(
-            resolve_alias_target("weather", "Tokyo"), ("weather", "Tokyo"))
+            resolve_alias_target("not_a_tool_at_all", "x"),
+            ("not_a_tool_at_all", "x"))
 
     def test_a_collapsed_alias_injects_the_action(self):
         self.assertEqual(
@@ -317,8 +328,11 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         # aliases, so the one cluster row replaces them.
         "input_control",
         "screen",
-        "weather",
-        "news",
+        # `weather` and `news` were declared here by name and `air_quality`,
+        # `hardware_scan` and `recommend_models` were dispatcher branches with no
+        # spec at all; the `info` row is the first registration for those three,
+        # and all five retired spellings stay dispatchable aliases.
+        "info",
         "memory",
         "telegram",
         "gmail",

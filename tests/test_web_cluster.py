@@ -213,7 +213,9 @@ class WebAliasTests(unittest.TestCase):
         # five `documents` names, the three `desktop` names, the seven
         # `input_control` names, the four `images` names and the four
         # `security_lab` names.
-        self.assertEqual(len(tool_registry.ALIASES), 97)
+        # The list above stops at `security_lab`; the `info` collapse then
+        # added five rows (spec §9.21), which is what the live total reads.
+        self.assertEqual(len(tool_registry.ALIASES), 102)
 
     def test_an_old_name_runs_the_same_handler_as_the_cluster(self):
         seen = []
@@ -420,10 +422,10 @@ class WebGroupModeTests(unittest.TestCase):
 
     def test_the_group_permission_is_declared_per_action(self):
         # `tasks` joined the narrowed set in its own collapse, then `memory` for
-        # its read-only `brains`, then `images` for `generate` only; the web half
-        # of the rule is unchanged.
+        # its read-only `brains`, then `images` for `generate` only, then `info`
+        # for its three reads only; the web half of the rule is unchanged.
         self.assertEqual(set(agent.GROUP_SAFE_ACTIONS),
-                         {"web", "tasks", "memory", "images"})
+                         {"web", "tasks", "memory", "images", "info"})
         self.assertEqual(set(agent.GROUP_SAFE_ACTIONS["web"]), set(GROUP_ACTIONS))
 
     def test_search_still_runs_in_a_group_turn(self):
@@ -594,10 +596,13 @@ class WebGroupModeTests(unittest.TestCase):
         self.assertNotIn("web[None]", detail)
 
     def test_a_group_grant_of_an_unrestricted_tool_is_unchanged(self):
-        # The action-aware gate must not narrow the tools groups already had.
-        ok, detail, allowed, prompt = self._grant("weather")
+        # The action-aware gate must not narrow the tools groups already had. The
+        # example was `weather` until the `info` collapse gave that name an act and
+        # a row, which makes it the restricted case; `show_last_result` still has no
+        # row, so a grant of it crosses whole, exactly as it did before.
+        ok, detail, allowed, prompt = self._grant("show_last_result")
         self.assertTrue(ok, detail)
-        self.assertEqual(allowed, {"weather"})
+        self.assertEqual(allowed, {"show_last_result"})
 
     def test_the_shared_rule_reads_a_retired_spelling_by_its_action(self):
         # The rule takes the name the model wrote, not the canonical one, so the

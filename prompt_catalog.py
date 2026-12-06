@@ -26,8 +26,12 @@ STREMIO_TOOLS = frozenset({
     "input_control", "system", "screen",
 })
 
-WEATHER_TOOLS = frozenset({"weather"})
-AIR_QUALITY_TOOLS = frozenset({"air_quality"})
+# The cluster that answers a weather, AQI, headlines, hardware or model-fit
+# question. It is filed on the cluster name the way `media` is, and it keeps the
+# two rule groups its members carried: `weather` and `air_quality` each had their
+# own, so a branch that returned only one would stop an AQI turn loading the rules
+# the retired `air_quality` name loaded.
+INFO_TOOLS = frozenset({"info"})
 MUSIC_TOOLS = frozenset({"media"})
 
 # On-demand tools: only a security turn carries them, so the static prompt
@@ -51,9 +55,12 @@ DESCRIPTIONS = {
         "drive MusicAppDesktop with an object. Pause, skip and stop the system "
         "player are system[media]. Input: {\"action\": one of those, "
         "\"input\": the argument}."),
-    "weather": "Current weather for a place.",
-    "air_quality": "Air quality index for a place.",
-    "news": "Current headlines by topic.",
+    "info": (
+        "Answer a fact about the world or the machine with one action: weather = a "
+        "place, air_quality = a place's AQI, news = 'topic|count', hardware = GPU, "
+        "VRAM, RAM and CPU cores, models = the Ollama models that fit them. The last "
+        "two take no input. Input: {\"action\": one of those, \"input\": the place "
+        "or topic}."),
     "tasks": (
         "Track work with one action: add a task title, complete/focus/activate "
         "by exact title, list tasks with Qoder delegation state, todo "
@@ -175,9 +182,16 @@ EXTRA_KEYWORDS = {
                       "keyboard", "macro", "movie", "pixel", "play", "record",
                       "save", "screen", "stremio", "terminal", "text", "type",
                       "uia", "window", "write"),
-    "weather": ("weather", "forecast", "temperature"),
-    "air_quality": ("aqi", "air", "quality", "pollution"),
-    "news": ("news", "headlines", "today"),
+    # The union of the three retired rows, plus the four tokens
+    # `hardware_scan` and `recommend_models` each used to earn from their own
+    # spelling and six words a hardware or model question actually says. The two
+    # machine names never had a keyword row, so their reach was exactly those four
+    # tokens; a row that carried only the weather words would lose all four the way
+    # `input_control` recorded losing `pixel`. `memory` is deliberately absent: the
+    # RAM question belongs here, and the fact store keeps the word.
+    "info": ("air", "aqi", "cpu", "device", "forecast", "gpu", "hardware",
+             "headlines", "model", "models", "news", "pollution", "quality", "ram",
+             "recommend", "scan", "temperature", "today", "vram", "weather"),
     "tasks": ("task", "tasks", "todo", "reminder", "reminders", "schedule",
               "add", "create", "complete", "done", "finish", "focus",
               "activate", "start", "list", "show", "ledger", "remind", "timer",
@@ -237,10 +251,8 @@ def build_tools(valid_tools: frozenset[str]) -> tuple[prompt_router.Tool, ...]:
         groups = []
         if name in STREMIO_TOOLS:
             groups = ["stremio", "os"]
-        elif name in WEATHER_TOOLS:
-            groups = ["weather"]
-        elif name in AIR_QUALITY_TOOLS:
-            groups = ["air_quality"]
+        elif name in INFO_TOOLS:
+            groups = ["weather", "air_quality"]
         elif name in MUSIC_TOOLS:
             groups = ["music"]
         elif name in SECURITY_TOOLS:
