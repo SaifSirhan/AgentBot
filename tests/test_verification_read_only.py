@@ -12,6 +12,7 @@ Both are fixed in the adapter, which is where AgentBot's turn log meets the
 engine. The engine's mutation guards stay exactly as strict for first-person
 claims.
 """
+import json
 import os
 import sys
 import unittest
@@ -177,6 +178,64 @@ class ReportedSpeechTests(unittest.TestCase):
 
     def test_reportage_exemption_needs_a_successful_read_only_tool(self):
         self.assertFalse(_supported([], NEWS_REPLY))
+
+
+class EvidenceCallableEnvelopeTests(unittest.TestCase):
+    """§14 item 76: every callable row of `DOMAIN_ACTION_EVIDENCE` is handed the
+    unwrapped `input`, never the JSON envelope.
+
+    The envelope fix landed with the `skills` collapse because that was the first
+    cluster whose acts carried a grammar, so the item owed the same check for the
+    rows that predate it. This census is the answer: seven callable rows in four
+    domains, and the three clusters the item named have nothing to check —
+    `desktop` has no rows at all, `images` and `security_lab` carry flat verb
+    sets. Each sample below is chosen so the envelope spelling and the unwrapped
+    spelling *disagree*, which is what stops the leg from passing vacuously.
+    """
+
+    # (row, expected evidence for the real grammar, discriminating sample)
+    ROWS = (
+        (("system", "media"), frozenset({"stop"}), "stop"),
+        (("tasks", "schedule"), frozenset(), "remove|3"),
+        (("tasks", "todo"), frozenset({"delete"}), "remove: buy milk"),
+        (("telegram", "delete"), frozenset({"delete"}), "Ali|hi|confirm"),
+        (("skills", "manage"), frozenset({"create"}), "create|alpha|body"),
+        (("skills", "publish"), frozenset({"publish"}), "post|hello"),
+        (("skills", "autocorrect"), frozenset({"delete"}), "remove sirhan"),
+    )
+
+    def test_each_callable_row_evidences_its_own_grammar(self):
+        for (domain, act), want, sample in self.ROWS:
+            with self.subTest(row="%s[%s]" % (domain, act)):
+                got = va._actions_for(domain, {"tool": domain, "action": act,
+                                               "input": sample})
+                self.assertEqual(got, want)
+
+    def test_the_unwrapped_argument_is_load_bearing(self):
+        for (domain, act), want, sample in self.ROWS:
+            with self.subTest(row="%s[%s]" % (domain, act)):
+                entry = va.DOMAIN_ACTION_EVIDENCE[(domain, act)]
+                self.assertTrue(callable(entry))
+                envelope = json.dumps({"tool": domain, "action": act, "input": sample})
+                self.assertNotEqual(frozenset(entry(envelope)), want,
+                                    "a callable that cannot tell the envelope from "
+                                    "the grammar makes this leg measure nothing")
+
+    def test_the_callable_rows_are_exactly_seven_in_four_domains(self):
+        callable_rows = sorted(k for k, v in va.DOMAIN_ACTION_EVIDENCE.items()
+                               if callable(v))
+        self.assertEqual(callable_rows, sorted(row for row, _, _ in self.ROWS))
+        self.assertEqual({domain for domain, _ in callable_rows},
+                         {"system", "tasks", "telegram", "skills"})
+
+    def test_desktop_images_and_security_lab_carry_no_callable_row(self):
+        domains = {domain for domain, _ in va.DOMAIN_ACTION_EVIDENCE}
+        self.assertNotIn("desktop", domains)
+        for domain in ("images", "security_lab"):
+            self.assertIn(domain, domains)
+            self.assertEqual(
+                [act for (d, act), entry in va.DOMAIN_ACTION_EVIDENCE.items()
+                 if d == domain and callable(entry)], [])
 
 
 if __name__ == "__main__":

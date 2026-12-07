@@ -212,7 +212,38 @@ class RoutingTests(unittest.TestCase):
 
 
 class ExplicitToolRequestTests(unittest.TestCase):
+    """A matcher test, not a catalog test (§14 item 79, ruled 2026-12-07).
+
+    All four fixture names are retired spellings now, one per collapsed cluster:
+    `notify` is `system[notify]`, `weather` is `info[weather]`, `remember` is
+    `memory[remember]` and `watch_system_condition` is `skills[watch_condition]`.
+    That is deliberate and stays correct, because the legs hand `NAMES` to
+    `explicitly_requested_tool_names` as an argument and the function never reads
+    the registry -- `test_the_matcher_never_reads_the_registry` is the leg that
+    proves it. So do not "refresh" these names when the next collapse lands; the
+    fixture only needs a prose-colliding word, a use-verb target and a snake_case
+    identifier, which is what it has.
+    """
+
     NAMES = ("notify", "weather", "remember", "watch_system_condition")
+
+    def test_the_matcher_never_reads_the_registry(self):
+        # A name no tool has ever had behaves exactly like a live one, so the
+        # retired spellings above cannot be quietly load-bearing. Both directions
+        # are exercised with unknown names: a snake_case identifier is a request on
+        # sight, a plain word needs a use-verb in front of it.
+        self.assertNotIn("zzz_not_a_tool", tool_registry.ALIASES)
+        self.assertNotIn("zzznotatool", tool_registry.ALIASES)
+        self.assertEqual(
+            pr.explicitly_requested_tool_names("use zzz_not_a_tool now",
+                                               ("zzz_not_a_tool",)),
+            ("zzz_not_a_tool",))
+        self.assertEqual(
+            pr.explicitly_requested_tool_names("zzznotatool me please",
+                                               ("zzznotatool",)), ())
+        self.assertEqual(
+            pr.explicitly_requested_tool_names("use zzznotatool now",
+                                               ("zzznotatool",)), ("zzznotatool",))
 
     def test_prose_that_collides_with_a_tool_name_is_not_a_request(self):
         for request in (

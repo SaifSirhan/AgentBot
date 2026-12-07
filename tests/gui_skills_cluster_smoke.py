@@ -39,12 +39,15 @@ whole-tool seat while none of the ten ever had one, so naming `skills` in
 `SAFE_GROUP_TOOLS` would have handed a group turn clipboard reads, folder watchers,
 the autocorrect dictionary, skill deletion and a public post.
 
-Two findings are reported rather than gated, both inherited from the retired
-names: the `autocorrect` evidence callable splits on a pipe while `whitelist`'s
-grammar is `add <word>` and `remove <word>` with a space, so neither direction of
-a real call evidences anything; and the group refusal quotes an act only for a
-cluster that has a `GROUP_SAFE_ACTIONS` row, so `skills` is refused by its bare
-name and the prompt's block list has to match that idiom.
+One finding is reported rather than gated: the group refusal quotes an act only for
+a cluster that has a `GROUP_SAFE_ACTIONS` row, so `skills` is refused by its bare
+name and the prompt's block list has to match that idiom. Its companion -- the
+`autocorrect` evidence callable splitting on a pipe while the grammar is
+`add <word>` / `remove <word>` with a space -- was a note when this smoke was
+written and is gate 9c now, because §14 item 77 was ruled to fix the callable
+rather than carry the defect (2026-12-07). The inherited-note channel that leg
+reported through is removed with it: no other leg in this smoke used it, so the
+list and its two report lines would have been a path nothing writes to.
 """
 import os
 import sys
@@ -100,7 +103,6 @@ HANDLERS = {
 
 results = []
 skips = []
-notes = []
 provider_hits = []
 transport_hits = []
 library_calls = []
@@ -574,14 +576,13 @@ try:
             envelope.append(old)
     check("flat_names_still_evidence_inside_an_envelope", envelope, [])
 
-    # 9c. Inherited, not gated: the autocorrect matcher splits on a pipe, the
-    #     grammar uses a space, so a removal evidences exactly what an add does.
+    # 9c. §14 item 77, ruled 2026-12-07: this matcher split on a pipe while the
+    #     handler's grammar is `add <word>` / `remove <word>` with a space, so
+    #     neither direction of a real call evidenced anything. The callable now
+    #     speaks the real grammar, so this is a gate rather than a note.
     add = sorted(va._actions_for(CLUSTER, call("autocorrect", "add smokezword")))
     rem = sorted(va._actions_for(CLUSTER, call("autocorrect", "remove smokezword")))
-    ok = add != rem
-    notes.append(("autocorrect_removal_is_distinguishable", ok, f"add={add} remove={rem}"))
-    print("%-52s %s  add=%r remove=%r" % ("autocorrect_removal_is_distinguishable",
-                                          "PASS" if ok else "INHERITED", add, rem))
+    check("autocorrect_removal_is_distinguishable", (add, rem), ([], ["delete"]))
 
     # 10. Batch mode: the only read act batches in parallel, and a retired spelling
     #     is classified by its resolved act rather than as an unknown tool.
@@ -777,16 +778,11 @@ try:
           agent._call_deepseek_native is _no_transport, True)
 
     failed = [label for label, ok, _ in results if not ok]
-    noted = [label for label, ok, _ in notes if not ok]
     print(f"\n{len(results) - len(failed)}/{len(results)} checks passed"
-          + (f", {len(skips)} live-skipped" if skips else ", no live skips")
-          + (f", {len(noted)} inherited" if noted else ""))
+          + (f", {len(skips)} live-skipped" if skips else ", no live skips"))
     for label in failed:
         got = next(g for l, o, g in results if l == label)
         print("  FAILED:", label, "got=", repr(got)[:200])
-    for label in noted:
-        got = next(g for l, o, g in notes if l == label)
-        print("  INHERITED (not gated, §14):", label, "got=", repr(got)[:200])
     for label in skips:
         print("  LIVE-SKIPPED:", label)
     code = 0 if not failed else 1

@@ -639,17 +639,17 @@ class SkillsEvidenceTests(unittest.TestCase):
                 self.assertIs(va.DOMAIN_ACTION_EVIDENCE[(CLUSTER, action)],
                               va.TOOL_EVIDENCE[old])
 
-    def test_the_autocorrect_evidence_defect_is_carried_not_fixed(self):
-        # The `_whitelist` callable splits on a pipe, but the real grammar is
-        # `remove <word>` and `add <word>` with a space, so neither direction of a
-        # real call has ever been provable. Only a pipe spelling the tool would
-        # refuse evidences a delete, which is the shape of the bug: the matcher was
-        # written against a grammar the handler never had. The collapse carries the
-        # callable as it stands; the defect is a design-spec finding.
+    def test_the_autocorrect_act_evidences_a_removal_in_the_real_grammar(self):
+        # §14 item 77, ruled 2026-12-07: the matcher is fixed rather than carried.
+        # `whitelist`'s grammar is `add <word>` / `remove <word>` / `list`, all
+        # space-separated (agent.py:5405), so a removal is the only direction that
+        # evidences anything and it must be distinguishable from an add. The pipe
+        # spelling used to be the only input that returned `delete`, and it is one
+        # the handler refuses outright, so it now evidences nothing.
         self.assertEqual(
             va._actions_for(CLUSTER, {"action": "autocorrect",
                                       "input": "remove sirhan"}),
-            frozenset())
+            frozenset({"delete"}))
         self.assertEqual(
             va._actions_for(CLUSTER, {"action": "autocorrect",
                                       "input": "add sirhan"}),
@@ -661,7 +661,10 @@ class SkillsEvidenceTests(unittest.TestCase):
         self.assertEqual(
             va._actions_for(CLUSTER, {"action": "autocorrect",
                                       "input": "remove|sirhan"}),
-            frozenset({"delete"}))
+            frozenset())
+        # The retired flat spelling takes the same callable, so both routes agree.
+        self.assertEqual(va._actions_for("whitelist", "remove sirhan"),
+                         frozenset({"delete"}))
 
     def test_the_publish_act_evidences_a_post_only(self):
         self.assertEqual(

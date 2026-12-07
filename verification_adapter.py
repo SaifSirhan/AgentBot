@@ -172,7 +172,13 @@ def _schedule_task(tool_input):
 
 
 def _whitelist(tool_input):
-    action = tool_input.split("|", 1)[0].strip().lower()
+    # `whitelist` takes a space-separated grammar (`add <word>` / `remove <word>`
+    # / `list`, agent.py:5405), unlike the pipe-grained callables above it. This
+    # split said "pipe" until §14 item 77 was ruled on 2026-12-07, which meant a
+    # real removal evidenced nothing while a pipe spelling the handler rejects
+    # evidenced a delete. An empty argument is reachable from the act's own
+    # probes, hence the fallback token rather than indexing `split()` directly.
+    action = (tool_input.split() or [""])[0].lower()
     return {"delete"} if action == "remove" else set()
 
 
@@ -365,13 +371,14 @@ DOMAIN_ACTION_EVIDENCE = {
     # "I set a threshold alert" evidenced nothing before the collapse and still does.
     # Stating those two would be inventing an effect the retired names never declared.
     #
-    # `autocorrect` carries a known defect rather than fixing it. The flat callable
-    # splits its argument on a pipe, but `whitelist`'s real grammar is `add <word>`
-    # and `remove <word>` with a space, so neither direction of a real call has ever
-    # been provable; only a pipe spelling the handler would refuse returns `delete`.
-    # Rewriting the callable while moving it would hide a bug in a rename; it is
-    # recorded as a design-spec finding instead, and `tests/test_skills_cluster.py`
-    # pins the current behaviour on all four spellings.
+    # `autocorrect` was the one act whose callable did not speak its handler's
+    # grammar: the flat `_whitelist` split its argument on a pipe while
+    # `whitelist` takes `add <word>` / `remove <word>` / `list` with a space, so
+    # a real removal evidenced nothing and only a pipe spelling the handler
+    # rejects returned `delete`. The callable is fixed rather than worked around
+    # (§14 item 77, ruled 2026-12-07); the row still rides it by identity so the
+    # retired flat spelling and the act cannot drift apart, and
+    # `tests/test_skills_cluster.py` pins all four spellings.
     ("skills", "manage"): TOOL_EVIDENCE["skill_manage"],
     ("skills", "watch"): TOOL_EVIDENCE["watch_folder"],
     ("skills", "unwatch"): TOOL_EVIDENCE["stop_watching"],

@@ -29,6 +29,7 @@ Run: python -m unittest tests.test_tasks_cluster -v
 """
 import json
 import inspect
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -135,6 +136,19 @@ def _identity(tool, text, action=None):
 
 def _words(text):
     return max(1, len(str(text).split()))
+
+
+def _control_arms(source, pattern):
+    """Every dispatcher arm a positive control may name (§14 item 78, ruled 2026-12-07).
+
+    A collapse reaches a tool name by giving it an `ALIASES` row and deleting its
+    arm, so a name with no alias row is one no planned collapse can retire. The
+    result is sorted for determinism; an empty result means either the needle's
+    idiom left the dispatcher or every remaining arm is collapsible, and a
+    hardcoded name would have hidden both by going quietly stale.
+    """
+    return sorted(name for name in set(re.findall(pattern, source))
+                  if name in agent.VALID_TOOLS and name not in tool_registry.ALIASES)
 
 
 class TasksRegistrationTests(unittest.TestCase):
@@ -398,10 +412,14 @@ class TasksAliasTests(unittest.TestCase):
     def test_the_five_branches_are_no_longer_in_the_dispatcher(self):
         # These legs read `agent.execute_tool`, a ten-line wrapper with no
         # branches at all, so they passed whatever the dispatcher did. The
-        # dispatcher is `_execute_tool_impl`. `chat` is the positive control: the
-        # same needle matches a branch the dispatcher really still owns.
+        # dispatcher is `_execute_tool_impl`. The positive control is derived by
+        # the carrier rule of §14 item 78 rather than hardcoded, so the same
+        # needle matches a branch the dispatcher really still owns.
         source = inspect.getsource(agent._execute_tool_impl)
-        self.assertIn("tool == 'chat'", source)
+        arms = _control_arms(source, r"tool == '(\w+)'")
+        self.assertTrue(arms, "no non-collapsible `tool == '…'` arm left to "
+                              "control against, so the needles prove nothing")
+        self.assertIn("tool == '%s'" % arms[0], source)
         for old in WAS_BRANCH:
             with self.subTest(name=old):
                 self.assertNotIn(f"tool == '{old}'", source)
@@ -410,14 +428,18 @@ class TasksAliasTests(unittest.TestCase):
         # A branch left behind is a second path around the cluster's guard, and
         # it keeps the retired name in the prompt census by accident. The call
         # form is the leftover shape here, so the control needle has to name an
-        # arm the dispatcher really still owns. It has been repointed three times:
-        # `edit_docx_safe(inp)` until the `documents` collapse took that arm out,
-        # then `click_coordinates(inp)` until the `input_control` collapse did the
-        # same, then `watch_folder(inp)` until the `skills` collapse retired it
-        # with its other nine members. `run_command(inp)` stays: §5 keeps it
-        # standalone, so no planned cluster takes this arm.
+        # arm the dispatcher really still owns. It was hardcoded and repointed
+        # three times: `edit_docx_safe(inp)` until the `documents` collapse took
+        # that arm out, then `click_coordinates(inp)` until the `input_control`
+        # collapse did the same, then `watch_folder(inp)` until the `skills`
+        # collapse retired it with its other nine members. §14 item 78 was ruled
+        # on 2026-12-07 to forbid exactly that: no suite may name a collapsible
+        # arm as its control, so the arm is derived from `ALIASES` on every run.
         source = inspect.getsource(agent._execute_tool_impl)
-        self.assertIn("run_command(inp)", source)
+        arms = _control_arms(source, r"\b(\w+)\(inp\)")
+        self.assertTrue(arms, "no non-collapsible `name(inp)` call site left to "
+                              "control against, so the needles prove nothing")
+        self.assertIn("%s(inp)" % arms[0], source)
         self.assertNotIn("list_reminders()", source)
         self.assertNotIn("set_reminder_at(inp)", source)
         self.assertNotIn("todo(inp)", source)
