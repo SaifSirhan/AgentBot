@@ -150,6 +150,13 @@ only so a stale provider string in an old config or an `/eval` run cannot select
 something that no longer exists.
 
 `run_builtin_suite(name=...)` installs the suite into the per-user eval store,
-runs it, and records `selection_accuracy`, `wrong_tool_rate`, and `errors` in
-the run JSON. Do not edit a suite's cases to make a run pass — add a new
-versioned suite instead, and re-run the same version on both sides of a change.
+runs it, and records `pass_rate`, `scored_cases`, `selection_accuracy`,
+`wrong_tool_rate`, `action_invisible_rate`, `refusal_rate`, `format_miss_rate`,
+`premature_action_rate` and `errors` in the run JSON. Every miss carries one
+`outcome`: the wrong cluster (`wrong_tool`), the right cluster with an action
+that never reached the scored pair (`action_invisible` — see the phase-1 spec,
+§14 item 84), a reply that chose nothing (`refusal`), or a reply that was not
+JSON (`unformatted`). Only `hit` and `wrong_tool` are counted as a decided
+selection, so an invisible action cannot deflate `selection_accuracy`. Do not
+edit a suite's cases to make a run pass — add a new versioned suite instead, and
+re-run the same version on both sides of a change.
