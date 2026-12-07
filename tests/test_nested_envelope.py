@@ -135,5 +135,27 @@ class NestedDispatchTest(unittest.TestCase):
             spec.action_effects["write"])
 
 
+class GroupModeTest(unittest.TestCase):
+    """Group turns are gated on the resolved pair, so the spelling now matters.
+
+    `_group_call_allowed` refuses a call whose action it cannot see, which means
+    reading a nested verb also lets a group-safe verb through a door that was
+    closed to the same reply written as a flat sibling. These two cases pin that
+    the grant follows the action and nothing else.
+    """
+
+    def test_a_group_safe_nested_verb_is_allowed_as_its_flat_spelling_is(self):
+        flat = {"tool": "web", "action": "search", "input": "kolam"}
+        nested = {"tool": "web", "input": _nested("search", input="kolam")}
+        self.assertTrue(agent._group_call_allowed("web", flat))
+        self.assertEqual(agent._group_call_allowed("web", nested),
+                         agent._group_call_allowed("web", flat))
+
+    def test_a_nested_verb_outside_the_group_allowlist_is_still_refused(self):
+        self.assertNotIn("open", agent.GROUP_SAFE_ACTIONS["web"])
+        self.assertFalse(agent._group_call_allowed(
+            "web", {"tool": "web", "input": _nested("open", url="http://x")}))
+
+
 if __name__ == "__main__":
     unittest.main()
