@@ -267,11 +267,32 @@ def _clean_action(value: Any) -> str | None:
     return None
 
 
+def _nested_call(value: Any) -> Any:
+    """A call object that arrived as a JSON string, or None.
+
+    A model that has seen the native envelope sometimes hands the whole object
+    to the text protocol's `input` instead of spreading it beside `tool`. Only a
+    string that is entirely one JSON object qualifies: prose that quotes a
+    fragment, or a `repr`-style spelling, must stay opaque.
+    """
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not (text.startswith("{") and text.endswith("}")):
+        return None
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
 def action_of(payload: Any) -> str | None:
     """The action one call performs, from any payload shape the loops emit.
 
     The main agent loop keeps `action` beside `tool`; the native object
-    envelope and the autonomous loop carry it inside `input` / `args`.
+    envelope and the autonomous loop carry it inside `input` / `args`, and a
+    model that flattened that object into a string carries it there too.
     """
     if not isinstance(payload, dict):
         return None
@@ -281,6 +302,12 @@ def action_of(payload: Any) -> str | None:
     for key in ("input", "args"):
         inner = payload.get(key)
         if isinstance(inner, dict):
+            action = _clean_action(inner.get("action"))
+            if action is not None:
+                return action
+    for key in ("input", "args"):
+        inner = _nested_call(payload.get(key))
+        if inner is not None:
             action = _clean_action(inner.get("action"))
             if action is not None:
                 return action
@@ -504,6 +531,22 @@ class ToolSpec:
 
     def validate(self, value: Any) -> None:
         validate_input(self.input_schema, value)
+
+    def promote_nested_input(self, value: Any) -> dict | None:
+        """The call object a stringified `input` carries, if this spec allows it.
+
+        Reading the nested spelling is only half of it. The object may replace
+        `input` when its action is one this cluster declares and nothing else:
+        an unknown verb, a cluster with no verbs, and a plain string all return
+        None, so they fail validation exactly as they did before.
+        """
+        nested = _nested_call(value)
+        if nested is None:
+            return None
+        action = _clean_action(nested.get("action"))
+        if action is None or action not in self._declared_actions():
+            return None
+        return nested
 
     def catalog_description(self) -> str:
         """Schema-bearing description shared by the prompt and catalog."""

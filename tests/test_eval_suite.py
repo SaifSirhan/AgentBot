@@ -312,17 +312,40 @@ class OutcomeScoringTests(unittest.TestCase):
 
     # §14 item 84, the label half. The model's native envelope nests the act
     # inside a JSON *string*: {"tool": "files",
-    # "input": "{\"action\": \"read\", ...}"}. `tool_registry.action_of` descends
-    # into `input` only when that value is a dict, so the scored pair is
-    # ("files", None): the cluster was chosen correctly and only the action is
-    # invisible. `evals._outcome` used to file that under `wrong_tool`, the same
-    # bucket as a genuine mis-selection, which is why the step-9 eval's largest
-    # loss (18/15/14 per repeat, scratch/step9_miss_class.py) could not be told
-    # apart from a regression. This splits the label only. It changes no verdict:
-    # the case still fails, still counts in `scored_cases`, and still leaves
-    # `selection_accuracy` where it was.
-    NESTED_ENVELOPE = json.dumps({"action": "read",
-                                  "path": "C:\\notes.txt"})
+    # "input": "{\"action\": \"read\", ...}"}. A nested verb the cluster
+    # declares is now read, and one it does not declare is scored as the wrong
+    # verb (tests.test_nested_envelope), so what is left invisible is a nested
+    # call object with no verb in it at all: the scored pair is ("files", None)
+    # because the reply named no action. `evals._outcome` used to file that under
+    # `wrong_tool`, the same bucket as a genuine mis-selection, which is why the
+    # step-9 eval's largest loss (18/15/14 per repeat,
+    # scratch/step9_miss_class.py) could not be told apart from a regression.
+    # This splits the label only. It changes no verdict: the case still fails,
+    # still counts in `scored_cases`, and still leaves `selection_accuracy`
+    # where it was.
+    NESTED_ENVELOPE = json.dumps({"path": "C:\\notes.txt"})
+
+    def test_a_declared_nested_action_now_scores_as_a_choice(self):
+        """The other half of item 84: reading the spelling makes it a hit."""
+        result, run = self.score(
+            {"id": "f", "request": "Read C:\\notes.txt",
+             "expected_tool": "files", "expected_action": "read"},
+            {"tool": "files", "input": json.dumps(
+                {"action": "read", "input": "C:\\notes.txt"})})
+        self.assertTrue(result["passed"])
+        self.assertEqual("hit", result["outcome"])
+        self.assertEqual(0.0, run["action_invisible_rate"])
+
+    def test_an_undeclared_nested_verb_is_the_wrong_verb_not_an_invisible_one(self):
+        """Reading the spelling must not turn a bad verb into an uncounted one."""
+        result, run = self.score(
+            {"id": "f", "request": "Read C:\\notes.txt",
+             "expected_tool": "files", "expected_action": "read"},
+            {"tool": "files", "input": json.dumps({"action": "teleport"})})
+        self.assertFalse(result["passed"])
+        self.assertEqual("wrong_tool", result["outcome"])
+        self.assertEqual(1.0, run["wrong_tool_rate"])
+        self.assertEqual(0.0, run["action_invisible_rate"])
 
     def test_a_right_cluster_with_an_invisible_action_is_not_wrong_tool(self):
         result, run = self.score(
@@ -430,7 +453,7 @@ class RepeatAveragingTests(unittest.TestCase):
             {"id": "inv", "request": "a", "expected_tool": "files",
              "expected_action": "read"}]}
         action = {"tool": "files",
-                  "input": json.dumps({"action": "read", "path": "x.txt"})}
+                  "input": json.dumps({"path": "x.txt"})}
         reply = {"action": action, "provider": "fake", "parse_ok": True,
                  "empty_reply": False, "raw": json.dumps(action)}
         with tempfile.TemporaryDirectory() as tmp:

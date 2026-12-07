@@ -8573,6 +8573,9 @@ def _execute_tool_impl(action):
 
     spec = TOOL_REGISTRY.get(tool)
     if spec is not None:
+        nested = spec.promote_nested_input(inp)
+        if nested is not None:
+            inp = nested
         if spec.action_effects:
             inp = _domain_payload(raw_tool, action, inp)
         try:
