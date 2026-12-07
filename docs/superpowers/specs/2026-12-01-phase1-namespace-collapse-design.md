@@ -191,6 +191,13 @@ why that is not optional.
 | `agent.py:7744-7746` batch key, `:7767-7768` single call | hash built from `(tool, input)`; the sibling `action` field is dropped | guard receives the resolved action — §5.5 |
 | `tests/test_parallel_batch.py` (7 sites), `tests/test_tool_registry.py` (3 sites) | name-list calls | retargeted to pair form |
 
+**`Tool.keywords` is absent from this table on purpose.** `prompt_catalog.build_tools` writes it
+(`prompt_catalog.py:301`) and no production reader exists: the only consumers in the tree are this
+repository's own tests and smokes, which §9.10 already records. §14 item 80 originally said this table
+"lists `Tool.keywords` as a consumer without saying it is inert"; measured on 2026-12-07 that is false — the
+word does not appear anywhere in §5.3 — so the item is closed by correcting its own citation rather than by
+deleting a claim or switching a scorer on.
+
 **Test retargeting is disclosed, not hidden.** No test is deleted, and no assertion is loosened: the
 only change is the argument shape those helpers pass. `tests/test_verification_read_only.py:52-57`
 keeps asserting read-only vs mutation per tool; the collapsed cases gain an action argument.
@@ -419,7 +426,10 @@ prompts, skill docs, and stored macros rather than live config.
 7. **`security_lab`** — **landed 2026-12-06 (§9.20)** with **4** members, not §4's original 9: the collapse is
    declaration-only and the scope check and two-tier approval underneath stay byte-identical.
 8. `info`, then `skills` last, with `capability_health`, `execute_python`, `run_command`,
-   `sprite_control`, `screen_copilot`, `delegate_to_qoder` kept standalone where §5/§F require it.
+   `sprite_control`, `screen_copilot`, `delegate_task` and `load_skill` kept standalone where §5/§F require it.
+   (Two corrections made on 2026-12-07 while §14 item 72 was ruled: this line named `delegate_to_qoder`, which is
+   the `qoder_delegate.py` function rather than the advertised `delegate_task` tool, and it omitted `load_skill`,
+   which step 8b in fact left standalone for the three reasons §F's roster records.)
 9. Re-run §3.1 payload dump and §3.2 eval suite; update docs in the same change as step 8.
 
 If a cluster measurably *hurts* selection accuracy, split it back out and record the number — that is
@@ -3995,7 +4005,200 @@ and a new **§16 (Appendix F)** supplies the standalone roster that four existin
 comment counts item 81 lists, corrected after the sweep pair and followed by re-run gates rather than by an
 assumption that prose is inert.
 
-## 12. Out of scope, restated
+### 9.23 Step 8's rulings closed (2026-12-07)
+
+Six findings that step 8 (`info`, `e17578b`) and step 8b (`skills`, `dfb813f`) left open were ruled on
+2026-12-07 and are closed by this change: §14 items **72, 76, 77, 78, 79, 80**. Item **73** stays open by
+instruction rather than by oversight, and item 74's provenance half stays open with it. **Nothing collapsed
+here** -- no `ALIASES` row was added, no `ToolSpec(` site moved, no advertised name changed -- so every figure
+§9.22 carries stands: **112** alias entries, **25** payload rows, **23** static `_PROMPT_TOOL_NAMES`, **23**
+declarations, **15,218** chars, and the **25**-row floor §4.3's gate now rests on. What moved is one verifier
+rule, four test carriers, and two pieces of prose that pointed at things which do not exist.
+
+**One behaviour change in the whole set, and it is a claim-acceptance change.**
+`verification_adapter.py:174-182` (`_whitelist`) now reads `(tool_input.split() or [""])[0].lower()` and
+returns `delete` for a space-grained `remove <word>`. Before this change it split on a pipe, so a real removal
+evidenced nothing while `remove|word` -- a spelling the handler at `agent.py:5405` rejects outright --
+evidenced a delete. Item 77 recorded that asymmetry as inherited; ruling it meant accepting the risk the item
+named, that a rule change alters which claims the verifier signs. The direction chosen is the strict one: an
+add and a list still evidence nothing (they are not mutations), the pipe spelling now evidences nothing, and
+the only input that produces a mutation claim is one the handler actually performs.
+
+| Item | Ruling | Files that moved | Proof |
+| --- | --- | --- | --- |
+| 72 | `load_skill`'s carve-out accepted on §16's three reasons | §8 step-8 line, §16 roster row | prose only; no pin moved, so `test_load_skill_keeps_its_whole_tool_group_seat` was not re-pinned |
+| 76 | the owed census was run, and the exposure never existed | `tests/test_verification_read_only.py:183-239` | 4 legs, module **20 → 24 OK**; teeth proved by rebinding `va._action_input` in memory (7 subtest failures) |
+| 77 | `_whitelist` fixed rather than carried | `verification_adapter.py:174-182`, `tests/test_skills_cluster.py:642-667`, smoke leg 9c | module still **107 OK** (one leg for one leg), smoke gate count **+1** |
+| 78 | the carrier rule became a function | `tests/test_tasks_cluster.py:141-151` + both legs at :412 and :427-445 | **17 OK** for `TasksAliasTests`, **97 OK** for the module |
+| 79 | labelled a matcher test, names left alone | `tests/test_prompt_router.py:215-227` (docstring), `:230-246` (new leg) | module **36 → 37 OK** |
+| 80 | §5.3 gained the paragraph; the item's own citation was the false half | §5.3, item 80 | prose; `Tool.keywords` has **0** production readers, confirmed by name in three files |
+
+**Measured on the final tree.** `tests/test_skills_cluster.py` **107 OK** in 3.4 s,
+`tests/test_verification_read_only.py` **24 OK** in 3.1 s, `tests/test_prompt_router.py` **37 OK** in 3.3 s,
+`tests/test_tasks_cluster.py` **97 OK** in 0.2 s, and `tests/gui_skills_cluster_smoke.py`
+**113/113 checks passed, 1 live-skipped** (`live_typefully_queue_lists`, no `TYPEFULLY_KEY`) with
+`telegram_messages_sent=0 typefully_calls=0 provider=0 transport=0` and recorders restored. Two captures:
+`scratch/step9_skills_smoke.txt` is the run on the pre-removal tree (`watch_events=2`) and
+`scratch/step9_skills_smoke2.txt` is the final tree after the inherited-note channel was deleted
+(`watch_events=1`); both print the same tally line and the same
+`autocorrect_removal_is_distinguishable PASS got=([], ['delete'])`. The watcher counter is a live thread count,
+not a gate -- it moves between runs of this smoke -- so it is reported rather than pinned. The step-8b capture
+(`scratch/step8b_smoke3.txt`, **112/112 + 1 inherited**) is a frozen record of the tree before item 77 was
+ruled, and so is item 81's "31 + 36 + 8 + 74"; the +1 is exactly 9c becoming a gate.
+
+**Retargeting disclosed, none of it a relaxation.** Two test names changed and both changed because the claim
+they make changed: `test_the_autocorrect_evidence_defect_is_carried_not_fixed` became
+`test_the_autocorrect_act_evidences_a_removal_in_the_real_grammar` (assertions inverted, not deleted -- the
+pipe spelling is still asserted, now as `frozenset()`), and the smoke's 9c moved out of `notes.append(...)`
+into `check(...)`. `test_prompt_router.py`'s four fixture names were deliberately *not* refreshed; the new leg
+proves they are inert instead. Nothing was weakened to make a number pass, and no budget assertion was touched
+because no prompt text moved.
+
+**Census of what moved.** Five tracked test files change; over them, `def test*` methods go **260 → 265** with
+no method deleted and no class lost (`tests/test_skills_cluster.py` 107 → 107, `test_tasks_cluster.py` 97 → 97,
+`test_verification_read_only.py` 20 → 24, `test_prompt_router.py` 36 → 37, and the smoke, which the sweep's
+`tests/test_*.py` glob does not collect and which holds zero `def test_` by construction). Line counts: the
+smoke **836 → 832**, `verification_adapter.py` **903 → 910**. The smoke lost four lines because item 77's ruling
+orphaned its inherited-note channel -- leg 9c was the only writer, so once it became a gate the list and its two
+report lines were a path nothing wrote to, and they were removed rather than left as a house style. The channel
+is *not* removed from `tests/gui_info_cluster_smoke.py`, which still appends to it at :439; the asymmetry is the
+point: a suite keeps the machinery only while a leg uses it.
+
+**Sweep pair, one runner both sides.** `scratch/step9_sweep_base.log` was taken on a detached worktree created
+for the purpose at `9db2b3c` (`C:/Users/USER/AgentBot-step9-baseline`, removed again once the pair came back
+name-clean -- §14 item 83's convention, which is why step 8b's baseline tree could not be re-read here), and
+`scratch/step9_sweep_dirty.log` on this tree. Baseline: **132 discovered / 130 run / 3,968 tests / 4 red /
+0 no-result / 685.0 module-seconds / 1,006 s wall**. Dirty: **132 / 130 / 3,973 / 4 red / 0 / 701.8 / 995 s**.
+Both re-derived from the logs by `scratch/step8b_sweep_totals.py`, not from the runner's own summary line --
+which is how the 701.8 replaced the 715.2 first written here, a figure carried over from §9.22's step-8b pair
+before the step-9 log was read.
+Name-by-name (`scratch/step8b_red_pair.py`): the red module sets are equal, **all 15 failing test names are
+identical on both sides**, no module line appears on only one side, and the per-module test-count delta is
+exactly the two suites this change grew -- `test_prompt_router` 36 → 37, `test_verification_read_only` 20 → 24.
+So the four red modules are still §9.1's `execute_python` sandbox legs re-proved, not damage introduced here,
+and the +5 is the only thing this change did to the collected population. One module ran past 120 s on both
+sides (`test_verification_adapter`, 400 s) for the same reason it always does: the sandbox legs.
+
+**§3.1 re-run, because it is free.** `scratch/step9_payload_dump.py` → `docs/reports/tool-payload-2026-12-07-post-rulings.json`,
+compared by `scratch/step9_payload_same.py` against the committed `tool-payload-2026-12-07-post-skills.json`:
+**IDENTICAL** -- 25 rows / **15,218** chars default, 25 / 15,218 group-chat, 29 / **16,432** autonomous, with
+every row name and every row serialized size equal. The two dumps' `commit` fields differ (`e17578b` against
+`9db2b3c`) because both were taken on working trees whose HEAD lagged their content, so the pairing is
+content-to-content, not SHA-to-SHA. That closes the "re-run §3.1" half of roadmap §4.2 item 7 without spending
+a model call; the §3.2 half is §9.24.
+
+**Deliberately not changed.** No handler body, no `ToolSpec(` site, no `ALIASES` row, no prompt text, no budget
+pin. The eval fixtures stay as step 6-8 left them: measured on 2026-12-07, `evals_suites/selection_v2.json` holds
+**61** cases of which **40** name a retired spelling in `expected_tool`, **16** name a live or cluster spelling,
+and **5** have no expected tool at all; **27** cases name an alias in `forbidden_tools`. `evals.py:193-195`'s `_call_pair` canonicalizes every one of those through
+`tool_registry.call_action`, which is why the fixtures still score -- and why §9.24
+states what the number can and cannot prove. Item 73's ≤ 20 argument, item 74's provenance half, and the keyword
+scorer item 80 declined to switch on are all still open.
+
+### 9.24 Step 9's §3.2 eval re-run: the number landed, the gate does not (2026-12-07)
+
+**What was run.** `python -m evals --repeats=3` on pyenv 3.11.9 with the provider left unfilled
+(`force_provider: null`, the same setting the 2026-12-01 baseline used), on the tree this section's
+commit carries (HEAD `9db2b3c`, working tree as swept in §9.23). Three per-repeat runs — `0850d8bc`,
+`3471f93b`, `ee6a81ff` — and one aggregate `66ae573a`; 61 cases per repeat, **183 provider calls,
+errors 0**. Nothing executed: the suite is selection-only, so the send/call/transport counters stay
+zero by construction. Recorded means: selection_accuracy **0.4557** (worst repeat 0.4286),
+wrong_tool_rate **0.3988**, format_miss_rate **0.1845**, refusal_rate 0.0833, premature_action_rate
+0.0667, pass_rate 0.3825, flip_rate **0.2623**.
+
+**The §4.3 "≥ baseline" gate cannot be read off 0.4557 against 0.683, for three independent
+reasons.** All three are properties of the harness, not of the tree:
+
+1. **Different scorer.** The baseline record `c1605684` carries `commit: 91e04a5`, which is the
+   commit *before* `bc38aef` — the 224-line rewrite of `evals.py` that introduced `_outcome`, the
+   `raw` field, the per-case action check and the `scored_cases` denominator. Its rows have only
+   `actual_tool` (no `outcome`, `raw`, `actual_action`, `expected_action`) and its run block has no
+   `scored_cases`, `format_miss_rate`, `refusal_rate` or `repeats`. Its `selection_accuracy` of
+   0.6833 **is** 41 passes over 60 results, i.e. the figure today's harness calls `pass_rate`;
+   today's `selection_accuracy` divides by `decided` = the rows scored `hit` or `wrong_tool` only
+   (18/42, 19/41, 19/40). Two fields with the same name, two denominators.
+2. **Different fixture.** 60 results then against 61 now, and `340ff99` rewrote 8 fixture lines
+   after the baseline was taken.
+3. **A coarse miss label.** `evals._outcome` (evals.py:223-237) returns `wrong_tool` for *every*
+   miss that is not a no-tool selection, a refusal or an unformatted reply. A reply that named the
+   right cluster and carried the act in a place the scorer cannot see lands in the same bucket as a
+   reply that named the wrong cluster.
+
+**The miss bucket, opened (`scratch/step9_miss_class.py` → `scratch/step9_miss_class.txt`).**
+Classified from stored fields only, per repeat, over the 56 tool-expecting cases: `hit` 18/19/19,
+**right cluster with an invisible action 18/15/14**, genuinely wrong cluster 3/5/5, right cluster
+with a wrong action 2/1/1, right cluster with the action present but the fixture pinning none 1/1/1
+(`doc_edit_safe`), unformatted 9/11/11, refusal 5/4/5. So on every repeat the largest single loss
+is not a mis-selection: it is the cluster being *right* and the action not reaching the scorer.
+15 cases are `wrong_tool` in all three repeats (`doc_edit_safe`, `ro_current_time`,
+`ro_group_search`, `sc_kali_task`, `sc_set_volume`, `sc_shutdown`, `screen_analyze`, `web_crawl`,
+`web_map`, `web_open_website`, `web_search`, `wr_move_files`, `wr_patch_file`, `wr_set_reminder`,
+`wr_todo`) — a systematic shape, not sampling noise. The 0.2623 flip rate sits almost entirely in
+`unformatted`↔`hit` swaps on the other cases.
+
+**Why the action is invisible, and why that is not only a scorer problem.** A model reply in the
+native envelope nests the act inside a JSON *string*:
+`{"tool": "info", "input": "{\"action\": \"news\", \"input\": \"technology|5\"}"}`.
+`tool_registry.action_of` (tool_registry.py:287-293) descends into `input`/`args` **only when that
+value is a dict**, and `agent.parse_action` never json-loads a string `input` (`_extract_json_actions`,
+agent.py:1635-1673, parses the envelope and stops). A read-only probe on this tree — `_domain_payload`
+plus `spec.validate`, no handler ever called — shows both sides at once:
+
+```
+files    scorer_pair=('files', None)   nested-string: REJECTED | flat-sibling: ACCEPTED action='read'
+tasks    scorer_pair=('tasks', None)   nested-string: REJECTED | flat-sibling: ACCEPTED action='list'
+web      scorer_pair=('web', None)     nested-string: REJECTED | flat-sibling: ACCEPTED action='search'
+info     scorer_pair=('info', None)    nested-string: REJECTED | flat-sibling: ACCEPTED action='news'
+```
+
+The nested spelling therefore also fails at dispatch with `InputValidationError`
+(`agent.py:8586` → `:8588-8591`). The eval's verdict is faithful to what a real turn would do; its
+*label* is not faithful to what the model chose. Both halves are real gaps, and neither is caused by
+step 6-8: the collapse widened the surface a nested act can hide behind, it did not create the
+envelope. Fixing it is a production behaviour change and is recorded as §14 item 84 for a ruling,
+not patched here.
+
+**How much of the bucket the wide extractor actually rescues (`scratch/step9_rescore.py` →
+`scratch/step9_rescore.txt`).** Re-parsing the stored `raw` through a reader that also accepts a
+JSON-object string moved **5/5/4** verdicts per repeat (`ro_news`, `ro_read_file`, `sc_set_volume`,
+`sc_lock_pc`, `web_open_website`; then `sc_open_app`, `web_crawl`, `web_map`; then `sc_shutdown`,
+`wr_make_folder`, `web_fetch`) — that is, only about a third of the invisible-action rows are
+*provably* nested-string cases. The rest cannot be adjudicated from the record because
+`RAW_DETAIL_CHARS = 200` (evals.py:190) truncates the reply before the nested act: **13 of 61 rows
+per repeat are unreadable offline**. On the pass-over-all-cases basis the same script reports
+0.377 → 0.459, 0.393 → 0.475, 0.377 → 0.443; that is a ceiling for these repeats only, not a
+corrected score, because the truncated rows are exactly where more nested acts would be.
+
+**Superseded prose, listed rather than rewritten.** Sixteen sentences across this spec still say the
+§3.2 eval needs approval for paid calls: §9.6 (line 898), §9.10 (1617), §9.11 (1745), §9.12 (1931),
+§9.13 (2227), §9.14 (2455), §9.15 (2677), §9.16 (2854), §9.17 (2990), §9.18 (3158), §9.19 (3364),
+§9.20 (3582), §9.21 (3796), §9.22 (3991), §14 item 43 (4931) and §15 (5541). They are left standing
+as the record of what was true when each step was written; from this section forward they are
+historical, and any "unmeasured" claim they carry about §3.2 is retired by this section.
+
+**What step 9 therefore reports.** Roadmap §4.2 item 7's two halves are both done: §3.1 re-dumped and
+byte-comparable (§9.23), §3.2 run and recorded here. The §4.3 accuracy gate is **undetermined**, not
+failed and not passed: the only stored figure it could be compared against was produced by a
+different scorer over a different fixture. Settling it needs one of two things, both of which cost
+something and are therefore §14 item 84's decision rather than this section's: a same-scorer
+baseline re-run on a `91e04a5` worktree (≈183 further provider calls, and still no action data in
+the old output shape), or the envelope fix plus one re-run measured against itself.
+
+**Tree state these commits do not cover.** Between the eval finishing (11:27) and the step-9 commits
+(11:4x) an unrelated in-progress surface appeared in this working tree: new modules `mcp_host.py`,
+`mcp_client.py`, `mcp_validation.py`, `plugin_loader.py`, `action_loader.py`, `lazyimport.py`, and
+edits to `agent.py`, `config.py`, `native_tools.py`, `tool_registry.py`, `tools_payload.py`. None of
+it is step 9's work and none of it is committed here; step 9's two commits stage only the files §9.23
+and §9.24 describe. Two consequences, stated rather than glossed. First, the sweep pair (§9.23) and
+all 183 eval calls ran **before** those writes landed, so their green-and-recorded claims belong to
+the `9db2b3c` tree plus step 9's own five files, not to the tree as it now stands. Second, every
+line number this section cites in `tool_registry.py` (`action_of` at 287-293) and `agent.py`
+(`_extract_json_actions` at 1635-1673, `_domain_payload` at 6140-6172, `_execute_tool_impl` at
+8586) was read off the working tree *after* those edits, and the dispatch probe was run after them
+too -- so the nested-string finding holds against the current tree, while the citation is only
+stable until whoever owns those files commits them. Anyone re-opening item 84 should re-read those
+three spans rather than trusting the numbers.
+
 
 Phase 2 retrieval exposure, Phase 3 `brief`/`tier` budgeting, Phase 4 outcome/undo (except keeping the
 existing gate working through the collapse), Phase 5 tool-per-file and MCP host, Phases 6-9, and any
@@ -5191,9 +5394,12 @@ commit or push without a new explicit ask.
     only surviving `audit_tools.SPECIAL_TARGETS` entry whose target lives in another module, and it holds a
     whole-tool seat in `SAFE_GROUP_TOOLS` with no `GROUP_SAFE_ACTIONS` row, which makes it group-safe *as a
     unit* — folding it into a ten-act cluster would have granted a group turn `skills[clipboard_write]`.
-    **Confirm or redirect before step 9:** accept the carve-out (then §8's list is incomplete and §16 now says
-    so) or collapse it in a follow-up with its own group row, which costs a permission change and a re-pin of
-    `test_load_skill_keeps_its_whole_tool_group_seat`.
+    **Ruled 2026-12-07: the carve-out is accepted**, on those three reasons and not on the sentence. §8's step-8
+    line now names `load_skill` beside the other six standalone survivors, and the same edit corrects a second
+    slip in that line: it cited `delegate_to_qoder`, which is the `qoder_delegate.py` function, where the
+    advertised tool is `delegate_task` (measured: `"delegate_to_qoder" in agent.VALID_TOOLS` is False and it is
+    not an `ALIASES` key either). Nothing collapses, so no re-pin of
+    `test_load_skill_keeps_its_whole_tool_group_seat` is owed.
 
 73. **Item 66's floor was wrong by one row, and the ≤ 20 half of §4.1 needs a different argument than a
     collapse** — item 66 worked from "all eleven `skills` names are advertised and none holds a `ToolSpec`", so
@@ -5230,8 +5436,17 @@ commit or push without a new explicit ask.
     `verb|name|content` and `add <word>`, so a verified claim would have parsed `{"action": "manage", "input":
     …}` as the verb and returned an empty evidence set. The branch now calls `_action_input(tool_input)`, which
     unwraps the cluster envelope and hands the callable exactly what the retired flat name used to hand it.
-    **Owed:** the same check for `desktop`, `images` and `security_lab`, whose callable rows predate the envelope —
-    the fix is generic, the *evidence* that it was needed is not.
+    **Closed 2026-12-07 — the owed check was a census, and the census says the exposure did not exist.** Of the
+    **47** rows in `DOMAIN_ACTION_EVIDENCE`, **7** are callables, and they live in exactly four domains:
+    `system` (`media`), `tasks` (`schedule`, `todo`), `telegram` (`delete`), `skills` (`manage`, `publish`,
+    `autocorrect`). None of the three clusters this item named has a callable row: `desktop` has **no**
+    `DOMAIN_ACTION_EVIDENCE` rows at all, and `images` (3 rows) and `security_lab` (1 row) carry flat verb sets
+    only. So the fix was generic and the pre-envelope rows were never at risk — which is the answer the item
+    asked for, not a repudiation of it. `tests/test_verification_read_only.py` gained
+    `EvidenceCallableEnvelopeTests` (4 legs, module 20 → 24 tests): the per-row grammar legs, the census legs
+    above, and a leg that hands each callable the *stringified envelope* and requires a different answer, so no
+    leg can pass vacuously. Its teeth were proved without touching the tree by rebinding
+    `va._action_input` to `json.dumps` in memory: the grammar legs go red with **7** subtest failures.
 
 77. **`autocorrect` carries a live verifier bug rather than fixing it, and the smoke says so** —
     `verification_adapter._whitelist:174-176` splits on a pipe (`tool_input.split("|", 1)`), while the handler's
@@ -5240,11 +5455,24 @@ commit or push without a new explicit ask.
     the handler would refuse — `remove|foo` — returns `delete`. Moving the row into
     `DOMAIN_ACTION_EVIDENCE[("skills", "autocorrect")]` was the honest option (it carries the same callable, so
     behaviour is byte-identical) while rewriting the callable inside a rename would have hidden a bug in a
-    refactor. `tests/test_skills_cluster.py` pins all four spellings as they now are, and
-    `tests/gui_skills_cluster_smoke.py` reports `autocorrect_removal_is_distinguishable` as **INHERITED**
-    (`got='add=[] remove=[]'`) instead of gating on it. **Ruling owed:** fix `_whitelist`'s split (one line,
-    changes what claims are accepted, so it is a behaviour change and not a cleanup) or accept that "I added a
-    word to the autocorrect list" is unverifiable.
+    refactor. `tests/test_skills_cluster.py` pinned the four spellings as they then were, and
+    `tests/gui_skills_cluster_smoke.py` reported `autocorrect_removal_is_distinguishable` as **INHERITED**
+    (`got='add=[] remove=[]'`) instead of gating on it. **Ruled 2026-12-07: the callable is fixed, not carried.**
+    `_whitelist` now reads `(tool_input.split() or [""])[0].lower()`, so a real `remove <word>` evidences
+    `delete`, a real `add <word>` and `list` evidence nothing, and the pipe spelling the handler rejects no
+    longer fabricates a claim; the `or [""]` guard is there because the act's own probes reach the callable with
+    an empty argument. That is the behaviour change this item warned about, taken deliberately: a mutation claim
+    that can never be evidenced is worse than a changed rule. **Repoint disclosed** under the retargeting rule:
+    `test_the_autocorrect_evidence_defect_is_carried_not_fixed` became
+    `test_the_autocorrect_act_evidences_a_removal_in_the_real_grammar` — one leg for one leg, so the module still
+    runs **107** — and the new leg asserts five spellings, including that the retired flat route and the cluster
+    route agree. In the smoke, leg 9c moved from `notes.append(...)` to a real `check(...)` gate on
+    `(add, rem) == ([], ["delete"])` and its header now documents one inherited finding
+    instead of two, which raises that suite's gate count by one. Leg 9c was the smoke's only
+    writer into its inherited-note list, so the list and its two report lines went with it
+    rather than staying as a path nothing writes to (§9.23's census). The
+    `("skills", "autocorrect")` row still rides the same callable by
+    identity, so both spellings changed together.
 
 78. **Item 68's stale-exemplar species did not repeat in the five suites it named — it moved somewhere else, and
     the pin scanner still cannot see it** — `scratch/step8b_method_census.py` finds none of
@@ -5253,9 +5481,19 @@ commit or push without a new explicit ask.
     untouched by that repair: its control needle asserts a literal dispatcher arm, and it has now moved **three
     times** (`edit_docx_safe(inp)` → `click_coordinates(inp)` → `watch_folder(inp)` → `run_command(inp)`), each
     time because a collapse retired the arm it was using as "a tool the dispatcher really still owns". The file's
-    own comment records the chain, so a reader can see the whiplack, but nothing prevents a fourth. **Recommendation
-    strengthened since item 68:** take the carrier rule now — no suite may name a collapsible arm as its control —
-    because this is the third repoint of one leg, and the rule is one sentence.
+    own comment records the chain, so a reader can see the whiplash, but nothing prevented a fourth.
+    **Ruled 2026-12-07: the carrier rule is taken, and it is a function now rather than a sentence.**
+    `tests/test_tasks_cluster.py:141-151` defines `_control_arms(source, pattern)`, which returns the sorted
+    names a regex finds in the dispatcher source that are in `agent.VALID_TOOLS` **and** have no `ALIASES` row —
+    and a collapse reaches a name by giving it an alias row, so a name without one is exactly "an arm no planned
+    collapse can retire". Both legs use it: `test_the_five_branches_are_no_longer_in_the_dispatcher` derives its
+    `tool == '…'` control (today: `chat`, `execute_python`, `load_skill`, `run_command`, `show_last_result`) and
+    `test_every_replaced_branch_is_gone_from_the_dispatcher` its `name(inp)` control (today: `execute_python`,
+    `run_command`, out of six call sites whose other four are not tools). Neither leg hardcodes a name again, and
+    each asserts its derived list is non-empty first, so the failure mode inverts: if the needle's *idiom* ever
+    leaves the dispatcher, or every remaining arm becomes collapsible, the leg goes red instead of passing
+    because its `assertNotIn` needles matched nothing. Measured on `agent.VALID_TOOLS`/`ALIASES`, not guessed;
+    the class runs **17 OK**.
 
 79. **`test_prompt_router.py:215`'s fixture names four tool spellings that are now all retired aliases, and the
     legs still pass** — `NAMES = ("notify", "weather", "remember", "watch_system_condition")`. Each is an `ALIASES`
@@ -5263,8 +5501,17 @@ commit or push without a new explicit ask.
     `pr.explicitly_requested_tool_names(request, self.NAMES)` with that tuple passed in explicitly, so they test
     the matcher's prose-vs-verb discrimination and never consult the registry — which is why nothing went red. No
     stranded reachability, but the fixture's realism is gone: it no longer resembles a catalog the agent can be
-    shown. **Decide:** refresh it with live names (`system`, `info`, `memory`, `skills`), or leave it and label it
-    a matcher test, so the next collapse does not "fix" it by mistake.
+    shown. **Ruled 2026-12-07: labelled a matcher test, names left alone.** Refreshing them would have bought
+    nothing — the legs pass `NAMES` as an argument, so the catalog is never consulted — and it would have
+    destroyed the fixture's reason for existing: it needs a word that collides with ordinary prose (`notify`,
+    `weather`), a bare snake_case identifier (`watch_system_condition`), and a name whose carrier is unrelated to
+    the request. The class docstring now says all of that, names the carrier each retired spelling resolved to,
+    and tells the next collapse not to "fix" it. `test_the_matcher_never_reads_the_registry` makes the claim
+    checkable: it asserts two names that are in **no** catalog (`zzz_not_a_tool`, `zzznotatool`, both absent from
+    `tool_registry.ALIASES`) behave exactly like the fixture's live-colliding ones — required after a use verb,
+    ignored without one. That leg was written wrong first and went **red** (`('zzz_not_a_tool',) != ()`), which
+    is what proved the underscore branch really does treat a bare identifier as a request; `prompt_router.py:244`
+    is the line. Module **36 → 37** tests, **OK**.
 
 80. **The `skills` keyword row is parity, not a gain, and the reason is that keywords decide nothing at runtime**
     — `EXTRA_KEYWORDS` stayed at 24 rows (one out, one in) and the cluster's row is the strict union of the ten
@@ -5272,9 +5519,20 @@ commit or push without a new explicit ask.
     `post_to_social`'s split. The `images` and `security_lab` rows above it are deliberate routing improvements;
     this one cannot be, because `prompt_router.build_dynamic_prompt` ships the whole catalog on every turn and the
     only readers of `Tool.keywords` are this repository's own tests and smokes. So the row costs zero prompt
-    characters and buys correctness only for a scorer that does not run. **Owed with item 12:** either switch the
-    keyword scorer on — at which point a missing row silently stops loading rules — or delete the field's claimed
-    authority in §5.3, which currently lists `Tool.keywords` as a consumer without saying it is inert.
+    characters and buys correctness only for a scorer that does not run. **Closed 2026-12-07, and the item's own
+    citation was the false part.** It asked to "delete the field's claimed authority in §5.3, which currently
+    lists `Tool.keywords` as a consumer"; measured, §5.3 never did — the word *keyword* does not occur anywhere
+    in that section (its table runs from the `### 5.3 Consumers that must change` heading to the
+    `tests/test_parallel_batch.py` row), and the inertness was already written down twice over: §9.10's
+    "The keyword row is metadata, and the first draft of it overreached" paragraph, and
+    `prompt_catalog.py:258-260`. Zero production readers, confirmed by name rather than by memory:
+    `prompt_router.py:199` declares `keywords: tuple[str, ...] = ()`, `prompt_catalog.py:301` writes
+    `keywords=tuple(sorted(tokens))`, and `tool_registry.py`, `loop_guard.py` and `autonomous_loop.py` contain no
+    occurrence of the word at all. So neither offered branch was taken: the scorer stays **off** (switching it on
+    is a behaviour change §4.1 never asked for, and item 12's schema pass is the lever that actually moves the
+    row count), and instead §5.3 gained a short paragraph saying the field is absent from its consumer table *on
+    purpose*, so a reader of that table cannot infer authority from silence. That closes the item as a
+    documentation correction; the parity-not-gain finding stands unchanged.
 
 81. **Four numeric claims inside this cluster's own comments and docstrings were wrong, and every one was caught
     by counting the structure rather than re-reading the prose** — "the three silent acts take nothing" (two:
@@ -5316,6 +5574,40 @@ commit or push without a new explicit ask.
     md5-identical (`5db2e8ec…`) to the committed `docs/reports/tool-payload-2026-12-07-pre-skills.json`, so nothing
     about the −2,020 char claim depends on that directory. Anyone re-opening item 73 or item 74 can re-measure on a
     fresh `e17578b` worktree, and should not expect to find the captures where they were made.
+84. **The §3.2 scoreboard is not comparable to itself, and the native envelope's nested act is
+    invisible to both the scorer and dispatch** — step 9 ran the approved eval and §9.24 has the
+    numbers, which is the moment this became measurable instead of assumed. Three separate defects,
+    each needing its own ruling, because each costs something different:
+    - *The baseline cannot gate the present.* `c1605684` was scored by the pre-`bc38aef` `evals.py`
+      (its `commit` field is `91e04a5`), over 60 fixture cases, and its `selection_accuracy` is
+      pass-over-all-cases — the field this harness calls `pass_rate`. Roadmap §4.3's "≥ baseline"
+      therefore has no referent for any step-6-to-8 claim, including step 9's own. Ruling needed:
+      either re-establish a same-scorer baseline (≈183 more provider calls and still no action data
+      in the old shape) or retire the 0.683 anchor and state the gate against `66ae573a` onward.
+      Nothing in the collapse work depends on which is chosen, so this is a scoreboard decision, not
+      a reliability one.
+    - *`wrong_tool` conflates two findings.* `_outcome` (evals.py:237) gives the same label to a
+      mis-selected cluster and to a right cluster whose action the extractor lost. On all three
+      repeats the latter was the largest loss (18/15/14 cases). A label that cannot tell "the model
+      picked `web`" from "the model picked wrong" makes every future accuracy claim ambiguous, and
+      the fix is test-visible rather than behavioural: split the outcome in `evals.py`, no
+      production module involved.
+    - *The nested spelling fails for real.* `action_of` (tool_registry.py:287-293) reads a dict
+      `input` but not a JSON-object string, and `parse_action` never unwraps one either
+      (agent.py:1635-1673), so `{"tool": "files", "input": "{\"action\": \"read\", …}"}` reaches
+      `_domain_payload` as `{"input": "<string>"}` with no `action` and is refused by
+      `spec.validate`. §9.24's probe shows the flat sibling spelling accepted in the same four
+      domains. This is the one item here that changes what a live turn can execute, so it needs a
+      test before a patch and a ruling before a test: teach the envelope to unwrap a JSON-object
+      `input` (matching what the model natively emits), or leave it refused and instead make the
+      prompt and the payload dump state that the act goes beside the tool. Note the asymmetry when
+      weighing it — accepting the nested form widens what a reply can smuggle into a cluster
+      payload, which is exactly the surface §5's per-action effect map exists to constrain.
+    Also open from the same measurement: 13 of 61 stored replies per repeat are unreadable offline
+    because `RAW_DETAIL_CHARS = 200` truncates before the nested act, so this spec can bound the
+    blindness rather than price it; and 40 of the 61 fixtures still name a retired spelling, which
+    `call_action` canonicalizes correctly but which means the suite exercises aliases harder than any
+    live prompt does.
 
 ## 15. Where this step's evidence lives
 
@@ -5896,6 +6188,35 @@ live-skipped, 1 inherited**, `telegram_messages_sent=0 typefully_calls=0 provide
 watch_events=2`, recorders restored True. Scratch is gitignored and dies with the checkout; **§9.22, §14 items
 72-83, §16, and this paragraph are the durable record.**
 
+**Step 9's rulings add:** the sweep pair `scratch/step9_sweep_base.log` (**132 discovered / 130 run /
+3,968 tests / 4 red / 0 no-result / 685.0 module-seconds / 1,006 s clock**, taken on a detached worktree at
+`9db2b3c` per item 83's recipe) and `scratch/step9_sweep_dirty.log` (**132 / 130 / 3,973 / 4 red / 0 /
+701.8 / 995 s**), both sides run by the repo-resident `scratch/step8b_sweep_runner.py` (the two logs' `root=`
+lines name the two trees), totals re-derived by `scratch/step8b_sweep_totals.py` →
+`scratch/step9_sweep_totals.txt` and names compared by `scratch/step8b_red_pair.py` →
+`scratch/step9_red_pair.txt` — **identical red name set on both sides**, the same fifteen `execute_python`
+legs steps 8 and 8b list, and the per-module delta is exactly `test_prompt_router` 36 → 37 plus
+`test_verification_read_only` 20 → 24, so `test_tasks_cluster` held its 97 legs while its two control arms
+were repointed. Touched-suite list: `scratch/step9_touched_modules.txt`. Final-tree smoke re-run: `scratch/step9_skills_smoke2.txt` —
+**113/113 checks passed, 1 live-skipped**, `autocorrect_removal_is_distinguishable PASS got=([], ['delete'])`,
+counters `telegram_messages_sent=0 typefully_calls=0 provider=0 transport=0 watch_events=1`;
+`step9_skills_smoke.txt` is the earlier 113/113 run that §9.23's `watch_events=2` line reads. §3.1 re-dump:
+`scratch/step9_payload_dump.py` → `docs/reports/tool-payload-2026-12-07-post-rulings.json`, compared
+name-by-name and size-by-size by `scratch/step9_payload_same.py` against the post-skills dump —
+**IDENTICAL**, 25 rows / 15,218 default and group, 29 / 16,432 autonomous. §3.2: the paid run approved in this
+step, `scratch/step9_eval_run.txt`, per-repeat records `0850d8bc`/`3471f93b`/`ee6a81ff` and aggregate
+`66ae573a` under `%LOCALAPPDATA%\Kestrel\AgentMemory\evals\runs\` — that directory holds real chat and memory
+beside these runs, so only the named eval files were opened, and only their scored fields and case ids were
+printed. Two offline probes read those records without spending a call: `scratch/step9_miss_class.py` →
+`step9_miss_class.txt` (the miss bucket split by stored `actual_tool`/`actual_action`, which is where the
+18/15/14 right-cluster-invisible-action count comes from) and `scratch/step9_rescore.py` →
+`step9_rescore.txt` (strict versus wide action extraction over the stored `raw`, 5/5/4 rescues, 13 unreadable
+per repeat, and the baseline answered "no `raw` field" — the fact that made the incomparability concrete).
+Both scripts re-implement the extractor in-process and touch no production module. The dispatch half was
+proved with `spec.validate` only, handler never called, and is quoted in §9.24. Baseline worktree
+`C:/Users/USER/AgentBot-step9-baseline` is removed once the dirty sweep came back name-clean, per item 83.
+Scratch is gitignored: **§9.23, §9.24, §14 items 72-84 and this paragraph are the durable record for step 9.**
+
 ## 16. Appendix F — the standalone roster
 
 Written 2026-12-07, while documenting step 8b, because four places cite "§F" as the authority for leaving a
@@ -5909,11 +6230,11 @@ declares an `action` property, and advertisement by `agent._available_tool_names
 | --- | --- | --- |
 | `capability_health` | yes | A passive probe with one job; §8 keeps it out of every cluster, and §9.21 made it the not-a-cluster exemplar five suites now share. |
 | `execute_python` | yes | Its claims are evidenced by a per-call Python receipt, not by an action verb. A second, verb-shaped path to the same claim is exactly what the verifier cannot afford; the step's fifteen baseline red legs live here. |
-| `run_command` | yes (§8b) | Standalone exec boundary. It is also the carrier `test_tasks_cluster.py:412-421` fell back to when `skills` retired `watch_folder`, so a collapse would strand a third needle. |
+| `run_command` | yes (§8b) | Standalone exec boundary. It was also the carrier `test_tasks_cluster.py:427-445` hardcoded as its positive control until §14 item 78 (ruled 2026-12-07) made that leg derive the arm instead, so a collapse of this name can no longer strand a needle — but the exec-boundary reason stands on its own. |
 | `sprite_control` | yes | Already an action-enum spec of its own; "standalone" here means never merged with another domain. |
 | `screen_copilot` | gated | `agent._available_tool_names:1299-1301` withholds it unless Copilot is available and the turn is not a group turn, so it is absent from every budget figure in this spec and cannot be traded for one. |
 | `delegate_task` | yes | On-demand Qoder delegation, approval-gated; §F's own delegation slice keeps the name singular. |
-| `load_skill` | yes | Three independent reasons: the router looks the name up on every routed turn, it is the one remaining `audit_tools.SPECIAL_TARGETS` entry with a cross-module target, and it holds a whole-tool `SAFE_GROUP_TOOLS` seat with no `GROUP_SAFE_ACTIONS` row — so folding it into `skills` would hand group turns an act-level permission they never had. §14 item 72 records that §8 does not list it. |
+| `load_skill` | yes | Three independent reasons: the router looks the name up on every routed turn, it is the one remaining `audit_tools.SPECIAL_TARGETS` entry with a cross-module target, and it holds a whole-tool `SAFE_GROUP_TOOLS` seat with no `GROUP_SAFE_ACTIONS` row — so folding it into `skills` would hand group turns an act-level permission they never had. §14 item 72 was ruled on 2026-12-07: the carve-out is accepted, and §8's step-8 line now names `load_skill` beside the other six. |
 | `show_last_result` | yes | Reads the previous tool result; one behaviour, nothing to select. |
 | `kali_task`, `kali_scope` | spec, not catalog | The user's "leave Kali alone" ruling. `prompt_catalog.SECURITY_TOOLS` keeps them off the static line; that gap is the whole 25-versus-23 difference. |
 
