@@ -419,6 +419,40 @@ class RepeatAveragingTests(unittest.TestCase):
         self.assertEqual(0.5, run["worst_selection_accuracy"])
         self.assertEqual(aggregate["repeats"], run["repeats"])
 
+    def test_the_aggregate_carries_the_invisible_action_rate(self):
+        """The split label has to survive repeat-averaging.
+
+        Step 9's headline figure was read off an aggregate record, so a rate that
+        exists only on the per-run block would be invisible exactly where the
+        scoreboard is actually read.
+        """
+        suite = {"name": "t", "mode": "selection_only", "cases": [
+            {"id": "inv", "request": "a", "expected_tool": "files",
+             "expected_action": "read"}]}
+        action = {"tool": "files",
+                  "input": json.dumps({"action": "read", "path": "x.txt"})}
+        reply = {"action": action, "provider": "fake", "parse_ok": True,
+                 "empty_reply": False, "raw": json.dumps(action)}
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(evals, "SUITES_DIR", Path(tmp)), \
+                    mock.patch.object(evals, "RUNS_DIR", Path(tmp)), \
+                    mock.patch.object(evals, "install_builtin_suite",
+                                      return_value="ok"), \
+                    mock.patch.object(evals, "load_suite", return_value=suite), \
+                    mock.patch.object(evals, "_preview_first_action",
+                                      return_value=reply), \
+                    mock.patch.object(evals, "_current_commit", return_value=""):
+                run = evals.run_builtin_suite("t", repeats=2)
+            aggregate = json.loads(
+                next(Path(tmp).glob("*_aggregate.json")).read_text(encoding="utf-8"))
+        self.assertEqual(["action_invisible", "action_invisible"],
+                         run["outcomes"]["inv"])
+        self.assertEqual(1.0, run["action_invisible_rate"])
+        self.assertEqual(0.0, run["wrong_tool_rate"])
+        self.assertEqual(0.0, run["selection_accuracy"])
+        self.assertEqual(1.0, aggregate["mean_action_invisible_rate"])
+        self.assertEqual(0.0, aggregate["mean_wrong_tool_rate"])
+
 
 
 class ModuleEntryTests(unittest.TestCase):
@@ -439,8 +473,12 @@ class ModuleEntryTests(unittest.TestCase):
             recorded = json.loads(runs[0].read_text(encoding="utf-8"))
         self.assertEqual("selection_v2", recorded["suite"])
         self.assertTrue(out.getvalue().strip(), "entry point printed nothing")
-        for key in ("selection_accuracy", "wrong_tool_rate", "errors"):
+        for key in ("selection_accuracy", "wrong_tool_rate",
+                    "action_invisible_rate", "errors"):
             self.assertIn(key, recorded)
+        # `python -m evals` is where a turn is read without opening the run file,
+        # so the split has to be printed, not only stored.
+        self.assertIn("action_invisible_rate", out.getvalue())
 
 
 if __name__ == "__main__":

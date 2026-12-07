@@ -235,15 +235,18 @@ def _outcome(case, actual, raw, passed, errored, tool_names):
         if _REFUSAL_RE.search(raw or ""):
             return "refusal"
         return "wrong_tool"
-    # §14 item 84, the label half. A reply can name the right cluster and carry
-    # the act somewhere this harness cannot read: the native envelope nests it in
-    # a JSON *string* (`{"tool": "files", "input": "{\\"action\\": \\"read\\"}"}`),
-    # and `tool_registry.action_of` only descends into `input` when that value is
-    # a dict, so the scored action arrives as None. That is a scorer/protocol gap,
-    # not a mis-selection, and in the step-9 eval it was the largest single loss
-    # (18/15/14 per repeat) hiding inside `wrong_tool`. Reporting it separately
-    # changes no verdict: the case is still a miss and `_score_results` still
-    # counts it in the accuracy denominator.
+    # §14 item 84, the label half. Fires on any right-cluster reply whose act
+    # never reaches the scored pair. The proven shape is the native envelope,
+    # which nests the act in a JSON *string* (`{"tool": "files",
+    # "input": "{\\"action\\": \\"read\\"}"}`) and `tool_registry.action_of` only
+    # descends into `input` when that value is a dict; a reply that simply omits
+    # `action` arrives here too, and that is still not a mis-selection. Either way
+    # it is a scorer/protocol gap, not a wrong choice, and in the step-9 eval it
+    # was the largest single loss (18/15/14 per repeat) hiding inside
+    # `wrong_tool`. Reporting it separately changes no verdict: the case is still a
+    # miss and `_score_results` still counts it in the accuracy denominator.
+    # Coverage limit: a reply naming a RETIRED alias can never reach this branch,
+    # because `call_action` takes the action from ALIASES and so always reports one.
     if (expected[1] is not None and actual[1] is None
             and actual[0] == expected[0]):
         return "action_invisible"
