@@ -106,11 +106,19 @@ KEYWORDS_BEFORE, KEYWORDS_AFTER = 25, 26
 # name added, one declaration removed (`weather` and `news` carried specs and the
 # cluster carries one), four advertised names out net (five members leave, one
 # cluster row enters) and two catalog rows fewer, because three DESCRIPTIONS rows
-# and three EXTRA_KEYWORDS rows became one each. The *_AFTER pair above stays the
-# history `test_the_chain_arithmetic_closes` reads.
-DECLARATIONS_NOW, ALIASES_NOW = 22, 102
-VALID_TOOLS_NOW, ADVERTISED_NOW = 136, 32
-DESCRIPTIONS_NOW, KEYWORDS_NOW = 27, 24
+# and three EXTRA_KEYWORDS rows became one each. The `skills` collapse moved them
+# again: ten alias rows and one valid name added, one declaration more, nine
+# advertised names out net (ten members leave, one cluster row enters) and three
+# DESCRIPTIONS rows fewer, because four member rows became one cluster row while
+# EXTRA_KEYWORDS kept its length by trading the member row for the cluster row. The
+# *_AFTER pair above stays the history `test_the_chain_arithmetic_closes` reads.
+DECLARATIONS_NOW, ALIASES_NOW = 23, 112
+VALID_TOOLS_NOW, ADVERTISED_NOW = 137, 23
+DESCRIPTIONS_NOW, KEYWORDS_NOW = 24, 24
+# Also live: the `skills` collapse took the two spellings still listed there,
+# `watch_folder` and `stop_watching`, out with its other members, so the set now
+# holds the three members `test_the_chain_arithmetic_closes` never reads.
+FILE_TOOLS_NOW = 3
 
 
 def _call(action, text=None):
@@ -679,11 +687,13 @@ class SecurityLabCatalogTests(unittest.TestCase):
         # `rule_groups` is validated but never rendered, so this is bookkeeping
         # rather than behaviour. Three of the four were listed; `scan_process` never
         # was, so the set loses three and gains none, leaving `watch_folder` and
-        # `stop_watching` beside the four ordinary file names.
+        # `stop_watching` beside the four ordinary file names. The `skills`
+        # collapse then took those two members out too, so the live set is the
+        # `*_AFTER` figure minus two; the arithmetic leg still reads the pair.
         for old in RETIRED:
             with self.subTest(name=old):
                 self.assertNotIn(old, pc.FILE_TOOLS)
-        self.assertEqual(len(pc.FILE_TOOLS), FILE_TOOLS_AFTER)
+        self.assertEqual(len(pc.FILE_TOOLS), FILE_TOOLS_NOW)
 
     def test_the_description_names_the_act_it_documents(self):
         text = pc.DESCRIPTIONS[CLUSTER].lower()
@@ -734,13 +744,22 @@ class SecurityLabManualTests(unittest.TestCase):
 
 
 def _live_counts():
-    """The four figures this collapse moves, read from the live tree."""
+    """The figures this collapse moves, read from the live tree.
+
+    The four catalog totals are here because the `skills` collapse moved three of
+    them and the scanner can now see a leg that pins any of them; a suite that
+    leaves one out would be told its census is incomplete.
+    """
     return {
         "aliases": len(tool_registry.ALIASES),
         "valid_tools": len(agent.VALID_TOOLS),
         "registry": len(agent.TOOL_REGISTRY),
         "advertised": len([n.strip()
                            for n in agent._PROMPT_TOOL_NAMES.split(",")]),
+        "descriptions": len(pc.DESCRIPTIONS),
+        "keywords": len(pc.EXTRA_KEYWORDS),
+        "file_tools": len(pc.FILE_TOOLS),
+        "os_tools": len(pc.OS_TOOLS),
     }
 
 
@@ -767,6 +786,14 @@ def _metric_of(node, derived):
             "agent.VALID_TOOLS": "valid_tools",
             "agent.TOOL_REGISTRY": "registry",
             "agent._PROMPT_TOOL_NAMES": "advertised",
+            "pc.DESCRIPTIONS": "descriptions",
+            "prompt_catalog.DESCRIPTIONS": "descriptions",
+            "pc.EXTRA_KEYWORDS": "keywords",
+            "prompt_catalog.EXTRA_KEYWORDS": "keywords",
+            "pc.FILE_TOOLS": "file_tools",
+            "prompt_catalog.FILE_TOOLS": "file_tools",
+            "pc.OS_TOOLS": "os_tools",
+            "prompt_catalog.OS_TOOLS": "os_tools",
         }.get(f"{base}.{a.attr}")
     if isinstance(a, ast.ListComp) and any(
             isinstance(s, ast.Attribute) and s.attr == "_PROMPT_TOOL_NAMES"
@@ -847,22 +874,27 @@ class SecurityLabPinTests(unittest.TestCase):
 
     def test_the_census_scanner_sees_a_wrong_number(self):
         # Probe integrity first: a scanner that finds nothing also proves nothing.
+        # The tuple assignment and the `pc.` attribute are in the probe so a future
+        # copy of this scanner cannot quietly lose either.
         source = (
             "import unittest\n"
-            "import agent, tool_registry\n"
+            "import agent, tool_registry, prompt_catalog as pc\n"
             "ALIASES_AFTER = 12\n"
+            "DESCRIPTIONS_BEFORE, KEYWORDS_AFTER = 26, 24\n"
             "class T(unittest.TestCase):\n"
             "    def test_via_constant(self):\n"
             "        self.assertEqual(len(tool_registry.ALIASES), ALIASES_AFTER)\n"
+            "        self.assertEqual(len(pc.EXTRA_KEYWORDS), KEYWORDS_AFTER)\n"
             "    def test_via_literal(self):\n"
             "        self.assertEqual(len(agent.VALID_TOOLS), 13)\n"
             "        self.assertEqual(len(tool_registry.ALIASES), 900)\n")
         self.assertEqual(
             [(rel, line, metric, value) for rel, line, metric, value, _how in
              _pin_sites(source, "probe.py")],
-            [("probe.py", 6, "aliases", 12),
-             ("probe.py", 8, "valid_tools", 13),
-             ("probe.py", 9, "aliases", 900)])
+            [("probe.py", 7, "aliases", 12),
+             ("probe.py", 8, "keywords", 24),
+             ("probe.py", 10, "valid_tools", 13),
+             ("probe.py", 11, "aliases", 900)])
 
     def test_the_census_covers_every_moved_figure(self):
         found = {metric for _rel, _line, metric, _value, _how in _all_pin_sites()}

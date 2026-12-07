@@ -268,8 +268,9 @@ class SystemAliasTests(unittest.TestCase):
         # documents names, the three desktop names, the seven input_control names,
         # the four images names and the four security_lab names.
         # The list above stops at `security_lab`; the `info` collapse then
-        # added five rows (spec §9.21), which is what the live total reads.
-        self.assertEqual(len(tool_registry.ALIASES), 102)
+        # added five rows (spec §9.21) and the `skills` collapse ten more
+        # (spec §9.22), which is what the live total reads.
+        self.assertEqual(len(tool_registry.ALIASES), 112)
 
     def test_an_old_name_runs_the_same_handler_as_the_cluster(self):
         seen = []

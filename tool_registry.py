@@ -214,6 +214,32 @@ ALIASES = {
     "news": ("info", "news"),
     "hardware_scan": ("info", "hardware"),
     "recommend_models": ("info", "models"),
+    # The `skills` cluster (roadmap Phase 1 step 8b). None of the ten had a
+    # ToolSpec: every one was an inline dispatcher branch, and three of them were
+    # parsed *by the branch* rather than by the handler behind it. Those three keep
+    # their grammar inside a named adapter, so the argument a retired spelling
+    # sends is still the argument the old branch saw.
+    # Four words shrink. `watch_folder` becomes `watch` and `stop_watching`
+    # becomes `unwatch` because inside one namespace the pair is the whole
+    # lifecycle and `files[list]` already owns `list`. `send_maps_url` and
+    # `send_maps_list` become `maps_link` and `maps_links`: the distinction a model
+    # makes is one link or several, and `url`/`list` are taken by `web` and by
+    # four other clusters. `post_to_social` becomes `publish` because the cluster
+    # is not a social namespace, and `whitelist` becomes `autocorrect` because the
+    # manual uses "whitelist" as prose about group permissions -- the same collision
+    # `input_control` recorded when it kept `uia_` on its element actions.
+    # `skill_manage`, `clipboard_read` and `clipboard_write` keep their words: each
+    # is a choice the caller still has to make.
+    "skill_manage": ("skills", "manage"),
+    "clipboard_read": ("skills", "clipboard_read"),
+    "clipboard_write": ("skills", "clipboard_write"),
+    "watch_folder": ("skills", "watch"),
+    "stop_watching": ("skills", "unwatch"),
+    "watch_system_condition": ("skills", "watch_condition"),
+    "post_to_social": ("skills", "publish"),
+    "send_maps_url": ("skills", "maps_link"),
+    "send_maps_list": ("skills", "maps_links"),
+    "whitelist": ("skills", "autocorrect"),
 }
 
 

@@ -1567,7 +1567,7 @@ def _build_plan_prompt(user_request, context, correction=None, native=False):
             "BLOCKED in groups:\n"
             "- memory[search] (the user's personal indexed documents)\n"
             "- files (any action), run_command\n"
-            "- screen (any action), clipboard_read\n"
+            "- screen (any action), skills (any action, including the clipboard)\n"
             "- memory[remember], memory[forget], memory[name] "
             "(personal memory writes)\n"
             "- telegram (any action)\n"
@@ -5590,7 +5590,7 @@ VALID_TOOLS = {
     "musicapp_control",
     "kali_task", "kali_scope",
     "screen", "files", "web", "tasks", "memory", "telegram", "gmail", "media",
-    "documents", "desktop", "images", "security_lab", "info",
+    "documents", "desktop", "images", "security_lab", "info", "skills",
 }
 
 
@@ -7472,6 +7472,115 @@ def info_tool(inp):
     return handler(_cluster_input_text(data)) if takes_text else handler()
 
 
+# ---------------------------
+# SKILLS CLUSTER
+# ---------------------------
+def _skills_manage(text):
+    """Create, update, list, search, read or delete a skill."""
+    parts = str(text or "").split("|", 2)
+    while len(parts) < 3:
+        parts.append("")
+    handler = _live_tool_func(globals()["skill_manage"])
+    return handler(parts[0], parts[1], parts[2])
+
+
+def _skills_watch_condition(text):
+    """Watch a battery, CPU or RAM threshold; needs all three fields."""
+    parts = str(text or "").split("|", 2)
+    if len(parts) != 3:
+        return ("ERROR: skills[watch_condition] needs "
+                "'condition|target|message'.")
+    handler = _live_tool_func(globals()["watch_system_condition"])
+    return handler(parts[0], parts[1], parts[2])
+
+
+def _skills_publish(text):
+    """Post or schedule a Typefully post; a leading 'queue' lists what waits."""
+    import typefully_tool
+    parts = str(text or "").split("|", 2)
+    if parts[0].strip().lower() == "queue":
+        return typefully_tool.list_queue()
+    content = parts[1].strip() if len(parts) > 1 else ""
+    schedule = parts[2].strip() if len(parts) > 2 else None
+    if not content:
+        return "ERROR: skills[publish] needs content."
+    return typefully_tool.post_to_social(content, schedule)
+
+
+SKILLS_ACTIONS = {
+    # action: (handler name, whether the handler takes the input) -- the `info`
+    # shape. No input floor column: every text act already refuses a blank
+    # argument in its own words (`watch_folder` says "No folder given", both maps
+    # acts and `whitelist` print their format), and the two silent acts take
+    # nothing, so a cluster-wide floor would replace working messages with one
+    # dispatcher string and still not cover the empty-but-longer cases.
+    #
+    # Three acts are named adapters rather than table rows because their grammar is
+    # parsing that used to live in the dispatcher arm, and the three grammars are
+    # three different programs: `manage` pads to three fields, `watch_condition`
+    # demands exactly three, `publish` branches on a leading token. A column of
+    # `(pad | exact | branch-on-token)` would be a mini-language read by the
+    # dispatcher -- the reason the retired arms were unreadable in the first place.
+    "manage": ("_skills_manage", True),
+    "clipboard_read": ("clipboard_read", False),
+    "clipboard_write": ("clipboard_write", True),
+    "watch": ("watch_folder", True),
+    "unwatch": ("stop_watching", False),
+    "watch_condition": ("_skills_watch_condition", True),
+    # The hidden `queue` sub-mode of the retired `post_to_social` arm stays hidden
+    # for the same reason `desktop` kept its coordinate-list parsing: splitting it
+    # into an eleventh act would strand every recorded prompt spelling `queue`.
+    "publish": ("_skills_publish", True),
+    "maps_link": ("send_maps_url", True),
+    "maps_links": ("send_maps_list", True),
+    "autocorrect": ("whitelist", True),
+}
+
+SKILLS_ACTION_EFFECTS = {
+    # Seven of these ten already had a flat verb row in
+    # `verification_adapter.TOOL_EVIDENCE`, and the cluster's rows are carried from
+    # those by identity (`verification_adapter.py:375-381`), so a folder watch and a
+    # published post were provable before the collapse and still are. Only two acts
+    # had nothing -- `clipboard_write` and `watch_condition` -- and they still have
+    # nothing: inventing a verb here would claim an effect no handler ever declared.
+    # A third, `clipboard_read`, was listed only as read-only through
+    # `LEGACY_READ_ONLY_TOOLS`; that row is dropped in favour of this map so the act
+    # is stated once.
+    #
+    # The three network acts are `system_control` rather than `write` because each
+    # puts something in front of another person or on another service: `maps_link`
+    # and `maps_links` send through the Telegram transport the `telegram` cluster
+    # already classifies that way, and `publish` queues on Typefully.
+    "manage": "write",
+    "clipboard_read": "read_only",
+    "clipboard_write": "write",
+    "watch": "write",
+    "unwatch": "write",
+    "watch_condition": "write",
+    "publish": "system_control",
+    "maps_link": "system_control",
+    "maps_links": "system_control",
+    "autocorrect": "write",
+}
+
+
+def skills_tool(inp):
+    """Read a clipboard, watch a folder or threshold, publish, send maps links.
+
+    Input: {"action": one of the skills acts, "input": the argument}. The resolved
+    action picks the handler, and the handler is looked up by name at call time, so
+    a patched `agent.watch_folder` still answers.
+    """
+    data = inp if isinstance(inp, dict) else {"input": inp}
+    action = str(data.get("action", "")).strip().lower()
+    if action not in SKILLS_ACTIONS:
+        return ("ERROR: unknown skills action %r. Use one of: %s."
+                % (action, ", ".join(sorted(SKILLS_ACTIONS))))
+    handler_name, takes_text = SKILLS_ACTIONS[action]
+    handler = _live_tool_func(globals()[handler_name])
+    return handler(_cluster_input_text(data)) if takes_text else handler()
+
+
 # Mirrors the Kali wrapper's caps; the wrapper enforces all three too.
 KALI_MAX_STEPS = 8
 KALI_MAX_STEP_TIMEOUT = 600
@@ -7968,6 +8077,43 @@ def _build_tool_registry():
             action_effects=dict(INFO_ACTION_EFFECTS),
         ),
         ToolSpec(
+            name="skills",
+            description=(
+                "Run one of the loose desktop utilities with one action: manage = "
+                "'action|slug|text' over skills (create, update, list, search, "
+                "read, delete), clipboard_read takes nothing, clipboard_write = "
+                "the text to put there, watch = a folder to track and unwatch "
+                "stops it, watch_condition = 'battery|20|Low battery' to be "
+                "notified once when battery, CPU or RAM crosses a level, publish = "
+                "'post|text|when' on Typefully ('queue' lists what waits), "
+                "maps_link = a place or 'dir:from|to' as a Google Maps link, "
+                "maps_links = 'contact|place|place' for several at once, "
+                "autocorrect = 'add <word>', 'remove <word>' or 'list'. Input: "
+                "{\"action\": one of those, \"input\": the argument}."),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": sorted(SKILLS_ACTIONS)},
+                    # Typed as text for the reason `info` typed its own: eight of
+                    # the ten acts hand the field to a parser or a network helper,
+                    # so a dict reaching one would raise inside the turn instead of
+                    # being refused by the schema.
+                    "input": {"type": "string"},
+                },
+                "required": ["action"],
+                "additionalProperties": False,
+            },
+            effect_class="system_control",
+            # The two maps acts send through `telegram_user.send_telegram_tool`,
+            # the transport the `telegram` cluster budgets at 45; Typefully posts at
+            # 15 and the eight local acts need no network budget, so the cluster
+            # inherits its slowest member's label instead of inventing one.
+            timeout=45,
+            func=skills_tool,
+            action_effects=dict(SKILLS_ACTION_EFFECTS),
+        ),
+        ToolSpec(
             name="tasks",
             description=(
                 "Track work with one action: add = a task title (up to 200 "
@@ -8412,7 +8558,7 @@ OBJECT_INPUT_TOOLS = frozenset({
     "edit_docx_safe", "sprite_control", "musicapp_control", "kali_task",
     "screen_copilot", "screen", "files", "system", "web", "tasks", "memory",
     "telegram", "delegate_task", "gmail", "media", "documents", "desktop",
-    "input_control", "images", "security_lab", "info",
+    "input_control", "images", "security_lab", "info", "skills",
 })
 
 
@@ -8447,38 +8593,20 @@ def _execute_tool_impl(action):
                 f"{type(inp).__name__}.")
 
     if tool == 'chat':                     return f"AI: {inp}"
-    elif tool == 'post_to_social':
-        parts = inp.split("|", 2)
-        act = parts[0].strip().lower()
-        if act == "queue":
-            import typefully_tool
-            return typefully_tool.list_queue()
-        content = parts[1].strip() if len(parts) > 1 else ""
-        schedule = parts[2].strip() if len(parts) > 2 else None
-        if not content:
-            return "ERROR: post_to_social needs content."
-        import typefully_tool
-        return typefully_tool.post_to_social(content, schedule)
-    elif tool == 'skill_manage':
-        parts = inp.split("|", 2)
-        while len(parts) < 3:
-            parts.append("")
-        return skill_manage(parts[0], parts[1], parts[2])
+    # Ten arms used to live here: `post_to_social`, `skill_manage`, `clipboard_read`,
+    # `clipboard_write`, `watch_system_condition`, `watch_folder`, `stop_watching`,
+    # `send_maps_url`, `send_maps_list`, `whitelist`. Each name is now an ALIASES row
+    # onto the `skills` cluster, so it arrives at the spec branch above with its act
+    # already resolved and gets the schema, effect class and evidence row it never had.
+    #
+    # `load_skill` stays an arm: `_route_prompt` looks the name up in the catalog on
+    # every routed turn (agent.py:1360), so retiring it would raise StopIteration
+    # inside prompt building, and a raw `load_skill("x")` has its own parser escape
+    # hatch further up the turn.
     elif tool == 'load_skill':             return load_skill_tool(inp)
     elif tool == 'run_command':            return run_command(inp)
     elif tool == 'execute_python':         return execute_python(inp)
     elif tool == 'show_last_result':       return show_last_result()
-    elif tool == 'clipboard_read':         return clipboard_read()
-    elif tool == 'clipboard_write':        return clipboard_write(inp)
-    elif tool == 'watch_system_condition':
-        if not isinstance(inp, str) or len(parts := inp.split('|', 2)) != 3:
-            return "ERROR: watch_system_condition needs condition|target|message."
-        return watch_system_condition(*parts)
-    elif tool == 'watch_folder':           return watch_folder(inp)
-    elif tool == 'stop_watching':          return stop_watching()
-    elif tool == 'send_maps_url':          return send_maps_url(inp)
-    elif tool == 'whitelist':              return whitelist(inp)
-    elif tool == 'send_maps_list':         return send_maps_list(inp)
     elif tool == 'rag_index':              return index_documents(inp)
     else:                                  return f"ERROR: Unknown tool '{tool}'"
 

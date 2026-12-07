@@ -277,7 +277,11 @@ class SystemWatcherToolTests(unittest.TestCase):
                     '{"tool":"watch_system_condition","input":"cpu|90|High CPU"}')
                 self.assertIsNone(error)
                 self.assertEqual(action["tool"], "watch_system_condition")
-        self.assertIn("watch_system_condition", agent.TOOL_DESCRIPTIONS)
+        # The `skills` collapse took the watcher spelling out of the advertised
+        # line: the name above still routes because `ALIASES` maps it, not because
+        # the model is shown it.
+        self.assertIn("skills", agent.TOOL_DESCRIPTIONS)
+        self.assertNotIn("watch_system_condition", agent.TOOL_DESCRIPTIONS)
 
     def test_group_mode_cannot_start_a_system_watcher(self):
         with mock.patch.object(agent, "GROUP_MODE", True), \

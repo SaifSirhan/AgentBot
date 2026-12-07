@@ -78,11 +78,16 @@ READ_ACTION = "read"
 # block below argued against.
 # `describe_images` stays: it is the plural batch helper in `agent.py`, never a tool
 # name, and nothing resolves it.
+# `clipboard_read` left with the `skills` collapse for the same reason
+# `describe_image` did: `skills[clipboard_read]` states read_only in
+# `SKILLS_ACTION_EFFECTS`, so the spec answers it. The name never had a flat verb row,
+# which is why the act evidences `read` through `tool_is_read_only` rather than
+# through `DOMAIN_ACTION_EVIDENCE` below.
 LEGACY_READ_ONLY_TOOLS = frozenset({
     "rag_search", "web_fetch", "map_site", "crawl_site", "crawl_managed",
     "describe_images", "ocr_image",
     "extract_text", "scrutinize_text",
-    "clipboard_read", "show_last_result", "inspect_docx",
+    "show_last_result", "inspect_docx",
     "list_symbols", "repo_map", "list_dir", "system_status",
     "check_battery_health", "weather", "air_quality", "news", "search_web",
     "serp_search", "read_file", "find_files", "current_time", "read_artifact",
@@ -353,6 +358,27 @@ DOMAIN_ACTION_EVIDENCE = {
     # none of the three was listed as read-only anywhere, so an honest "I scanned the
     # file" evidenced nothing at all before the cluster declared the acts read_only.
     ("security_lab", "quarantine"): TOOL_EVIDENCE["quarantine_file"],
+    # The `skills` cluster. Seven rows, carried by identity from the flat table for
+    # the only seven members that had a verb at all. Three need no row and gain none:
+    # `clipboard_read` falls through the spec's own class to `read`, and
+    # `clipboard_write` and `watch_condition` never had a verb, so a "I copied it" or
+    # "I set a threshold alert" evidenced nothing before the collapse and still does.
+    # Stating those two would be inventing an effect the retired names never declared.
+    #
+    # `autocorrect` carries a known defect rather than fixing it. The flat callable
+    # splits its argument on a pipe, but `whitelist`'s real grammar is `add <word>`
+    # and `remove <word>` with a space, so neither direction of a real call has ever
+    # been provable; only a pipe spelling the handler would refuse returns `delete`.
+    # Rewriting the callable while moving it would hide a bug in a rename; it is
+    # recorded as a design-spec finding instead, and `tests/test_skills_cluster.py`
+    # pins the current behaviour on all four spellings.
+    ("skills", "manage"): TOOL_EVIDENCE["skill_manage"],
+    ("skills", "watch"): TOOL_EVIDENCE["watch_folder"],
+    ("skills", "unwatch"): TOOL_EVIDENCE["stop_watching"],
+    ("skills", "publish"): TOOL_EVIDENCE["post_to_social"],
+    ("skills", "maps_link"): TOOL_EVIDENCE["send_maps_url"],
+    ("skills", "maps_links"): TOOL_EVIDENCE["send_maps_list"],
+    ("skills", "autocorrect"): TOOL_EVIDENCE["whitelist"],
 }
 
 
@@ -384,7 +410,7 @@ def _actions_for(tool, tool_input):
             return frozenset({READ_ACTION})
         return frozenset()
     if callable(entry):
-        return frozenset(entry(_text(tool_input)))
+        return frozenset(entry(_action_input(tool_input)))
     return entry
 
 

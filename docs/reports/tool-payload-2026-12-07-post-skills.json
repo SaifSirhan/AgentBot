@@ -1,0 +1,345 @@
+{
+  "generated_at": "2026-12-06T19:10:44+00:00",
+  "commit": "e17578b",
+  "interpreter": "3.11.9",
+  "counter": "chars = len(json.dumps(spec, ensure_ascii=False)); est tokens = chars / 4",
+  "scenarios": {
+    "default": {
+      "tool_count": 25,
+      "total_chars": 15218,
+      "est_tokens_chars_div_4": 3805,
+      "tools": [
+        {
+          "name": "kali_task",
+          "chars": 969
+        },
+        {
+          "name": "media",
+          "chars": 958
+        },
+        {
+          "name": "skills",
+          "chars": 884
+        },
+        {
+          "name": "memory",
+          "chars": 864
+        },
+        {
+          "name": "input_control",
+          "chars": 862
+        },
+        {
+          "name": "tasks",
+          "chars": 848
+        },
+        {
+          "name": "images",
+          "chars": 797
+        },
+        {
+          "name": "security_lab",
+          "chars": 766
+        },
+        {
+          "name": "files",
+          "chars": 726
+        },
+        {
+          "name": "web",
+          "chars": 725
+        },
+        {
+          "name": "documents",
+          "chars": 656
+        },
+        {
+          "name": "info",
+          "chars": 656
+        },
+        {
+          "name": "telegram",
+          "chars": 621
+        },
+        {
+          "name": "sprite_control",
+          "chars": 602
+        },
+        {
+          "name": "system",
+          "chars": 577
+        },
+        {
+          "name": "gmail",
+          "chars": 551
+        },
+        {
+          "name": "delegate_task",
+          "chars": 510
+        },
+        {
+          "name": "desktop",
+          "chars": 484
+        },
+        {
+          "name": "screen",
+          "chars": 462
+        },
+        {
+          "name": "load_skill",
+          "chars": 327
+        },
+        {
+          "name": "execute_python",
+          "chars": 306
+        },
+        {
+          "name": "capability_health",
+          "chars": 281
+        },
+        {
+          "name": "kali_scope",
+          "chars": 271
+        },
+        {
+          "name": "show_last_result",
+          "chars": 265
+        },
+        {
+          "name": "run_command",
+          "chars": 250
+        }
+      ]
+    },
+    "group_chat": {
+      "tool_count": 25,
+      "total_chars": 15218,
+      "est_tokens_chars_div_4": 3805,
+      "tools": [
+        {
+          "name": "kali_task",
+          "chars": 969
+        },
+        {
+          "name": "media",
+          "chars": 958
+        },
+        {
+          "name": "skills",
+          "chars": 884
+        },
+        {
+          "name": "memory",
+          "chars": 864
+        },
+        {
+          "name": "input_control",
+          "chars": 862
+        },
+        {
+          "name": "tasks",
+          "chars": 848
+        },
+        {
+          "name": "images",
+          "chars": 797
+        },
+        {
+          "name": "security_lab",
+          "chars": 766
+        },
+        {
+          "name": "files",
+          "chars": 726
+        },
+        {
+          "name": "web",
+          "chars": 725
+        },
+        {
+          "name": "documents",
+          "chars": 656
+        },
+        {
+          "name": "info",
+          "chars": 656
+        },
+        {
+          "name": "telegram",
+          "chars": 621
+        },
+        {
+          "name": "sprite_control",
+          "chars": 602
+        },
+        {
+          "name": "system",
+          "chars": 577
+        },
+        {
+          "name": "gmail",
+          "chars": 551
+        },
+        {
+          "name": "delegate_task",
+          "chars": 510
+        },
+        {
+          "name": "desktop",
+          "chars": 484
+        },
+        {
+          "name": "screen",
+          "chars": 462
+        },
+        {
+          "name": "load_skill",
+          "chars": 327
+        },
+        {
+          "name": "execute_python",
+          "chars": 306
+        },
+        {
+          "name": "capability_health",
+          "chars": 281
+        },
+        {
+          "name": "kali_scope",
+          "chars": 271
+        },
+        {
+          "name": "show_last_result",
+          "chars": 265
+        },
+        {
+          "name": "run_command",
+          "chars": 250
+        }
+      ]
+    },
+    "autonomous_loop": {
+      "tool_count": 29,
+      "total_chars": 16432,
+      "est_tokens_chars_div_4": 4108,
+      "tools": [
+        {
+          "name": "kali_task",
+          "chars": 969
+        },
+        {
+          "name": "media",
+          "chars": 958
+        },
+        {
+          "name": "skills",
+          "chars": 884
+        },
+        {
+          "name": "memory",
+          "chars": 864
+        },
+        {
+          "name": "input_control",
+          "chars": 862
+        },
+        {
+          "name": "tasks",
+          "chars": 848
+        },
+        {
+          "name": "images",
+          "chars": 797
+        },
+        {
+          "name": "security_lab",
+          "chars": 766
+        },
+        {
+          "name": "files",
+          "chars": 726
+        },
+        {
+          "name": "web",
+          "chars": 725
+        },
+        {
+          "name": "documents",
+          "chars": 656
+        },
+        {
+          "name": "info",
+          "chars": 656
+        },
+        {
+          "name": "telegram",
+          "chars": 621
+        },
+        {
+          "name": "sprite_control",
+          "chars": 602
+        },
+        {
+          "name": "system",
+          "chars": 577
+        },
+        {
+          "name": "gmail",
+          "chars": 551
+        },
+        {
+          "name": "delegate_task",
+          "chars": 510
+        },
+        {
+          "name": "desktop",
+          "chars": 484
+        },
+        {
+          "name": "screen",
+          "chars": 462
+        },
+        {
+          "name": "finish",
+          "chars": 434
+        },
+        {
+          "name": "load_skill",
+          "chars": 327
+        },
+        {
+          "name": "execute_python",
+          "chars": 306
+        },
+        {
+          "name": "capability_health",
+          "chars": 281
+        },
+        {
+          "name": "kali_scope",
+          "chars": 271
+        },
+        {
+          "name": "scratchpad_write",
+          "chars": 265
+        },
+        {
+          "name": "show_last_result",
+          "chars": 265
+        },
+        {
+          "name": "scratchpad_read",
+          "chars": 262
+        },
+        {
+          "name": "request_tool",
+          "chars": 253
+        },
+        {
+          "name": "run_command",
+          "chars": 250
+        }
+      ]
+    }
+  }
+}

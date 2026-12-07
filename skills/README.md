@@ -24,7 +24,7 @@ Name rules: lowercase letters, digits, hyphens, and underscores; the first
 character must be a letter. The directory name is the skill name.
 
 Discovery also scans the legacy `%LOCALAPPDATA%\AgentMemory\skills` folder
-(written by `skill_manage`). A skill in this repo overrides a legacy skill
+(written by `skills[manage]`). A skill in this repo overrides a legacy skill
 with the same name, so committed procedures always win.
 
 Skill bodies are loaded on demand with the `load_skill` tool; only the id and

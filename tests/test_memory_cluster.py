@@ -261,8 +261,9 @@ class MemoryAliasTests(unittest.TestCase):
         # the point: a silent extra row would mean a name was aliased that the
         # roadmap never listed.
         # The list above stops at `security_lab`; the `info` collapse then
-        # added five rows (spec §9.21), which is what the live total reads.
-        self.assertEqual(len(tool_registry.ALIASES), 102)
+        # added five rows (spec §9.21) and the `skills` collapse ten more
+        # (spec §9.22), which is what the live total reads.
+        self.assertEqual(len(tool_registry.ALIASES), 112)
 
     def test_the_last_name_to_name_alias_now_carries_an_action(self):
         name, payload = tool_registry.resolve_alias_target("remember_fact", "x")

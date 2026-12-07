@@ -41,7 +41,13 @@ root = Path(__file__).resolve().parent.parent
 # 2026-12-06): one block with a seven-action census replaces six member rows,
 # and every prose reference grows from `uia_click` to `input_control[uia_click]`
 # because four members keep their exact name as an action.
-MANUAL_BASELINE_CHARS = 42_276   # measured 2026-12-06, skills/core_tools/SKILL.md
+# The `skills` cluster nets +91 over its own parent (42,264 measured 2026-12-06,
+# 42,355 measured 2026-12-07): ten retired spellings grow into `skills[act]`, and
+# every act gains the `(input)` / `(no input)` annotation the `info` block already
+# uses, because six of the ten take nothing, one thing, or a three-field string.
+# Two `action` words also become `verb` inside `publish` and `manage`, where the
+# field name now collides with the envelope's own `action` key.
+MANUAL_BASELINE_CHARS = 42_367   # measured 2026-12-07, skills/core_tools/SKILL.md
 
 
 def write_skill(root, name, description, body):
@@ -95,7 +101,10 @@ class SkillIntegrationTests(unittest.TestCase):
         manual = agent.load_skill_tool("core_tools")
         self.assertEqual(manual.count("load_skill(input)"), 1)
 
-        i_manage = manual.index("skill_manage(input)")
+        # The `skills` collapse renamed the carrier, not the teaching: this row is
+        # still the manage act, still above `load_skill`, still the only place the
+        # "NEVER invent a skill body" warning sits.
+        i_manage = manual.index("skills[manage] (input)")
         i_load = manual.index("load_skill(input)")
         i_examples = manual.index("10. EXAMPLES")
         self.assertLess(i_manage, i_load)

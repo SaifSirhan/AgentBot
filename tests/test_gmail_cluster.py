@@ -69,8 +69,9 @@ DECLARATIONS_AFTER = 22
 # back down to 21 by trading four member specs for one cluster row, `images` took
 # it back to 22 by adding a cluster row of its own, `security_lab` added one more
 # and `info` merged the two specs `weather` and `news` carried into one cluster
-# row. The one-row delta credited to gmail stays recorded in the pair above.
-DECLARATIONS_NOW = 22
+# row, then `skills` added a cluster row of its own to reach 23. The one-row delta
+# credited to gmail stays recorded in the pair above.
+DECLARATIONS_NOW = 23
 
 
 def _call(action, text=None):
@@ -224,9 +225,9 @@ class GmailAliasTests(unittest.TestCase):
         # 64 after the telegram cluster, plus three, plus the seven `media`
         # names, the five `documents` names, the three `desktop` names, the seven
         # `input_control` names, the four `images` names, the four
-        # `security_lab` names and the five `info` names retired by the next
-        # collapses.
-        self.assertEqual(len(tool_registry.ALIASES), 102)
+        # `security_lab` names, the five `info` names and the ten `skills` names
+        # retired by the next collapses.
+        self.assertEqual(len(tool_registry.ALIASES), 112)
 
     def test_no_name_to_name_row_exists(self):
         for name, value in tool_registry.ALIASES.items():
@@ -652,10 +653,11 @@ class GmailPromptTests(unittest.TestCase):
         # `documents` to 50, `desktop` to 48, `input_control` to 42 by taking
         # its seven member names out and putting one cluster name back, `images`
         # to 39 the same way with its four members (42 - 4 + 1), and `security_lab`
-        # to 36 the same way with its four (39 - 4 + 1), and `info` to 32 the same
-        # way with its five (36 - 5 + 1).
+        # to 36 the same way with its four (39 - 4 + 1), `info` to 32 the same
+        # way with its five (36 - 5 + 1) and `skills` to 23 the same way with its
+        # ten (32 - 10 + 1).
         names = [n.strip() for n in agent._PROMPT_TOOL_NAMES.split(",")]
-        self.assertEqual(len(names), 32)
+        self.assertEqual(len(names), 23)
         self.assertIn("gmail", names)
         for old in RETIRED:
             self.assertNotIn(old, names, old)

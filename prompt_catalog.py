@@ -7,16 +7,17 @@ import prompt_router
 
 EXCLUDED = {"chat", "done"}
 
+# `watch_folder` and `stop_watching` left for `SKILLS_TOOLS`, which carries both of
+# the groups they used to reach separately.
 FILE_TOOLS = frozenset({
     "files", "execute_python", "documents",
-    "watch_folder", "stop_watching",
 })
 
+# The four clipboard and watcher names left for `SKILLS_TOOLS`; `delegate_task` stays
+# because it is standalone by the same §F ruling that keeps `load_skill` standalone.
 OS_TOOLS = frozenset({
     "system", "desktop", "screen", "input_control",
-    "screen_copilot",
-    "clipboard_read", "clipboard_write", "watch_folder",
-    "stop_watching", "delegate_task",
+    "screen_copilot", "delegate_task",
 })
 
 # The three tools the Stremio skill actually needs before it can see, click and
@@ -33,6 +34,13 @@ STREMIO_TOOLS = frozenset({
 # the retired `air_quality` name loaded.
 INFO_TOOLS = frozenset({"info"})
 MUSIC_TOOLS = frozenset({"media"})
+
+# The cluster that folds ten loose utilities into one row. It needs its own list
+# instead of joining FILE_TOOLS or OS_TOOLS: `build_tools` is a first-match chain,
+# two members reached the `python` rules through the file list and four reached the
+# `os` rules through the OS list, so filing the cluster in either one would stop an
+# entire half of its acts loading the rules their names used to load.
+SKILLS_TOOLS = frozenset({"skills"})
 
 # On-demand tools: only a security turn carries them, so the static prompt
 # stays under budget.
@@ -112,14 +120,11 @@ DESCRIPTIONS = {
     "screen_copilot": (
         "Operate one open desktop window from a natural-language goal; asks for "
         "one inline approval before a bounded adaptive plan."),
-    "watch_system_condition": "Notify once when battery, CPU or RAM crosses a threshold. Input: condition|target_percent|message.",
     "telegram": (
         "Work Telegram with one action: notify 'text' through the bot, send "
         "'Contact|message', edit 'Contact|old|new', image 'Contact|path', "
         "delete 'Contact|text' (previews; '|execute' asks for approval), "
         "search or grep the exported group chat."),
-    "send_maps_url": "Build and send one Google Maps link.",
-    "send_maps_list": "Build and send several Google Maps links.",
     "gmail": (
         "Read Gmail with one action: unread lists unread mail (input may be a "
         "count 1-20), read opens one message by its id, search runs a Gmail "
@@ -142,10 +147,19 @@ DESCRIPTIONS = {
         "result and get the user's ok first), quarantine_list takes no input. "
         "Input: {\"action\": one of those, \"input\": the argument}."),
     "load_skill": "Read a skill's full manual or a tool input format.",
+    # The cluster took over four rows of its own: `watch_system_condition`,
+    # `send_maps_url`, `send_maps_list` and `skill_manage`. The registry answers the
+    # routed line for a declared tool, so this row is the fallback a name gets when the
+    # registry is not in play; it stays short for that reason.
+    "skills": (
+        "One loose utility with one action: manage a skill, read or write the "
+        "clipboard, watch or unwatch a folder, alert on a battery, CPU or RAM "
+        "level, publish or queue a Typefully post, send one or several Google "
+        'Maps links, or edit the autocorrect list. Input: {"action": one of '
+        "those, \"input\": the argument}."),
     "sprite_control": (
         "Move the desktop pet: fly to a point, fly around, pop in or out, "
         "resize it, or park it in a corner."),
-    "skill_manage": "Create, update, list, read, or delete a skill.",
     "kali_task": (
         "Run an approved security task in the Kali lab: one objective and "
         "one or more argv steps."),
@@ -235,7 +249,22 @@ EXTRA_KEYWORDS = {
     "sprite_control": ("pet", "sprite", "bird", "kestrel", "fly", "flying",
                        "bigger", "smaller", "shrink", "resize", "pop",
                        "corner", "move yourself"),
-    "watch_system_condition": ("battery", "cpu", "ram", "notify", "notified", "alert", "monitor", "watch"),
+    # The tokens the ten retired names each got free from their own spelling, plus the
+    # eight words `watch_system_condition`'s row carried. Strict union, and one word
+    # dropped: `post_to_social` split into `post`, `to` and `social`, and `to` is a
+    # stopword no user types as a verb, so it is the only token not carried over.
+    #
+    # Why the row is parity and not an improvement is worth stating, because the
+    # `images` and `security_lab` rows above are both deliberate gains. These keywords
+    # decide nothing at runtime today: `prompt_router.build_dynamic_prompt` ships the
+    # whole catalog on every turn, and the only readers of `Tool.keywords` are this
+    # module's own tests and smokes. The row keeps the metadata honest for the day the
+    # scorer is switched on; it costs no prompt characters either way.
+    "skills": ("clipboard", "read", "write", "folder", "watch", "watching", "stop",
+               "system", "condition", "skill", "manage", "post", "social", "send",
+               "maps", "url", "list", "whitelist", "autocorrect", "publish",
+               "battery", "cpu", "ram", "notify",
+               "notified", "alert", "monitor"),
     "run_command": ("run", "command", "terminal", "shell", "docker",
                     "server", "code"),
     "kali_task": ("kali", "security", "scan", "recon", "nmap", "pentest",
@@ -257,6 +286,8 @@ def build_tools(valid_tools: frozenset[str]) -> tuple[prompt_router.Tool, ...]:
             groups = ["music"]
         elif name in SECURITY_TOOLS:
             groups = ["security"]
+        elif name in SKILLS_TOOLS:
+            groups = ["os", "python"]
         elif name in FILE_TOOLS:
             groups = ["python"]
         elif name in OS_TOOLS:

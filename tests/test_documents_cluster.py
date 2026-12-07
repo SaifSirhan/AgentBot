@@ -91,15 +91,17 @@ DECLARATIONS_BEFORE = 22
 # Live, like the alias total below: `documents` took the census from 22 to 23 and
 # the `desktop` cluster added one more, then `input_control` traded four member
 # specs for one cluster row to reach 21, `images` added a cluster row to reach 22,
-# `security_lab` added one more and `info` merged the two specs `weather` and
-# `news` carried into one cluster row, so the AST count this suite reads is 22.
-DECLARATIONS_AFTER = 22
+# `security_lab` added one more, `info` merged the two specs `weather` and
+# `news` carried into one cluster row and `skills` added a cluster row of its own,
+# so the AST count this suite reads is 23.
+DECLARATIONS_AFTER = 23
 ALIASES_BEFORE = 74
 # Read live, so it tracks the collapses after this one: 79 where `documents`
 # stopped, 82 once the three `desktop` names joined the table, 89 once the seven
 # `input_control` names did, 93 once the four `images` names did, 97 once the four
-# `security_lab` names did and 102 once the five `info` names did.
-ALIASES_AFTER = 102
+# `security_lab` names did, 102 once the five `info` names did and 112 once the
+# ten `skills` names did.
+ALIASES_AFTER = 112
 # Two different "advertised" carriers, measured separately at c1bbfef rather than
 # conflated: the static tool line in the plan prompt (`_PROMPT_TOOL_NAMES`, 54
 # names) and the per-turn native payload (56 rows, recorded in the roadmap
@@ -110,9 +112,10 @@ STATIC_BEFORE = 54
 # window spellings out and put one cluster name back (50 - 3 + 1, measured), 42
 # once `input_control` took its seven members out and put one back (48 - 7 + 1),
 # 39 once `images` took its four members out and put one back (42 - 4 + 1), 36
-# once `security_lab` took its four members out and put one back (39 - 4 + 1) and
-# 32 once `info` took its five members out and put one back (36 - 5 + 1).
-STATIC_AFTER = 32
+# once `security_lab` took its four members out and put one back (39 - 4 + 1),
+# 32 once `info` took its five members out and put one back (36 - 5 + 1) and 23
+# once `skills` took its ten members out and put one back (32 - 10 + 1).
+STATIC_AFTER = 23
 
 # The keyword rows exactly as `bb40d84`-and-later HEAD carried them, transcribed
 # from `git show c1bbfef:prompt_catalog.py`. The collapse must reproduce this

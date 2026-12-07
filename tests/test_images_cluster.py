@@ -123,13 +123,16 @@ ADVERTISED_AFTER = 39
 # rows and one valid name, and takes four advertised members out and puts one back.
 # The `info` collapse moved the same four figures again: five alias rows and one
 # valid name added, five advertised members out and one cluster back, and one
-# declaration fewer, because only `weather` and `news` ever carried a spec.
+# declaration fewer, because only `weather` and `news` ever carried a spec. The
+# `skills` collapse moved them once more: ten alias rows and one valid name added,
+# ten advertised members out and one cluster back, and one declaration more,
+# because none of its ten members ever carried a spec.
 # The pair above stays as the history the chain-arithmetic leg checks; the totals
 # below are what the legs that read the tree now assert.
-DECLARATIONS_NOW = 22
-ALIASES_NOW = 102
-VALID_TOOLS_NOW = 136
-ADVERTISED_NOW = 32
+DECLARATIONS_NOW = 23
+ALIASES_NOW = 112
+VALID_TOOLS_NOW = 137
+ADVERTISED_NOW = 23
 
 
 def _call(action, text=None):
@@ -666,13 +669,22 @@ class ImagesManualTests(unittest.TestCase):
 
 
 def _live_counts():
-    """The four figures this collapse moves, read from the live tree."""
+    """The figures this collapse moves, read from the live tree.
+
+    The catalog totals join the original four because the scanner now reads a leg
+    that pins one of them; keeping the two scanner copies in this tree identical is
+    what makes the census claim mean the same thing in every suite.
+    """
     return {
         "aliases": len(tool_registry.ALIASES),
         "valid_tools": len(agent.VALID_TOOLS),
         "registry": len(agent.TOOL_REGISTRY),
         "advertised": len([n.strip()
                            for n in agent._PROMPT_TOOL_NAMES.split(",")]),
+        "descriptions": len(pc.DESCRIPTIONS),
+        "keywords": len(pc.EXTRA_KEYWORDS),
+        "file_tools": len(pc.FILE_TOOLS),
+        "os_tools": len(pc.OS_TOOLS),
     }
 
 
@@ -699,6 +711,14 @@ def _metric_of(node, derived):
             "agent.VALID_TOOLS": "valid_tools",
             "agent.TOOL_REGISTRY": "registry",
             "agent._PROMPT_TOOL_NAMES": "advertised",
+            "pc.DESCRIPTIONS": "descriptions",
+            "prompt_catalog.DESCRIPTIONS": "descriptions",
+            "pc.EXTRA_KEYWORDS": "keywords",
+            "prompt_catalog.EXTRA_KEYWORDS": "keywords",
+            "pc.FILE_TOOLS": "file_tools",
+            "prompt_catalog.FILE_TOOLS": "file_tools",
+            "pc.OS_TOOLS": "os_tools",
+            "prompt_catalog.OS_TOOLS": "os_tools",
         }.get(f"{base}.{a.attr}")
     if isinstance(a, ast.ListComp) and any(
             isinstance(s, ast.Attribute) and s.attr == "_PROMPT_TOOL_NAMES"
@@ -713,11 +733,22 @@ def _pin_sites(source, rel):
     tree = ast.parse(source)
     consts = {}
     for node in tree.body:
-        if isinstance(node, ast.Assign):
+        if not isinstance(node, ast.Assign):
+            continue
+        if isinstance(node.value, ast.Constant) and isinstance(node.value.value, int):
             for t in node.targets:
-                if isinstance(t, ast.Name) and isinstance(node.value, ast.Constant) \
-                        and isinstance(node.value.value, int):
+                if isinstance(t, ast.Name):
                     consts[t.id] = node.value.value
+        elif (isinstance(node.value, ast.Tuple) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Tuple)
+                and len(node.targets[0].elts) == len(node.value.elts)):
+            # The `security_lab` copy of this scanner learned the hard way: without
+            # this branch `KEYWORDS_BEFORE, KEYWORDS_AFTER = 26, 24` is invisible, so
+            # the two copies disagreed about whether any keyword site exists at all.
+            for t, v in zip(node.targets[0].elts, node.value.elts):
+                if isinstance(t, ast.Name) and isinstance(v, ast.Constant) \
+                        and isinstance(v.value, int):
+                    consts[t.id] = v.value
     derived = {}
     for node in ast.walk(tree):
         if not isinstance(node, ast.Assign):
@@ -768,22 +799,27 @@ class ImagesPinTests(unittest.TestCase):
 
     def test_the_census_scanner_sees_a_wrong_number(self):
         # Probe integrity first: a scanner that finds nothing also proves nothing.
+        # The tuple assignment and the `pc.` attribute are in the probe because a
+        # copy of this scanner once read neither, so a whole figure went unseen.
         source = (
             "import unittest\n"
-            "import agent, tool_registry\n"
+            "import agent, tool_registry, prompt_catalog as pc\n"
             "ALIASES_AFTER = 12\n"
+            "DESCRIPTIONS_BEFORE, KEYWORDS_AFTER = 26, 24\n"
             "class T(unittest.TestCase):\n"
             "    def test_via_constant(self):\n"
             "        self.assertEqual(len(tool_registry.ALIASES), ALIASES_AFTER)\n"
+            "        self.assertEqual(len(pc.EXTRA_KEYWORDS), KEYWORDS_AFTER)\n"
             "    def test_via_literal(self):\n"
             "        self.assertEqual(len(agent.VALID_TOOLS), 13)\n"
             "        self.assertEqual(len(tool_registry.ALIASES), 900)\n")
         self.assertEqual(
             [(rel, line, metric, value) for rel, line, metric, value, _how in
              _pin_sites(source, "probe.py")],
-            [("probe.py", 6, "aliases", 12),
-             ("probe.py", 8, "valid_tools", 13),
-             ("probe.py", 9, "aliases", 900)])
+            [("probe.py", 7, "aliases", 12),
+             ("probe.py", 8, "keywords", 24),
+             ("probe.py", 10, "valid_tools", 13),
+             ("probe.py", 11, "aliases", 900)])
 
     def test_the_census_covers_every_moved_figure(self):
         found = {metric for _rel, _line, metric, _value, _how in _all_pin_sites()}

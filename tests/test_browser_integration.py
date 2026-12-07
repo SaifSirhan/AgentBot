@@ -34,7 +34,13 @@ class BrowserToolIntegrationTests(unittest.TestCase):
         # the cluster's browse line, not the old name, is what proves the manual
         # did not keep both spellings.
         self.assertIn("browse_web", agent.VALID_TOOLS)
-        self.assertIn(", web,", agent.TOOL_DESCRIPTIONS)
+        # Membership in the advertised list, not the substring ", web,": the `skills`
+        # collapse removed ten names and added one, which made `web` the last token in
+        # the comma-joined row, so it now reads "telegram, web." with no trailing comma.
+        # A pin that depended on `web` not being alphabetically last was a positional
+        # accident; the list below is the carrier the leg means to test.
+        advertised = agent.TOOL_DESCRIPTIONS.split("AVAILABLE TOOLS: ")[1].split(".\n")[0]
+        self.assertIn("web", advertised.split(", "))
         self.assertNotIn("browse_web", agent.TOOL_DESCRIPTIONS)
         manual = agent.load_skill_tool("core_tools")
         self.assertNotIn("browse_web", manual)

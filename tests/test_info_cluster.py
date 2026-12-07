@@ -105,6 +105,16 @@ KEYWORDS_BEFORE, KEYWORDS_AFTER = 26, 24
 # The router tokens `build_tools` produces for the cluster: its own name plus the
 # row.
 BUILT_KEYWORDS_AFTER = 21
+# `skills` is the one collapse after this one, and the legs above read the live
+# tree, so they use these totals while the pair above stays the history
+# `test_the_chain_arithmetic_closes` reads: ten alias rows and one valid name
+# added, one declaration more (none of its ten members carried a spec), nine
+# advertised names out net and three DESCRIPTIONS rows fewer, because four member
+# rows became one cluster row. EXTRA_KEYWORDS keeps its length by trading the
+# member row for the cluster row.
+DECLARATIONS_NOW, ALIASES_NOW = 23, 112
+VALID_TOOLS_NOW, ADVERTISED_NOW = 137, 23
+DESCRIPTIONS_NOW = 24
 
 
 def _call(action, text=None):
@@ -142,6 +152,10 @@ def _live_counts():
         "registry": len(agent.TOOL_REGISTRY),
         "advertised": len([n.strip()
                            for n in agent._PROMPT_TOOL_NAMES.split(",")]),
+        "descriptions": len(pc.DESCRIPTIONS),
+        "keywords": len(pc.EXTRA_KEYWORDS),
+        "file_tools": len(pc.FILE_TOOLS),
+        "os_tools": len(pc.OS_TOOLS),
     }
 
 
@@ -153,8 +167,8 @@ class InfoRegistryTests(unittest.TestCase):
         # The first cluster of this step whose row is net negative since
         # `input_control`: `weather` and `news` each had a spec, the other three
         # never did, so two sites go and one comes.
-        self.assertEqual(len(_toolspec_sites()), DECLARATIONS_AFTER)
-        self.assertEqual(len(agent.TOOL_REGISTRY), DECLARATIONS_AFTER)
+        self.assertEqual(len(_toolspec_sites()), DECLARATIONS_NOW)
+        self.assertEqual(len(agent.TOOL_REGISTRY), DECLARATIONS_NOW)
 
     def test_no_member_is_registered_anymore(self):
         for old in RETIRED:
@@ -163,7 +177,7 @@ class InfoRegistryTests(unittest.TestCase):
                                   f"{old} must reach the cluster, not a spec")
 
     def test_the_collapse_adds_exactly_one_valid_name(self):
-        self.assertEqual(len(agent.VALID_TOOLS), VALID_TOOLS_AFTER)
+        self.assertEqual(len(agent.VALID_TOOLS), VALID_TOOLS_NOW)
         self.assertIn(CLUSTER, agent.VALID_TOOLS)
 
     def test_the_members_stay_valid_names(self):
@@ -173,7 +187,7 @@ class InfoRegistryTests(unittest.TestCase):
 
     def test_the_members_leave_the_advertised_line(self):
         names = [n.strip() for n in agent._PROMPT_TOOL_NAMES.split(",")]
-        self.assertEqual(len(names), ADVERTISED_AFTER)
+        self.assertEqual(len(names), ADVERTISED_NOW)
         self.assertIn(CLUSTER, names)
         for old in RETIRED:
             with self.subTest(name=old):
@@ -275,7 +289,7 @@ class InfoRegistryTests(unittest.TestCase):
 
 class InfoAliasTests(unittest.TestCase):
     def test_the_collapse_adds_exactly_five_alias_rows(self):
-        self.assertEqual(len(tool_registry.ALIASES), ALIASES_AFTER)
+        self.assertEqual(len(tool_registry.ALIASES), ALIASES_NOW)
 
     def test_each_retired_name_resolves_to_its_action(self):
         for old, action in RETIRED.items():
@@ -660,7 +674,7 @@ class InfoCatalogTests(unittest.TestCase):
         for old in ("weather", "air_quality", "news"):
             with self.subTest(name=old):
                 self.assertNotIn(old, pc.DESCRIPTIONS)
-        self.assertEqual(len(pc.DESCRIPTIONS), DESCRIPTIONS_AFTER)
+        self.assertEqual(len(pc.DESCRIPTIONS), DESCRIPTIONS_NOW)
 
     def test_the_cluster_has_keyword_reach(self):
         self.assertIn(CLUSTER, pc.EXTRA_KEYWORDS)

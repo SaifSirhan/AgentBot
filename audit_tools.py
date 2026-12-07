@@ -39,12 +39,14 @@ import tool_registry
 # memory members `remember`, `forget` and `rag_search` were listed until the
 # cluster answered them, and the four `security_lab` members left the same way —
 # theirs was the only case where the target lived in another module entirely).
+# `post_to_social` left with the `skills` collapse on the same rule: the name now
+# resolves to `skills`, whose ToolSpec function is reachable, and the Typefully call
+# it used to point at lives inside `_skills_publish`.
 SPECIAL_TARGETS = {
     "chat": ("agent._execute_tool_impl",),
     "done": ("agent._run_agent_turn_impl",),
     "crawl_managed": ("crawl_managed.crawl_managed",),
     "load_skill": ("agent.load_skill_tool",),
-    "post_to_social": ("typefully_tool.post_to_social",),
     "run_recipe": ("recipes.run_recipe",),
 }
 

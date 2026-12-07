@@ -127,18 +127,19 @@ SAMPLE = {
 # distinct counts are now the same number (spec §14 item 63, closed).
 # Seven members leave the advertised line and one cluster enters it. The three
 # totals below are read live, so they also carry the later `images`,
-# `security_lab` and `info` collapses: 136 valid names, 102 alias rows, 32
-# advertised names.
+# `security_lab`, `info` and `skills` collapses: 137 valid names, 112 alias rows,
+# 23 advertised names.
 VALID_TOOLS_BEFORE = 132
-VALID_TOOLS_AFTER = 136
+VALID_TOOLS_AFTER = 137
 ALIASES_BEFORE = 82
-ALIASES_AFTER = 102
-STATIC_AFTER = 32
+ALIASES_AFTER = 112
+STATIC_AFTER = 23
 # `agent.py` carried 24 ToolSpec declarations; four members had one and three did
 # not, so the collapse removes four and adds one. `images` and `security_lab` then
-# each added a cluster row of their own and `info` merged the two specs `weather`
-# and `news` carried into one, so the live AST count is 22.
-DECLARATIONS_AFTER = 22
+# each added a cluster row of their own, `info` merged the two specs `weather`
+# and `news` carried into one and `skills` added a cluster row of its own, so the
+# live AST count is 23.
+DECLARATIONS_AFTER = 23
 
 
 def _call(action, text=None):
@@ -1004,10 +1005,14 @@ class InputControlCatalogTests(unittest.TestCase):
             with self.subTest(name=old):
                 self.assertNotIn(old, pc.OS_TOOLS)
 
-    def test_the_os_group_shrank_by_six(self):
+    def test_the_os_group_now_carries_six_names(self):
         # Seven members out, one cluster in, against the 16 entries `desktop`
-        # left behind.
-        self.assertEqual(len(pc.OS_TOOLS), 10)
+        # left behind: 10 where `input_control` stopped. The `skills` collapse
+        # then took the four of its members still listed (`clipboard_read`,
+        # `clipboard_write`, `watch_folder`, `stop_watching`) out and added no
+        # cluster row, because `skills` has a `SKILLS_TOOLS` branch of its own
+        # ahead of this one in `build_tools`.
+        self.assertEqual(len(pc.OS_TOOLS), 6)
 
     def test_the_catalog_describes_one_tool_not_seven(self):
         for old in RETIRED:

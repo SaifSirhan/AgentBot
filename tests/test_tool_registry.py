@@ -349,6 +349,14 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         # dispatcher branches with no spec at all; the `security_lab` row is their
         # first registration and the four names stay dispatchable aliases.
         "security_lab",
+        # `skill_manage`, `clipboard_read`, `clipboard_write`, `watch_folder`,
+        # `stop_watching`, `watch_system_condition`, `post_to_social`,
+        # `send_maps_url`, `send_maps_list` and `whitelist` were dispatcher branches
+        # with no spec at all; the `skills` row is the first registration for all
+        # ten, and the names stay dispatchable aliases. `load_skill` is the eleventh
+        # candidate and is not here: it keeps its own dispatcher branch because the
+        # router looks the name up in the catalog on every routed turn.
+        "skills",
         "kali_task",
         "kali_scope",
         "tasks",

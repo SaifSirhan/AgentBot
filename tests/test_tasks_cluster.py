@@ -266,8 +266,9 @@ class TasksAliasTests(unittest.TestCase):
         # `desktop` names, the seven `input_control` names, the four `images`
         # names and the four `security_lab` names.
         # The list above stops at `security_lab`; the `info` collapse then
-        # added five rows (spec §9.21), which is what the live total reads.
-        self.assertEqual(len(tool_registry.ALIASES), 102)
+        # added five rows (spec §9.21) and the `skills` collapse ten more
+        # (spec §9.22), which is what the live total reads.
+        self.assertEqual(len(tool_registry.ALIASES), 112)
 
     def test_an_old_name_runs_the_same_handler_as_the_cluster(self):
         seen = []
@@ -409,12 +410,14 @@ class TasksAliasTests(unittest.TestCase):
         # A branch left behind is a second path around the cluster's guard, and
         # it keeps the retired name in the prompt census by accident. The call
         # form is the leftover shape here, so the control needle has to name an
-        # arm the dispatcher really still owns. It has been repointed twice:
+        # arm the dispatcher really still owns. It has been repointed three times:
         # `edit_docx_safe(inp)` until the `documents` collapse took that arm out,
         # then `click_coordinates(inp)` until the `input_control` collapse did the
-        # same. `watch_folder(inp)` is a live arm and no planned cluster covers it.
+        # same, then `watch_folder(inp)` until the `skills` collapse retired it
+        # with its other nine members. `run_command(inp)` stays: §5 keeps it
+        # standalone, so no planned cluster takes this arm.
         source = inspect.getsource(agent._execute_tool_impl)
-        self.assertIn("watch_folder(inp)", source)
+        self.assertIn("run_command(inp)", source)
         self.assertNotIn("list_reminders()", source)
         self.assertNotIn("set_reminder_at(inp)", source)
         self.assertNotIn("todo(inp)", source)
