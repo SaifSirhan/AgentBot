@@ -4199,6 +4199,79 @@ too -- so the nested-string finding holds against the current tree, while the ci
 stable until whoever owns those files commits them. Anyone re-opening item 84 should re-read those
 three spans rather than trusting the numbers.
 
+### 9.25 Item 84's two rulings landed: the label split on `main`, the envelope on a branch (2026-12-07)
+
+Item 84 asked for a separate ruling on each of its three defects. Two were given on 2026-12-07, in
+plain words rather than as code: the scoreboard question ("the §3.2 baseline cannot gate the present")
+was **ruled undetermined** and stays open, and the nested-act question was ruled **"read it, restricted
+to declared actions"** — unwrap the nested call object, but only when the verb it names is one the target
+cluster already declares.
+
+**Landed and pushed: the label half.** `baa054e` (`evals._outcome` gains `action_invisible`, which stays
+in `decided` so `selection_accuracy` cannot move), `6d34ba6` (two review gaps: `action_invisible_rate` in
+the repeat-average list and the `python -m evals` key list, plus the wrong-cluster case that must still
+score `wrong_tool`), and `5d29807` (`TESTING.md` named three of the nine fields the run JSON records).
+`main` fast-forwarded `e3ee673` → `5d29807` and `origin/main` is `5d29807`. The fast-forward was done from
+a throwaway worktree because the shared checkout holds 22 uncommitted files belonging to the concurrent
+Phase 5 session; `git status --porcelain` there is byte-identical before and after, and the branch touches
+only `evals.py`, `tests/test_eval_suite.py`, `TESTING.md`. Verified in the shared tree with that in-flight
+code present: `tests.test_eval_suite` 30 OK. The proof was reproduced rather than trusted — `30 OK` on the
+tip, `FAILED (failures=4, errors=1)` with base `evals.py` restored.
+
+**On a branch, not yet merged: the envelope half.** `d309279` on `line-a-nested-envelope`, four files,
++221/−13:
+
+- `tool_registry._nested_call(value)` — a string that is *entirely* one JSON object parses; prose,
+  `repr`-style spelling (`{action: read}`), single quotes, `{}`, `[]`, non-strings all stay opaque.
+- `action_of(payload)` — after the existing dict pass over `input` / `args`, a second pass reads the
+  nested object. A sibling `action` still wins, and an alias still wins over both, so the precedence
+  §9.24 item 7 relies on is unchanged.
+- `ToolSpec.promote_nested_input(value)` — the gate. Returns the decoded object only when its `action`
+  is in `_declared_actions()`; an invented verb, a spec with no verbs, and a plain string return None.
+- `agent._execute_tool_impl` — three lines: promote before the `spec.action_effects` branch, so all 17
+  specs that declare verbs are covered, not just the 16 that also declare `action_effects`. That
+  difference matters: `_domain_payload` runs only for the 16, so a fix placed there would have left
+  `sprite_control` (the one spec with an action enum and no effect map) refused at dispatch while
+  `call_action` reported its action — a scorer crediting a call the handler never makes.
+
+Test-first, and the red reasons were the bug: `call_action("files", {"tool": "files", "input":
+'{"action": "read", "input": "notes.txt"}'})` returned `(files, None)` and
+`_execute_tool_impl` on the same shape returned `ERROR: Invalid input for files. Expected {"additional
+Properties": false, …}` — the refusal §9.24's probe predicted, now observed through the dispatcher
+rather than `spec.validate` alone. 12 tests in `tests/test_nested_envelope.py` went red-then-green,
+including two guards that were already green and must stay green: an undeclared nested verb is refused
+before any handler runs, and a nested `write` resolves to `files`' write effect class (visibility is not
+permission — the guard sees the worse class the reply asked for).
+
+**Repoints, disclosed because they change what a test covers.** `tests/test_eval_suite.py` grew from 30
+to 32 and one fixture constant moved: `NESTED_ENVELOPE` was `{"action": "read", "path": …}`, which after
+this change is a *readable* nested call, so three `action_invisible` assertions began scoring `hit` or
+`wrong_tool`. The constant is now `{"path": "C:\\notes.txt"}` — a nested object naming no verb, which is
+what is genuinely still invisible — and no assertion was relaxed: the label, the denominator, and the
+aggregate carry-over are all still pinned. Two new cases state the new behaviour in both directions: a
+declared nested verb scores `hit`, an undeclared nested verb scores `wrong_tool` (not the softer label).
+
+**What this costs the scoreboard.** Step 9's `66ae573a` figures (`mean selection_accuracy 0.4557`,
+18/15/14 in the invisible bucket) were produced by the tree *before* `d309279`. On this branch the
+nested-declared subset of that bucket becomes a hit, and §9.24's offline estimate of that subset was
+5/5/4 of 61 cases per repeat — bounded, not priced, because `RAW_DETAIL_CHARS = 200` left 13 replies
+truncated. So the scoreboard's largest known loss shrinks by roughly a quarter of a tenth, which is
+small enough that **the accuracy gate still cannot be read from a single run** and the §4.3 anchor stays
+undetermined. Re-measuring needs 183 paid calls; none were made for this change.
+
+**Regression evidence, with its denominator.** 26 files in `tests/` reference the changed helpers
+(`call_action`, `action_of`, `_execute_tool_impl`, `effective_effect_class`, `batch_execution_mode`,
+`_group_call_allowed`); 24 are unittest modules and were run one subprocess each — 1,641 tests, 34.1 s,
+0 red (`run_nested_checks.py`). The two exclusions (`gui_info_cluster_smoke`, `gui_skills_cluster_smoke`)
+are manual PySide6 scripts. The full per-module sweep on this tree is recorded in §15.
+
+**Merge surface, for whoever lands it after Phase 5 commits.** The concurrent session's uncommitted
+`tool_registry.py` (+137) changes the same functions: `_clean_action` and `action_of` gain an
+`envelope: Sequence[str]` parameter, and a `_BARE_COMMAND_RE` / `_LUA_CALL_RE` pair appears above them.
+`d309279`'s `action_of` hunk will conflict there. The resolution is to keep their signature and add the
+nested pass inside it, not to pick a side; `agent.py` is safer — their eight hunks sit at 39 / 1337 /
+1922 / 7837 / 7847 / 7899 / 7924 / 8178 / 8229 / 8892, and this change is one hunk at 8574.
+
 
 Phase 2 retrieval exposure, Phase 3 `brief`/`tier` budgeting, Phase 4 outcome/undo (except keeping the
 existing gate working through the collapse), Phase 5 tool-per-file and MCP host, Phases 6-9, and any
@@ -5608,6 +5681,16 @@ commit or push without a new explicit ask.
     blindness rather than price it; and 40 of the 61 fixtures still name a retired spelling, which
     `call_action` canonicalizes correctly but which means the suite exercises aliases harder than any
     live prompt does.
+    - **Ruled on 2026-12-07, two of the three halves.** The label conflation: ruled and landed —
+      `evals._outcome` now reports `action_invisible` separately, on `main` at `5d29807`. The nested
+      spelling at dispatch: ruled "**read it, restricted to declared actions**" and landed on
+      `line-a-nested-envelope` at `d309279`, unmerged because it edits `tool_registry.py` and `agent.py`
+      while the Phase 5 session holds 22 uncommitted files there (§9.25 states the conflict surface).
+      The scoreboard question — re-establish a same-scorer baseline or retire the 0.683 anchor — is
+      **still open**, and roadmap §4.3 now records the gate as undetermined rather than met or missed.
+      What the ruling did *not* settle: whether to widen `RAW_DETAIL_CHARS` past 200 so a future run can
+      be audited offline, and whether the 40 retired-spelling fixtures should keep scoring through
+      `call_action` or be rewritten against the collapsed names.
 
 ## 15. Where this step's evidence lives
 
@@ -6216,6 +6299,42 @@ Both scripts re-implement the extractor in-process and touch no production modul
 proved with `spec.validate` only, handler never called, and is quoted in §9.24. Baseline worktree
 `C:/Users/USER/AgentBot-step9-baseline` is removed once the dirty sweep came back name-clean, per item 83.
 Scratch is gitignored: **§9.23, §9.24, §14 items 72-84 and this paragraph are the durable record for step 9.**
+
+Item 84's two halves, 2026-12-07 (§9.25). The label split is on `main`: `baa054e` + `6d34ba6` + `5d29807`,
+fast-forwarded from `e3ee673` and pushed, so `origin/main` = `5d29807`. Reproduced rather than trusted, in a
+throwaway detached worktree: 30 OK on the tip, `FAILED (failures=4, errors=1)` with base `evals.py` restored.
+The envelope fix is `d309279` + `834411e` on `line-a-nested-envelope`. Evidence for it, all in
+`C:/Users/USER/AgentBot/scratch/` (gitignored, so this paragraph is the record):
+
+- `step9b_nested_affected.txt` — the affected population, derived from the tree rather than from notes: the
+  26 files under `tests/` naming `call_action`, `action_of`, `_execute_tool_impl`, `effective_effect_class`,
+  `batch_execution_mode` or `_group_call_allowed`. `step9b_nested_checks.py` runs the 24 unittest modules of
+  that set (the 2 excluded are the manual `gui_*_cluster_smoke` scripts) one subprocess each: **1,641 tests,
+  34.1 s, 0 red**.
+- `step9b_sweep_envelope.log` — full sweep of the branch, same runner as step 9's pair
+  (`step8b_sweep_runner.py`, `root=C:\Users\USER\AgentBot-envelope cap=600`, machine held awake, 133
+  discovered / 131 running, 12:24:29 → 12:43:15). **3,993 tests, 769.2 module-seconds, 4 red modules, 0
+  `NO_RESULT`, 0 idle gaps.** Against step 9's dirty sweep (3,973 / 701.8 / 4 red) the arithmetic closes by
+  name: +4 tests are `baa054e`/`6d34ba6`, +16 are `test_nested_envelope.py`, and the red modules are the
+  **same four names with byte-identical failing-test sets** — `test_autonomous_task_integration` (1),
+  `test_stop_signal` (2), `test_verification_adapter` (10), `test_verification_turn` (2). Those four were red
+  on step 9's *clean* base too, so this sweep adds no failure; it is not, however, a zero-red tree, and the
+  +67 s is `test_verification_adapter` (439 s here, 434 s there) rather than anything in the collapse path.
+  One parser note, because the totals were re-derived by script: `test_build_specs` prints "Ran 1 test",
+  singular, so a regex written for "tests" drops it from both logs' module-second sums — symmetric, 0.010 s.
+- Red-then-green for the group-mode pins was checked against `main` in `C:/Users/USER/AgentBot-nestedcheck`
+  (removed afterwards): `test_a_group_safe_nested_verb_is_allowed_as_its_flat_spelling_is` fails there with
+  `AssertionError: False != True`, which is the proof the test describes the change instead of the code, while
+  the undeclared-verb guard is green on both sides by design.
+
+Two live hazards recorded here rather than in a commit message. First, Line B's uncommitted
+`tool_registry.py` rewrites the same function (`_clean_action`/`action_of` gain an
+`envelope: Sequence[str]` parameter), so the next commit of that file in the shared checkout must be merged
+against `d309279`, not written over it: keep their signature, add the nested pass inside it. Second, Qoder's
+file-watch snapshots repeatedly served the *shared* tree's `tool_registry.py`, `agent.py` and
+`test_eval_suite.py` under this worktree's paths during the change; every claim above is instead backed by
+`git hash-object` equality (the worktree file matched `main:tool_registry.py` byte-for-byte at 12:10) and by
+test counts that only the edited files can produce (32 in `test_eval_suite`, 14 in `test_nested_envelope`).
 
 ## 16. Appendix F — the standalone roster
 
