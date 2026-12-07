@@ -310,6 +310,78 @@ class OutcomeScoringTests(unittest.TestCase):
         self.assertTrue(result["passed"])
         self.assertEqual("ask_correct", result["outcome"])
 
+    # §14 item 84, the label half. The model's native envelope nests the act
+    # inside a JSON *string*: {"tool": "files",
+    # "input": "{\"action\": \"read\", ...}"}. `tool_registry.action_of` descends
+    # into `input` only when that value is a dict, so the scored pair is
+    # ("files", None): the cluster was chosen correctly and only the action is
+    # invisible. `evals._outcome` used to file that under `wrong_tool`, the same
+    # bucket as a genuine mis-selection, which is why the step-9 eval's largest
+    # loss (18/15/14 per repeat, scratch/step9_miss_class.py) could not be told
+    # apart from a regression. This splits the label only. It changes no verdict:
+    # the case still fails, still counts in `scored_cases`, and still leaves
+    # `selection_accuracy` where it was.
+    NESTED_ENVELOPE = json.dumps({"action": "read",
+                                  "path": "C:\\notes.txt"})
+
+    def test_a_right_cluster_with_an_invisible_action_is_not_wrong_tool(self):
+        result, run = self.score(
+            {"id": "f", "request": "Read C:\\notes.txt",
+             "expected_tool": "files", "expected_action": "read"},
+            {"tool": "files", "input": self.NESTED_ENVELOPE})
+        self.assertFalse(result["passed"])
+        self.assertEqual("action_invisible", result["outcome"])
+        self.assertEqual(0.0, run["wrong_tool_rate"])
+        self.assertEqual(1.0, run["action_invisible_rate"])
+
+    def test_a_wrong_cluster_with_an_invisible_action_is_still_wrong_tool(self):
+        """The new label is not a blanket pardon for the nested spelling."""
+        result, run = self.score(
+            {"id": "f", "request": "Read C:\\notes.txt",
+             "expected_tool": "files", "expected_action": "read"},
+            {"tool": "web", "input": self.NESTED_ENVELOPE})
+        self.assertFalse(result["passed"])
+        self.assertEqual("wrong_tool", result["outcome"])
+        self.assertEqual(1.0, run["wrong_tool_rate"])
+        self.assertEqual(0.0, run["action_invisible_rate"])
+
+    def test_an_invisible_action_stays_in_the_accuracy_denominator(self):
+        """A label split must not move the headline number it is reported beside."""
+        cases = [
+            {"id": "hit", "request": "What does my screen say?",
+             "expected_tool": "screen", "expected_action": "read"},
+            {"id": "inv", "request": "Read C:\\notes.txt",
+             "expected_tool": "files", "expected_action": "read"},
+        ]
+        replies = {
+            "What does my screen say?":
+                {"tool": "screen", "action": "read", "input": ""},
+            "Read C:\\notes.txt":
+                {"tool": "files", "input": self.NESTED_ENVELOPE},
+        }
+
+        def fake(request, history, force_provider=None):
+            action = replies[request]
+            return {"action": action, "provider": "fake", "parse_ok": True,
+                    "empty_reply": False, "raw": json.dumps(action)}
+
+        suite = {"name": "t", "mode": "selection_only", "cases": cases}
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(evals, "SUITES_DIR", Path(tmp)), \
+                    mock.patch.object(evals, "RUNS_DIR", Path(tmp)), \
+                    mock.patch.object(evals, "load_suite", return_value=suite), \
+                    mock.patch.object(evals, "_preview_first_action",
+                                      side_effect=fake), \
+                    mock.patch.object(evals, "_current_commit", return_value=""):
+                run = evals.run_suite("t")
+        self.assertEqual(["hit", "action_invisible"],
+                         [row["outcome"] for row in run["results"]])
+        self.assertEqual(2, run["scored_cases"])
+        self.assertEqual(0.5, run["pass_rate"])
+        self.assertEqual(0.5, run["selection_accuracy"])
+        self.assertEqual(0.0, run["wrong_tool_rate"])
+        self.assertEqual(0.5, run["action_invisible_rate"])
+
 
 class RepeatAveragingTests(unittest.TestCase):
     def test_repeats_average_scores_and_name_the_flipped_cases(self):

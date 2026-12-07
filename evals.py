@@ -234,6 +234,19 @@ def _outcome(case, actual, raw, passed, errored, tool_names):
             return "unformatted"
         if _REFUSAL_RE.search(raw or ""):
             return "refusal"
+        return "wrong_tool"
+    # §14 item 84, the label half. A reply can name the right cluster and carry
+    # the act somewhere this harness cannot read: the native envelope nests it in
+    # a JSON *string* (`{"tool": "files", "input": "{\\"action\\": \\"read\\"}"}`),
+    # and `tool_registry.action_of` only descends into `input` when that value is
+    # a dict, so the scored action arrives as None. That is a scorer/protocol gap,
+    # not a mis-selection, and in the step-9 eval it was the largest single loss
+    # (18/15/14 per repeat) hiding inside `wrong_tool`. Reporting it separately
+    # changes no verdict: the case is still a miss and `_score_results` still
+    # counts it in the accuracy denominator.
+    if (expected[1] is not None and actual[1] is None
+            and actual[0] == expected[0]):
+        return "action_invisible"
     return "wrong_tool"
 
 
@@ -245,13 +258,19 @@ def _score_results(results):
     """Selection accuracy counts only cases where a tool was actually chosen."""
     tool_cases = [r for r in results if r["expected_tool"] is not None]
     ask_cases = [r for r in results if r["expected_tool"] is None]
-    decided = [r for r in tool_cases if r["outcome"] in ("hit", "wrong_tool")]
+    # `action_invisible` belongs here: splitting the label must shrink
+    # `wrong_tool_rate` without moving `scored_cases` or `selection_accuracy`,
+    # or the split would silently flatter the number the gate reads.
+    decided = [r for r in tool_cases
+               if r["outcome"] in ("hit", "wrong_tool", "action_invisible")]
     outcomes = [r["outcome"] for r in results]
     return {
         "scored_cases": len(decided),
         "selection_accuracy": _rate(sum(1 for r in decided if r["passed"]),
                                     len(decided)),
         "wrong_tool_rate": _rate(outcomes.count("wrong_tool"), len(tool_cases)),
+        "action_invisible_rate": _rate(
+            outcomes.count("action_invisible"), len(tool_cases)),
         "refusal_rate": _rate(outcomes.count("refusal"), len(tool_cases)),
         "format_miss_rate": _rate(outcomes.count("unformatted"), len(tool_cases)),
         "premature_action_rate": _rate(
@@ -306,6 +325,7 @@ def summarize_selection_runs(runs):
         "note": runs[0]["note"],
     }
     for key in ("pass_rate", "selection_accuracy", "wrong_tool_rate",
+                "action_invisible_rate",
                 "refusal_rate", "format_miss_rate", "premature_action_rate"):
         values = [run[key] for run in runs if run.get(key) is not None]
         summary[f"mean_{key}"] = sum(values) / len(values) if values else None
@@ -518,5 +538,5 @@ if __name__ == "__main__":
                              repeats=max(1, _repeats))
     print(json.dumps({key: _run.get(key) for key in (
         "suite", "mode", "repeats", "pass_rate", "selection_accuracy",
-        "wrong_tool_rate", "refusal_rate", "format_miss_rate", "flip_rate",
-        "errors")}, indent=2))
+        "wrong_tool_rate", "action_invisible_rate", "refusal_rate",
+        "format_miss_rate", "flip_rate", "errors")}, indent=2))
