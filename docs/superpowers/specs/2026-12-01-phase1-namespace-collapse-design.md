@@ -33,22 +33,34 @@ duplicated across siblings.
 
 | Measurement | Value | Source |
 | --- | --- | --- |
-| `VALID_TOOLS` names | 121 | `agent.py:5253` |
-| Advertised tools, default turn | 118 specs / 35,715 chars (~8,929 est. tokens) | `docs/reports/tool-payload-2026-12-01.json` |
-| Advertised tools, group chat | 118 / 35,715 | same |
-| Advertised tools, autonomous loop | 122 / 36,929 (~9,233) | same |
+| `VALID_TOOLS` names | 121 at this spec's HEAD; **123 at `261347e`**, the commit the payload dump below was taken from | `agent.py:5253`; `git show 261347e:agent.py` + `ast` |
+| Advertised tools, default turn | **114 specs / 35,048 chars (8,762 est. tokens)** | `docs/reports/tool-payload-2026-12-01.json` @ `261347e` |
+| Advertised tools, group chat | **114 / 35,048 (8,762)** | same |
+| Advertised tools, autonomous loop | **118 / 36,262 (9,066)** | same |
 | Heaviest descriptions | `kali_task` 969, `sprite_control` 679, `remember` 571 chars | same |
 | `ToolSpec` registrations | **31** unique names (matches roadmap §1; an earlier draft of this spec said 32 — recount: `grep -c 'ToolSpec(' agent.py` = 31, 31 distinct `name=`) | `agent.py:6160-6496` |
-| Unregistered advertised names | **88** of the 118 have no `ToolSpec`, hence no schema to collapse (31 registrations − 1 `screen_copilot`, which is registered but only conditionally advertised) | derived; roadmap §4.4's "89" is within one |
+| Unregistered advertised names | **84** of the 114 default-turn rows have no `ToolSpec`, hence no schema to collapse (31 registrations − 1 `screen_copilot`, which is registered but only conditionally advertised = 30 registered-and-advertised; 114 − 30 = 84). The autonomous turn advertises 118, giving **88** — the figure this row formerly carried on the default line. | measured: parse `git show 261347e:agent.py` with `ast`, collect every `ToolSpec(name=…)` literal, intersect with the dump's per-scenario name lists |
 | Legacy `if/elif tool ==` branches | 123 | `agent.py` |
 | Static plan prompt | ~4,086.2 est. tokens against a 4,100 ceiling | `docs/AGENTBOT_CAPABILITY_ROADMAP.md` §1, `agent.py:_estimate_prompt_tokens` |
 
-Reconciliation of the 121: the payload dump builds its catalog from
-`_available_tool_names()` **minus `chat` and `done`** (`tools_payload.py:26`), which yields
-121 − 1 `screen_copilot` (no approval bridge in a headless probe) − 2 = **118**. `request_tool` and
-`finish` are not `VALID_TOOLS` members at all: `request_tool` is prompt protocol
-(`agent.py:1186`) and `finish` is injected per-mode (`tools_payload.py:49`). Roadmap §4.1's claim that
-they "stay as-is" is therefore correct in effect but wrong in framing — they were never catalog names.
+Reconciliation of the catalog — **corrected 2026-12-08, the arithmetic below is now measured rather than
+derived.** The payload dump builds its catalog from `_available_tool_names()` **minus `chat` and `done`**
+(`tools_payload.py:26`), and at the dump's own commit `261347e` that yields **123 − 9 = 114**, not the
+"121 − 1 − 2 = 118" this section used to claim. Both terms of the old formula were wrong: `VALID_TOOLS`
+holds **123** names at `261347e` (121 is this spec's own HEAD, a different tree), and **nine** names are
+absent from the advertised default catalog, not three — `chat`, `done`, `screen_copilot` (no approval
+bridge in a headless probe), and six screen-family names already gated behind the collapse
+(`analyze_screenshot`, `describe_screen`, `read_screen`, `save_screenshot`, `screenshot_background`,
+`uia_dump_tree`). The `screen` collapse is the reason the old derivation over-counted by four on every
+row: it retired those names from advertisement while leaving them dispatchable, which is precisely the
+1,156-char saving roadmap §4.1 attributes to it. The autonomous turn advertises **118 = 114 + 4**
+(`finish`, `request_tool`, `scratchpad_read`, `scratchpad_write`). `request_tool` and `finish` are not
+`VALID_TOOLS` members at all: `request_tool` is prompt protocol (`agent.py:1186`) and `finish` is injected
+per-mode (`tools_payload.py:49`). Roadmap §4.1's claim that they "stay as-is" is therefore correct in
+effect but wrong in framing — they were never catalog names. Consequence for §14 item 65: the
+"≤ 17,857 (50% of 35,715)" anchor was half of a number no dump records — **35,715 appears in none of the
+21 payload reports in `docs/reports/`**, and the default turn's real baseline is 35,048, so the half is
+**17,524**.
 
 **Declaration count after the collapse — ruling recorded.** 16 domain tools + 5 names that stay
 standalone (`chat`, `done`, `show_last_result`, `screen_copilot`, `delegate_to_qoder`) = **21 names**,
@@ -438,8 +450,10 @@ a valid result per §4.3, not a failure.
 ## 9. Gates (roadmap §4.3, applied per commit and at the end)
 
 - Top-level declarations ≤ 20 in the payload dump — the ceiling the user accepted; reaching 19 by
-  merging `info` into `web` is explicitly not allowed. Measured target **≤ 17,857 chars** (50% of 35,715).
-  Current **35,048 chars / 114 tools** at `4a7fa32`, so **17,191 chars remain** to cut and step 2's collapse
+  merging `info` into `web` is explicitly not allowed. Measured target **≤ 17,524 chars** — half of the
+  35,048 the cited dump records for the default turn (§14 item 65, ruled 2026-12-08; the former
+  "≤ 17,857 (50% of 35,715)" is retired because 35,715 matches no dump in `docs/reports/`). Current
+  **35,048 chars / 114 tools** at `4a7fa32`, so **17,524 chars remain** to cut and step 2's collapse
   contributed 1,156 of them; the gate is met only by §8 step 3, which is why that step exists.
   **Re-dumped after step 3's first slice: 34,300 chars / 114 tools at `5018a93`** (§9.6) — 16,443 chars still
   to cut, and the declaration count did not move, as expected for a description pass.
@@ -5410,6 +5424,23 @@ commit or push without a new explicit ask.
     baseline gives **≤ 17,524**: the tree is **286 under** that and `autonomous_loop` is **928 over**. Both
     conclusions survive either anchor; what does not survive is quoting 17,857 as "50% of the measured baseline"
     when the measured baseline is another number. The fix belongs in §2's table and §4.1's anchor, not in a cluster.
+    **Ruled 2026-12-08: the gate is a claim about the `default` turn, with the autonomous turn reported beside it
+    rather than gated by it.** The collapse exists to protect the ordinary single-user turn, and the autonomous
+    loop's extra rows are its control tools plus `finish` — a different surface with a different budget. The anchor
+    is re-derived from the dump that is actually cited: half of default **35,048** is **≤ 17,524** (the autonomous
+    half-anchor, for reporting only, is **18,131**), so **17,857 is retired as a gate value** and §2's baseline row
+    and §4.1's char half now carry the recorded figures instead of a number no dump holds. Measured on the merged
+    tip (`7296116`): default **15,304** is 2,220 under ≤ 17,524, and autonomous **16,518** is 1,613 under its own
+    18,131 — so the char half is met on both scenarios under both surviving readings, and the only thing that was
+    wrong here was the arithmetic in the prose, never the tree. **Provenance half closed the same day**, so
+    item 65 no longer ends on "unproven": grepping all 21 reports in `docs/reports/` finds **35,715 in none of
+    them**, and §2's reconciliation formula is the whole explanation — it derived 118 from "121 − 1 − 2", while
+    the dump's own commit `261347e` has **123** `VALID_TOOLS` names and **9** of them un-advertised (`chat`,
+    `done`, `screen_copilot`, and the six screen-family names `analyze_screenshot`, `describe_screen`,
+    `read_screen`, `save_screenshot`, `screenshot_background`, `uia_dump_tree`), giving 123 − 9 = **114** exactly.
+    Correcting the derived row also corrects the unregistered count: **84** of the 114 default rows lack a
+    `ToolSpec`, not 88 — 88 is the autonomous turn's figure (118 rows), which is what had been pasted onto the
+    default line. §2 and §4.1 now carry the recorded values.
 
 66. **§4.1's ≤ 20 declarations cannot be reached inside step 8, and the roadmap has been sequencing clusters
     toward it** — 34 dump rows remain after `info`. `skills` is the last cluster §8 names; its eleven members are
@@ -5488,6 +5519,19 @@ commit or push without a new explicit ask.
     about a future cluster; it is a statement about this tree, and the only remaining rename-shaped lever is a
     domain *merge* (e.g. `files` into `documents`), which §8 never proposes. **Ruling owed:** restate the step-8
     exit as ≤ 25, or authorise one merge to reach 20 — item 66's recommendation otherwise stands unchanged.
+    **Ruled 2026-12-08 (user ruling 3): the first option is taken. Phase 1's count gate is restated as ≤ 25
+    advertised rows and recorded as renegotiated, not met; no merge is authorised, and the ≤ 20 target moves to
+    Phase 2 as a per-turn exposed-rows gate (roadmap §4.3, §5.3).** The ruling came with its reason stated: *"Do
+    not break the Kali safety or the Undo features just to hit 20."* That settles the two reachable merges
+    item 66 and item 73 left on the table — `kali_task`/`kali_scope` stay split behind the scope/approval wrapper
+    (§9.20, "leave Kali alone", 2026-12-06) and the undo-bearing rows stay individually addressable so the undo
+    and receipt legs can name what they restore. What is *new* since either item was written, and the reason ≤ 20
+    belongs to Phase 2 rather than staying in Phase 1: both items argue about the dump, and the dump measures the
+    catalog ceiling, not a turn. On `7296116` the keyword router exposes **23 rows on 59 of the 61 eval cases and
+    25 on the other two — 0 cases at or below 20** (`scratch/step10_routed_exposure.py`), so routing prunes the
+    `chat`/`done` pair and nothing else; reaching 20 needs retrieval depth K, which Phase 2 owns. Exactly one case
+    hides its expected cluster, `sc_hidden_copilot` → `request_tool`, which is §5.3's adversarial path behaving
+    as specified.
 
 74. **Item 65's autonomous overshoot is closed, its provenance half is not** — `autonomous_loop` went 18,452 →
     **16,432**, so the scenario that was 595 above §4.1's ≤ 17,857 (and 928 above the re-derived ≤ 17,524) is now
@@ -5742,6 +5786,46 @@ commit or push without a new explicit ask.
     a pre-repair measurement and must be re-derived before it is quoted again; and the roadmap's
     "Module sizes" row is stale for `agent.py`, `agent_gui_qt.py` and `autonomous_loop.py` independently
     of this step (measured 9,860 / 9,304 / 1,279 against the row's 7,920 / 8,962 / 1,217).
+
+86. **`selection_v2` has a 0.9286 ceiling: four cases cannot be marked correct even by an oracle that replies
+    with the fixture's own `expected_tool`** — found by `scratch/rehearse_eval_run.py` on `7296116`, which drives
+    the real `run_suite` path with `agent._call_llm` stubbed so the harness answers itself. It scored
+    **selection_accuracy 0.9286 / 52 hit of 56** and named the four misses: `sc_set_volume` expects the retired
+    flat `set_volume`, the alias resolves `system`/`volume`; `web_fetch` expects `web_fetch`, resolves
+    `web`/`fetch`; `sc_kali_task` expects `kali_task` with **no** action, `_call_pair` returns
+    `kali_task`/`kali_task`, so the missing `expected_action` cannot match a spec that now carries one. Those
+    three are item 19's fixture drift, arriving as predicted. The fourth is not: **`wr_move_files` expects
+    `files`/`move` and the oracle's actual pair *is* `files`/`move`, yet the scorer still returns
+    `wrong_tool`** — a comparison bug in `_case_passed`/`_outcome`, not a naming problem, and the only one of the
+    four that a retarget pass cannot fix. Consequence for every number this suite has ever produced: the ceiling
+    is a constant, so the 2026-12-07 mean **0.4557** and the 2026-12-08 mean are depressed by the same
+    unavailable 4/56 ≈ 0.071 and stay comparable — but a miss on those four case ids must never be recorded as a
+    model error, and any gate expressed as an absolute accuracy must be stated against 0.9286, not 1.0. Fixing it
+    means retargeting the three fixtures **and** finding the fourth's comparison bug, which changes the fixture and
+    therefore invalidates the anchor; it is sequenced *after* §4.3's accuracy gate is settled, not before.
+87. **A repeat-set whose errors are lopsided is not a measurement, and the aggregate will happily average it** —
+    the 2026-12-08 paid run of `python -m evals --repeats=3` finished in 14 minutes reporting **errors 128 of
+    183**. Per repeat: `1d2fd578` had **6** errors and scored 0.4262 / selection_accuracy 0.52 over 50 scored
+    cases; `0f52b1f5` and `ad3bb716` had **61 of 61** errors each and score `None`. So a connection outage began at
+    case 55 of repeat 1 (the six errors are exactly the fixture's last six ids) and never recovered, and the
+    aggregate's pass_rate 0.142 is the mean of one live repeat and two dead ones — a number describing the network,
+    not the tree. The log carries a single `[BRAIN] deepseek cooling 30s — connection` line for 128 failures, i.e.
+    the cooldown never engaged for them. **Two rules follow:** read `errors` per repeat before reading any
+    aggregate, and treat a repeat whose error count exceeds a handful as void rather than as data. The failed calls
+    never reached a model, so the billed spend was ~55 calls; the two missing repeats were re-run the same evening
+    with a reachable endpoint (`api.deepseek.com` answered unauthenticated in 0.28 s) to complete the
+    three-repeat measurement §4.3 asks for. **Completed the same evening.** The top-up's two repeats
+    (`efd47f50`, `778973f0`) each recorded **errors 0** over 52 scored cases and independently scored
+    selection_accuracy **0.5962** — and, usefully, disagree on nothing that matters while differing on
+    `wrong_tool_rate` (0.0893 / 0.1071), which is what a stable pass-set with redistributed misses looks
+    like. Aggregating the three valid repeats through the shipped `evals.summarize_selection_runs` rather
+    than by hand gives **mean selection_accuracy 0.5708, mean pass_rate 0.5246, worst-repeat
+    selection_accuracy 0.5200, flip_rate 0.3934 over 24 cases, errors 6** (all six in `1d2fd578`), stored as
+    `2026-12-08T21-30-36_d3fc7826_aggregate.json`. Against the floor the user set in ruling 4 (≥ 0.42, ±0.04
+    noise) the gate **passes on both readings** — mean and worst repeat — so the verdict survives the
+    decision about how to combine them. `1d2fd578` stays in the set because ruling 4 fixed `--repeats=3`,
+    but it is the outage-degraded sample: its six errors are why it reads 0.076 low and why its
+    `premature_action_rate` of 0.0 must not be read as a result, the two healthy repeats both saying 0.2.
 
 ## 15. Where this step's evidence lives
 
@@ -6386,6 +6470,28 @@ file-watch snapshots repeatedly served the *shared* tree's `tool_registry.py`, `
 `test_eval_suite.py` under this worktree's paths during the change; every claim above is instead backed by
 `git hash-object` equality (the worktree file matched `main:tool_registry.py` byte-for-byte at 12:10) and by
 test counts that only the edited files can produce (32 in `test_eval_suite`, 14 in `test_nested_envelope`).
+
+**Step 10 (Phase 1 close-out, 2026-12-08) — where its evidence lives.** Four durable artifacts are in the
+tree, not in scratch: `docs/reports/tool-payload-2026-12-08-post-volume-undo.json` (25 / 15,304 default and
+group, 29 / 16,518 autonomous, taken at `a715e97` and governing `7296116`); `docs/reports/routed-exposure-2026-12-08.json`
+(per-turn exposure over all 61 `selection_v2` cases with no provider call — median 23 rows, max 25, **0 cases
+at or below 20**, one deliberately hidden cluster `sc_hidden_copilot`→`request_tool`); `docs/reports/step10-sweep-7296116.json`
+(the full-suite sweep on the merged tip: 137 of 137 modules, 4,193 tests, **0 red**, 0 timeouts, 0 NO_RESULT,
+8 skipped, `source_unchanged: true`, 3,988.2 s, `complete: true`, and all **15** previously-red baseline test
+names individually confirmed passing — that last field is why §4.3's suite-green line is closed as a
+per-name result rather than "no new failures"); and the eval store's `2026-12-08T21-30-36_d3fc7826_aggregate.json`
+(mean selection_accuracy 0.5708 over repeats `1d2fd578` + `efd47f50` + `778973f0`, which §4.3 reads against
+ruling 4's 0.42 floor). Reproducing them needs no memory of this session: the dump is
+`python -m tools_payload`, the eval is `python -m evals --repeats=3`, and the routed-exposure figure is a
+`prompt_router` call per case — the driver lived at `scratch/step10_routed_exposure.py` and is reconstructible
+from §14 item 73's text plus the published JSON's own shape. What is *not* durable, and is therefore recorded
+with its numbers rather than its path: the offline rehearsal (`scratch/rehearse_eval_run.py`, which proved the
+fixture's 0.9286 oracle ceiling and that the harness writes nothing when `_write_run` is stubbed), the
+§14-triage worksheet (`scratch/step14-triage.md`, 58 items classified), and the sweep's per-module logs
+(`scratch/step10-merged-tip-20261208-154939/`, 140 files) whose aggregate is the JSON above. The §2 reconciliation
+correction is reproducible without a scratch file: parse `git show 261347e:agent.py` with `ast`, collect
+`ToolSpec(name=…)` literals, and diff against the dump's name lists — that yields 123 `VALID_TOOLS`, 9
+un-advertised, 30 registered-and-advertised, and 84 unregistered default rows.
 
 ## 16. Appendix F — the standalone roster
 
