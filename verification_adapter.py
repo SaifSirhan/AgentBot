@@ -914,10 +914,12 @@ def reply_is_supported(engine: VerificationEngine, reply: str,
         check()
         if not isinstance(reply, str):
             return False
-        if not _launch_claims_supported(engine, reply):
-            return False
+        # The engine runs first: a fault in this adapter's pre-check must not
+        # preempt the engine's own cancellation, which fails open otherwise.
         engine.filter_reply(reply)
         check()
+        if not _launch_claims_supported(engine, reply):
+            return False
         claimed = engine.claimed_actions(reply)
         evidenced = set()
         non_python_evidenced = set()
