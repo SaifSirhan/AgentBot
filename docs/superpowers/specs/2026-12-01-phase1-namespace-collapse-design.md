@@ -5691,6 +5691,53 @@ commit or push without a new explicit ask.
       What the ruling did *not* settle: whether to widen `RAW_DETAIL_CHARS` past 200 so a future run can
       be audited offline, and whether the 40 retired-spelling fixtures should keep scoring through
       `call_action` or be rewritten against the collapsed names.
+85. **The four surviving red modules were one machine condition, not four defects, and §9.1's framing of
+    them as "Phase 4 work or a machine repair" had the causality backwards** — every red leg that reached
+    `execute_python` traced to the sandbox's own ACL footprint. Measured rather than assumed, in three
+    parts, because each cost something different:
+    - *The leak.* `_profile_identity` fed a random temp state path into the AppContainer profile name, so
+      every test run minted a **new** principal and left two inheritable grants on each read root
+      forever: 227 profiles / 2,156 ACEs on this machine. Child DACLs stop receiving grants at the 64 KB
+      ceiling — `lib/os.py` sat at 423 ACEs and `icacls` reported "Failed processing 1 files" — so a
+      granted profile could not read the interpreter. That is the `access denied` in the sweeps.
+    - *The cost.* A first-time grant propagates through the 223,545-entry interpreter tree. Instrumented
+      cold setup was **144.6 s**, of which **143.9 s** was `_set_root_access`, against
+      `_SETUP_TIMEOUT = 120`; warm setup was 55.8 s. After the ACL repair the same cold call is **34.5 s**
+      with 30.2 s of it in `_set_root_access` (`scratch/setup_phases_prerepair.txt`,
+      `scratch/setup_phases_postrepair.txt`) — the leak, not the budget, was what made 120 s impossible.
+      The audit is the other half: at 3,544 ACL reads/s (114,189 paths in 32.2 s,
+      `scratch/scan_rate_postrepair.txt`) it runs one subprocess per root concurrent with the grants, so
+      it hides under them only while it stays cheaper than granting — and before the nested-root collapse
+      it walked 108,736 of those entries a second time, which put it on the critical path.
+    - *Lost state.* AppContainer SIDs are deterministic from the name — deleting and recreating a
+      profile returns the same principal, so it does not remove historical grants. Removing the
+      existing-profile/missing-state refusal was unsafe: an empty replacement ledger cannot enumerate
+      old writable roots outside the currently requested roots. That refusal remains intact.
+    Remediation verified on 2026-12-08 in `line-a-nested-envelope`, based on `59706fd`:
+    `_COLD_SETUP_TIMEOUT = 420` beside an unchanged `_SETUP_TIMEOUT = 120`, `EqualSid` against two PSIDs
+    instead of per-ACE stringification, and nested read roots collapsed outward for the audit only
+    (grants keep every root). All six sandbox fixtures retain suite/repository-bound state
+    as well as stable profile names, and revoke tracked grants before disposing temporary roots.
+    `agent.reset_python_failures()` joined the adapter suite's `setUp` because its counter is
+    process-global. The original missing-state refusal test remains intact, not weakened.
+    A second unsafe candidate automatically removed unrecorded direct Medium integrity labels.
+    Identical label shape does not establish Kestrel ownership; that candidate was removed too.
+    The import/cwd test retains its snippet, actual PROJECT cwd, and every assertion, but requests
+    only its temporary root writable: the test never writes PROJECT, which another sandbox can
+    legitimately keep read-only. Existing project-write coverage remains separate.
+    Preliminary post-repair module logs report 37/11/7/38 tests OK in 427.8/73.5/30.2/38.6 s for
+    `test_verification_adapter`, `test_verification_turn`, `test_stop_signal`, and
+    `test_autonomous_task_integration`. The later sandbox log reports 99 tests / 1160.217 s OK.
+    Those are pre-correction measurements. Final 2026-12-08 remediation verification passed
+    **133/133 modules, 4,111 tests run (8 skipped), in 2,959 seconds**, with all **15 original failing
+    names passed** and unchanged Python source hashes. Durable local evidence is
+    `scratch/safe-recovery-verification-20261208-091501/summary.json` and its per-module logs.
+    This is the sandbox branch's sweep, not a combined Phase 4 integration sweep.
+    Two things this did **not** settle: the leaked grants on the *other* tree's roots were removed by the
+    same pass, so any earlier per-module wall figure in this spec that includes a first sandbox call is
+    a pre-repair measurement and must be re-derived before it is quoted again; and the roadmap's
+    "Module sizes" row is stale for `agent.py`, `agent_gui_qt.py` and `autonomous_loop.py` independently
+    of this step (measured 9,860 / 9,304 / 1,279 against the row's 7,920 / 8,962 / 1,217).
 
 ## 15. Where this step's evidence lives
 

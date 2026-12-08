@@ -52,6 +52,8 @@ _PROCESS_LIMIT = 32
 _ACL_TIMEOUT = 120
 _ACL_WORKERS = 8
 _SETUP_TIMEOUT = 120
+# Initial inherited-ACE propagation scales with the entire interpreter tree.
+_COLD_SETUP_TIMEOUT = 420
 _HOST_POLL = 0.1
 _MUTEX_WAIT = 30
 _ACL_VERSION = 2
@@ -96,6 +98,7 @@ _WAIT_TIMEOUT = 258
 _WAIT_ABANDONED = 128
 _STILL_ACTIVE = 259
 _ERROR_ALREADY_EXISTS = 183
+_ERROR_FILE_NOT_FOUND = 2
 _ERROR_BROKEN_PIPE = 109
 _ERROR_INSUFFICIENT_BUFFER = 122
 _SE_FILE_OBJECT = 1
@@ -389,8 +392,12 @@ def _apis():
     userenv.DeriveAppContainerSidFromAppContainerName.argtypes = [
         wintypes.LPCWSTR, ctypes.c_void_p]
     userenv.DeriveAppContainerSidFromAppContainerName.restype = ctypes.c_long
+    userenv.DeleteAppContainerProfile.argtypes = [wintypes.LPCWSTR]
+    userenv.DeleteAppContainerProfile.restype = ctypes.c_long
     advapi.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
     advapi.ConvertSidToStringSidW.restype = wintypes.BOOL
+    advapi.EqualSid.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    advapi.EqualSid.restype = wintypes.BOOL
     advapi.ConvertStringSidToSidW.argtypes = [wintypes.LPCWSTR, ctypes.c_void_p]
     advapi.ConvertStringSidToSidW.restype = wintypes.BOOL
     advapi.FreeSid.argtypes = [ctypes.c_void_p]
@@ -509,6 +516,15 @@ def _sid_string(sid):
         kernel.LocalFree(ctypes.cast(text, ctypes.c_void_p))
 
 
+def _sid_from_text(text):
+    """Return a PSID that the caller must free with LocalFree."""
+    _, advapi, _ = _apis()
+    sid = ctypes.c_void_p()
+    if not advapi.ConvertStringSidToSidW(text, ctypes.byref(sid)):
+        raise _win_error("ConvertStringSidToSidW")
+    return sid.value
+
+
 def _current_user_sid():
     kernel, advapi, _ = _apis()
     token = wintypes.HANDLE()
@@ -539,6 +555,15 @@ def _profile_identity():
     name = f"Kestrel.PythonSandbox.{digest}"
     state_path = os.path.join(local, "Kestrel", f"python_sandbox_{digest}.json")
     return name, user_sid, state_path
+
+
+def _delete_profile(name):
+    """Delete the registration without removing its deterministic SID's ACL grants."""
+    _, _, userenv = _apis()
+    code = userenv.DeleteAppContainerProfile(name) & 0xffffffff
+    if code in (0, _ERROR_FILE_NOT_FOUND):
+        return
+    raise _hresult_error("DeleteAppContainerProfile", code)
 
 
 def _ensure_profile(name, state_path=None):
@@ -746,6 +771,53 @@ def _dacl_entries(dacl, path):
     return revision, entries
 
 
+def _write_risk(dacl, path, group_sid, profile_sid):
+    """Compare binary SIDs to avoid per-ACE string allocations throughout the tree."""
+    if not dacl.value:
+        raise OSError(f"Cannot update a path without a DACL: {path}")
+    header = ctypes.string_at(dacl, 8)
+    revision = header[0]
+    if revision not in (2, 3, 4):
+        raise OSError(f"Unsupported DACL revision for {path}: {revision}")
+    acl_size = struct.unpack_from("<H", header, 2)[0]
+    ace_count = struct.unpack_from("<H", header, 4)[0]
+    if acl_size < 8:
+        raise OSError(f"Malformed DACL for {path}")
+    raw = ctypes.string_at(dacl, acl_size)
+    equal = _apis()[1].EqualSid
+    base = dacl.value
+    group_write = False
+    direct_write = False
+    offset = 8
+    for _ in range(ace_count):
+        if offset + 4 > acl_size:
+            raise OSError(f"Malformed DACL for {path}")
+        ace_size = struct.unpack_from("<H", raw, offset + 2)[0]
+        if ace_size < 4 or offset + ace_size > acl_size:
+            raise OSError(f"Malformed ACE for {path}")
+        ace_type = raw[offset]
+        if ace_type in (
+                _ACCESS_ALLOWED_ACE, _ACCESS_DENIED_ACE,
+                _SYSTEM_MANDATORY_LABEL_ACE_TYPE):
+            if ace_size < 12:
+                raise OSError(f"Malformed access ACE for {path}")
+            if (ace_type == _ACCESS_ALLOWED_ACE
+                    and struct.unpack_from("<I", raw, offset + 4)[0]
+                    & _WRITE_ACCESS):
+                ace_sid = base + offset + 8
+                if equal(ace_sid, group_sid):
+                    group_write = True
+                elif equal(ace_sid, profile_sid) \
+                        and not raw[offset + 1] & _INHERITED_ACE:
+                    direct_write = True
+        offset += ace_size
+    if offset != acl_size:
+        raise OSError(f"Malformed DACL size for {path}")
+    if group_write:
+        return "group"
+    return "write" if direct_write else None
+
+
 def _package_group_access_is_safe(entries, access_mask):
     forbidden = (_WRITE_ACCESS if access_mask == _GENERIC_READ | _GENERIC_EXECUTE
                  else _EXCESS_MODIFY_ACCESS)
@@ -758,6 +830,8 @@ def _package_group_access_is_safe(entries, access_mask):
 def _scan_read_root(root, sid, *, stop_event=None, deadline=None):
     root = os.path.normcase(os.path.abspath(os.fspath(root)))
     findings = []
+    group_sid = None
+    profile_sid = None
 
     def walk_error(error):
         raise error
@@ -772,40 +846,37 @@ def _scan_read_root(root, sid, *, stop_event=None, deadline=None):
             for name in [*directories, *files]:
                 yield os.path.normcase(os.path.join(current, name))
 
-    for path in paths():
-        _check_host_work(stop_event, deadline)
-        if not os.path.lexists(path):
-            continue
-        try:
-            kernel, _, descriptor, dacl, _, handle = _read_root_acls(
-                path, _READ_CONTROL)
-        except OSError:
+    try:
+        group_sid = _sid_from_text(_ALL_APPLICATION_PACKAGES)
+        profile_sid = _sid_from_text(sid)
+        for path in paths():
+            _check_host_work(stop_event, deadline)
             if not os.path.lexists(path):
                 continue
-            raise
-        try:
-            _, entries = _dacl_entries(dacl, path)
-        finally:
-            if descriptor:
-                kernel.LocalFree(descriptor)
-            _close(handle)
-        kind = None
-        if any(
-                ace_sid == _ALL_APPLICATION_PACKAGES
-                and ace_type == _ACCESS_ALLOWED_ACE and mask & _WRITE_ACCESS
-                for _, ace_sid, ace_type, _, mask in entries):
-            kind = "group"
-        elif any(
-                ace_sid == sid and ace_type == _ACCESS_ALLOWED_ACE
-                and not flags & _INHERITED_ACE and mask & _WRITE_ACCESS
-                for _, ace_sid, ace_type, flags, mask in entries):
-            kind = "write"
-        if kind:
-            findings.append({"path": path, "kind": kind})
-            if len(findings) > _READ_ROOT_SCAN_LIMIT:
-                raise OSError(
-                    f"Too many unsafe Python sandbox read-root entries: {root}")
-    _check_host_work(stop_event, deadline)
+            try:
+                kernel, _, descriptor, dacl, _, handle = _read_root_acls(
+                    path, _READ_CONTROL)
+            except OSError:
+                if not os.path.lexists(path):
+                    continue
+                raise
+            try:
+                kind = _write_risk(dacl, path, group_sid, profile_sid)
+            finally:
+                if descriptor:
+                    kernel.LocalFree(descriptor)
+                _close(handle)
+            if kind:
+                findings.append({"path": path, "kind": kind})
+                if len(findings) > _READ_ROOT_SCAN_LIMIT:
+                    raise OSError(
+                        f"Too many unsafe Python sandbox read-root entries: {root}")
+        _check_host_work(stop_event, deadline)
+    finally:
+        kernel = _apis()[0]
+        for value in (group_sid, profile_sid):
+            if value:
+                kernel.LocalFree(value)
     return findings
 
 
@@ -1463,7 +1534,8 @@ def _protected_paths(roots, state_path, *, stop_event=None, deadline=None):
 
 def _configure_access(sid, writable, readable, state_path, project_dir, *,
                       stop_event=None, deadline=None):
-    scan_roots = sorted(set(readable) - set(writable))
+    # Parent walks already report findings under nested roots.
+    scan_roots = _collapse_roots(set(readable) - set(writable))
     scans = _start_read_root_scans(
         scan_roots, sid, stop_event=stop_event, deadline=deadline)
     try:
@@ -2113,7 +2185,6 @@ def run_python(code, *, cwd, writable_roots, stop_event=None, timeout=60,
     result = SandboxResult()
     lock_acquired = False
     mutex_acquired = False
-    setup_deadline = time.monotonic() + _SETUP_TIMEOUT
     try:
         interpreter = _resolve_interpreter()
         project_dir = _normalize_roots([cwd])[0]
@@ -2121,6 +2192,8 @@ def run_python(code, *, cwd, writable_roots, stop_event=None, timeout=60,
         writable = _normalize_roots(roots)
         readable = _read_roots(project_dir, interpreter)
         profile_name, _, state_path = _profile_identity()
+        setup_deadline = time.monotonic() + (
+            _SETUP_TIMEOUT if os.path.isfile(state_path) else _COLD_SETUP_TIMEOUT)
         runtime_dir = os.path.normcase(os.path.dirname(interpreter))
         state_dir = os.path.normcase(os.path.dirname(state_path))
         runtime_path = Path(runtime_dir)

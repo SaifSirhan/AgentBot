@@ -12,20 +12,53 @@ This backlog separates the main implementation stream from parallel side tasks.
 
 Do not start items 3–5 from this handoff unless the user assigns them.
 
-## Completed gate: execute_python sandbox
+## Historical accepted gate: execute_python sandbox
 
-The backend gate is accepted.
+Historical backend acceptance only; not acceptance of current remediation.
 
-- `tests.test_python_sandbox`: **93/93 passed** in 2982.230 seconds.
-- Real persisted-state production smoke: **passed** in 85.656 seconds.
+- Historical `tests.test_python_sandbox`: **93/93 passed** in 2982.230 seconds.
+- Historical real persisted-state production smoke: **passed** in 85.656 seconds.
 - All four default writable roots worked: AgentBot, Downloads, OneDrive Desktop, and OneDrive Documents.
 - The child ran in an AppContainer and controlled Job Object; outbound loopback connection was denied.
 - `docx` 1.2.0 imported successfully inside the sandbox.
 - Eight raw file snapshots produced **four HMAC-verified signed deletion receipts**.
 - Twenty protected paths remained protected, host ACLs were unchanged, and no grants remained pending.
-- `_SETUP_TIMEOUT` remains **120 seconds**.
+- Historical accepted gate: `_SETUP_TIMEOUT` **120 seconds**; the cold/warm split is
+  part of the separately verified remediation below.
 
 Independent review is stopped. Do not reopen mock-scope expansion or add another review round unless a concrete failure appears.
+
+### 2026-12-07: the sandbox gate above was measured on a leaked machine
+
+`execute_python` had stopped working here, and four test modules were red because of it. The cause was
+the sandbox's own ACL footprint, not the code under test:
+
+- Test suites derived their AppContainer profile name from a random temp state path, so every run
+  registered a **new** profile and left two inheritable grants on every read root permanently. This
+  machine accumulated **227 profiles / 2,156 ACEs**.
+- Child files stop receiving grants once their DACL reaches its 64 KB ceiling (`lib/os.py` sat at 423
+  ACEs and `icacls` could not process it), so sandboxed reads failed with `access denied`.
+- Granting a fresh profile propagates through the whole interpreter tree. Instrumented cold setup was
+  **144.6 s**, of which **143.9 s** was the grant step, against the 120 s above. Warm setup was 55.8 s.
+  The same cold call on the repaired tree is **34.5 s** (30.2 s granting), so the 120 s gate was failing
+  on accumulated grants rather than on being too tight.
+- AppContainer SIDs are deterministic from the name, so deleting a wedged profile re-presents the same
+  principal. Lost state can conceal stale writable grants, so existing-profile/missing-state refusal
+  remains intact; missing-state reuse is not proven safe.
+
+Remediation verified on **2026-12-08**, based on `59706fd`: stable repository/suite-bound profiles
+and persistent ACL ledgers in all six sandbox fixtures; tracked grants revoked before fixture
+roots are disposed. `_COLD_SETUP_TIMEOUT = 420` for a first grant / `_SETUP_TIMEOUT = 120` warm,
+`EqualSid` instead of per-ACE SID stringification, and nested read roots audited once.
+Automatic reclamation of unrecorded Medium labels was removed: label shape does not prove
+ownership, and the original fail-closed behavior remains. Existing grants were removed with
+`scratch/repair_orphan_acl.py --apply` (version root 830 → 9 ACEs, `lib/os.py` 423 → 7, `icacls` processing that file again).
+
+Final remediation sweep: **133/133 modules OK; 4,111 tests run, 8 skipped; 2,959 seconds**.
+All **15 original failing test names passed**, and Python source hashes stayed unchanged.
+Evidence: `scratch/safe-recovery-verification-20261208-091501/summary.json` and per-module logs.
+The prior overnight run was interrupted by Windows sleep; its failures were not counted as passes.
+The original 93/93 and intermediate 99-test results remain historical, not this acceptance result.
 
 ---
 

@@ -1,5 +1,6 @@
 """Offline host integration: real routing, authorization, loop and verification."""
 from contextlib import ExitStack
+import hashlib
 import importlib.util
 import json
 import os
@@ -34,13 +35,22 @@ def action(tool, value=""):
 
 class AutonomousTaskIntegrationTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.temp = Path(temp.name)
-        sandbox_local = tempfile.TemporaryDirectory()
-        self.addCleanup(sandbox_local.cleanup)
+        original_local = os.environ["LOCALAPPDATA"]
+        suite = "autonomous_task_integration"
+        repository = os.path.normcase(str(Path(__file__).resolve().parents[1]))
+        repository_hash = hashlib.sha256(repository.encode("utf-8")).hexdigest()
+        self.state_path = (Path(original_local) / "KestrelTestFixtures"
+                           / repository_hash / suite / "sandbox-state.json")
+        identity = os.path.normcase(str(self.state_path.resolve())) + "|" + suite
+        self.profile_name = ("Kestrel.PythonSandbox.Tests."
+                             + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:32])
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
+        temp = tempfile.TemporaryDirectory()
+        self.stack.callback(temp.cleanup)
+        self.temp = Path(temp.name)
+        sandbox_local = tempfile.TemporaryDirectory()
+        self.stack.callback(sandbox_local.cleanup)
         self.stack.enter_context(mock.patch.dict(os.environ, {
             "APPDATA": temp.name, "LOCALAPPDATA": sandbox_local.name,
             "AGENT_MEMORY_DIR": temp.name, "AGENTBOT_MOOD_FILE": "",
@@ -67,11 +77,9 @@ class AutonomousTaskIntegrationTests(unittest.TestCase):
         self.stack.enter_context(mock.patch.dict(sys.modules, modules))
         self.stack.enter_context(mock.patch.object(sys, "path", [str(ROOT)] + sys.path))
         self.a = load_source("autonomous_task_test_agent", "agent.py")
-        _, _, sandbox_state = python_sandbox._profile_identity()
         self.stack.enter_context(mock.patch.object(
             python_sandbox, "_profile_identity",
-            return_value=("Kestrel.PythonSandbox.Tests.AutonomousTask",
-                          "S-1-test", sandbox_state)))
+            return_value=(self.profile_name, "S-1-test", str(self.state_path))))
         self.real_python = self.a.execute_python
         self.stack.enter_context(mock.patch.object(self.a, "note_tool_result"))
         self.stack.enter_context(mock.patch.object(self.a, "_run_agent_turn_impl", return_value=["normal"]))
@@ -87,6 +95,14 @@ class AutonomousTaskIntegrationTests(unittest.TestCase):
         self.python = self.stack.enter_context(mock.patch.object(self.a, "execute_python", return_value="Executed successfully."))
         self.screen = self.stack.enter_context(mock.patch.object(self.a, "screenshot_background", return_value="Captured screen."))
         self.battery = self.stack.enter_context(mock.patch.object(self.a, "check_battery_health", return_value="Battery healthy."))
+        # Revoke tracked grants before the identity/config patches and roots unwind.
+        self.stack.callback(self._cleanup_sandbox, sandbox_local.name)
+
+    def _cleanup_sandbox(self, temp_root):
+        if os.name == "nt" and self.state_path.exists():
+            sid = python_sandbox._ensure_profile(self.profile_name, str(self.state_path))
+            python_sandbox._configure_access(sid, [], [], str(self.state_path), temp_root)
+        # Keep the ledger and profile for the next test/run.
 
     def transport(self, prompt):
         self.prompts.append(prompt)

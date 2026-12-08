@@ -42,7 +42,7 @@ Windows desktop assistant; PySide6 UI; one LLM client; ~121 tools; autonomous Re
 | Effect classes | `read_only` / `write` / `system_control` | `tool_registry.py:16` |
 | Batch limit | 3 actions; `request_tool` must be alone | `tool_registry.py:19,25` |
 | Mid-turn tool grant | exists, fails closed, fuzzy name correction, group-chat block | `agent.py:1278` (`_grant_requested_tool`), control extras at `agent.py:6959` |
-| Python sandbox | AppContainer + Job Object, outbound loopback denied, HMAC-signed deletion receipts, `_SETUP_TIMEOUT` 120 s | `docs/KESTREL_FOLLOW_ON_TASKS.md:15-27` (accepted gate, `test_python_sandbox` 93/93) |
+| Python sandbox | AppContainer + Job Object, outbound loopback denied, HMAC-signed deletion receipts; cold setup 420 s / warm 120 s; missing-ledger and unowned-label refusals retained; persistent test ledgers with tracked-grant cleanup | `docs/KESTREL_FOLLOW_ON_TASKS.md`: 2026-12-08 remediation sweep passed 133/133 modules, 4,111 tests run (8 skipped), all 15 original failing cases; source hashes unchanged |
 | Module sizes | `agent.py` 7,920 lines; `agent_gui_qt.py` 8,962; `python_sandbox.py` 2,284; `screen_copilot.py` 2,028; `hud_core.py` 1,699; `autonomous_loop.py` 1,217 | `wc -l` |
 | Published wiki | 56 sections, snapshot `d5a79e5d`, baseline `8267599` | `wiki.v1.db` `section` table |
 

@@ -2,12 +2,14 @@
 
 Run: python -m unittest tests.test_stop_signal -v
 """
+import hashlib
 import os
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from unittest import mock
 
@@ -32,35 +34,51 @@ def final_message(step_log):
 class StopSignalTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        original_local = os.environ["LOCALAPPDATA"]
+        suite = "stop_signal"
+        repository = os.path.normcase(str(Path(__file__).resolve().parents[1]))
+        repository_hash = hashlib.sha256(repository.encode("utf-8")).hexdigest()
+        cls.state_path = (Path(original_local) / "KestrelTestFixtures"
+                          / repository_hash / suite / "sandbox-state.json")
+        identity = os.path.normcase(str(cls.state_path.resolve())) + "|" + suite
+        cls.profile_name = ("Kestrel.PythonSandbox.Tests."
+                            + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:32])
+        cls.sandbox_temp = None
+        cls.sandbox_stack = ExitStack()
+        # Class cleanup also runs after partial setup failure.
+        cls.addClassCleanup(cls._cleanup_sandbox)
         cls.sandbox_temp = tempfile.TemporaryDirectory()
+        cls.sandbox_stack.callback(cls.sandbox_temp.cleanup)
         roots = Path(cls.sandbox_temp.name) / "roots"
         roots.mkdir()
         cls.sandbox_env = mock.patch.dict(os.environ, {
             "LOCALAPPDATA": str(Path(cls.sandbox_temp.name) / "local"),
             "PYTHON_SANDBOX_ROOTS": str(roots),
         })
-        cls.sandbox_env.start()
-        _, _, sandbox_state = python_sandbox._profile_identity()
+        cls.sandbox_stack.enter_context(cls.sandbox_env)
         cls.identity_patch = mock.patch.object(
             python_sandbox, "_profile_identity",
-            return_value=("Kestrel.PythonSandbox.Tests.StopSignal",
-                          "S-1-test", sandbox_state))
-        cls.identity_patch.start()
+            return_value=(cls.profile_name, "S-1-test", str(cls.state_path)))
+        cls.sandbox_stack.enter_context(cls.identity_patch)
         import config
         cls.config_patch = mock.patch.object(
             config, "CONFIG_PATH", str(Path(cls.sandbox_temp.name) / "config.json"))
         cls.memory_patch = mock.patch.object(
             config, "memory_dir", return_value=str(Path(cls.sandbox_temp.name) / "memory"))
-        cls.config_patch.start()
-        cls.memory_patch.start()
+        cls.sandbox_stack.enter_context(cls.config_patch)
+        cls.sandbox_stack.enter_context(cls.memory_patch)
 
     @classmethod
-    def tearDownClass(cls):
-        cls.memory_patch.stop()
-        cls.config_patch.stop()
-        cls.identity_patch.stop()
-        cls.sandbox_env.stop()
-        cls.sandbox_temp.cleanup()
+    def _cleanup_sandbox(cls):
+        try:
+            if (os.name == "nt" and cls.sandbox_temp is not None
+                    and cls.state_path.exists()):
+                sid = python_sandbox._ensure_profile(cls.profile_name, str(cls.state_path))
+                python_sandbox._configure_access(
+                    sid, [], [], str(cls.state_path), cls.sandbox_temp.name)
+            # Keep the ledger, even when empty; never fabricate missing state.
+        finally:
+            cls.sandbox_stack.close()
 
     def setUp(self):
         agent._clear_turn_route()

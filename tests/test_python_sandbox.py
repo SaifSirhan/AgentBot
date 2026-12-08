@@ -17,6 +17,8 @@ import uuid
 from pathlib import Path
 from unittest import mock
 
+ORIGINAL_LOCALAPPDATA = os.environ.get("LOCALAPPDATA")
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import python_sandbox
@@ -60,51 +62,63 @@ class PythonSandboxTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.shared_temp = tempfile.TemporaryDirectory()
+        cls.fixture_patches = []
+        cls.fixture_ready = False
+        cls.state_path = None
+        cls.addClassCleanup(cls._cleanup_fixture)
+        cls.cleanup_root = Path(cls.shared_temp.name) / "cleanup"
+        cls.cleanup_root.mkdir()
         cls.production_profile = python_sandbox._profile_identity()[0]
-        cls.state_path = str(Path(cls.shared_temp.name) / "sandbox-state.json")
-        state_digest = hashlib.sha256(cls.state_path.encode("utf-8")).hexdigest()[:12]
-        profile_name = f"Kestrel.PythonSandbox.Tests.{state_digest}"
-        cls.profile_name = profile_name
-        cls.identity_patch = mock.patch.object(
-            python_sandbox, "_profile_identity",
-            return_value=(profile_name, "S-1-test", cls.state_path))
-        cls.identity_patch.start()
+        repo_key = os.path.normcase(str(Path(__file__).resolve().parent.parent))
+        repo_digest = hashlib.sha256(repo_key.encode("utf-8")).hexdigest()
+        suite = cls.__name__
+        cls.state_path = str(
+            Path(ORIGINAL_LOCALAPPDATA) / "KestrelTestFixtures" / repo_digest
+            / suite / "sandbox-state.json")
+        identity_key = os.path.normcase(str(Path(cls.state_path).resolve())) + "|" + suite
+        digest = hashlib.sha256(identity_key.encode("utf-8")).hexdigest()[:24]
+        cls.profile_name = f"Kestrel.PythonSandbox.Tests.{digest}"
+        if cls.profile_name == cls.production_profile:
+            raise AssertionError("test profile must be isolated from production")
+        cls.fixture_patches = [
+            mock.patch.object(
+                python_sandbox, "_profile_identity",
+                return_value=(cls.profile_name, "S-1-test", cls.state_path)),
+            mock.patch("config.CONFIG_PATH", str(cls.cleanup_root / "config.json")),
+            mock.patch("config.memory_dir", return_value=str(cls.cleanup_root / "memory")),
+        ]
+        for patch in cls.fixture_patches:
+            patch.start()
+        cls.fixture_ready = True
 
     @classmethod
-    def tearDownClass(cls):
+    def _cleanup_fixture(cls):
         try:
-            profile_name, state_path = cls.profile_name, cls.state_path
-            _, advapi, userenv = python_sandbox._apis()
-            sid_pointer = ctypes.c_void_p()
-            code = userenv.DeriveAppContainerSidFromAppContainerName(
-                profile_name, ctypes.byref(sid_pointer))
-            if code:
-                raise AssertionError(f"cannot derive test SID: {code & 0xffffffff:#x}")
-            try:
-                sid = python_sandbox._sid_string(sid_pointer)
-            finally:
-                advapi.FreeSid(sid_pointer)
-            python_sandbox._configure_access(
-                sid, [], [], state_path, cls.shared_temp.name)
+            if cls.fixture_ready and Path(cls.state_path).is_file():
+                sid = AccessControlTests.derive_sid(cls.profile_name)
+                python_sandbox._configure_access(
+                    sid, [], [], cls.state_path, str(cls.cleanup_root))
         finally:
-            cls.identity_patch.stop()
-            cls.shared_temp.cleanup()
+            try:
+                for patch in reversed(cls.fixture_patches):
+                    patch.stop()
+            finally:
+                cls.shared_temp.cleanup()
 
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        # Keep disposable roots alive until class cleanup revokes tracked grants.
+        self.root = Path(tempfile.mkdtemp(dir=self.shared_temp.name))
         secret = mock.patch.dict(
             os.environ, {"KESTREL_SANDBOX_SECRET": "must-not-leak"})
-        secret.start()
         self.addCleanup(secret.stop)
+        secret.start()
         config_patch = mock.patch("config.CONFIG_PATH", str(self.root / "config.json"))
         memory_patch = mock.patch(
             "config.memory_dir", return_value=str(self.root / "memory"))
-        config_patch.start()
-        memory_patch.start()
         self.addCleanup(config_patch.stop)
+        config_patch.start()
         self.addCleanup(memory_patch.stop)
+        memory_patch.start()
 
     def run_code(self, code, **kwargs):
         options = {
@@ -132,7 +146,7 @@ class PythonSandboxTests(unittest.TestCase):
             "import file_tools, os, sys; "
             "print(os.getcwd()); print(__name__); print(__file__); "
             "print(sys.argv)",
-            cwd=str(PROJECT), writable_roots=[str(PROJECT), str(self.root)])
+            cwd=str(PROJECT), writable_roots=[str(self.root)])
         self.assert_ok(result)
         lines = result.stdout.splitlines()
         self.assertEqual(Path(lines[0]), PROJECT)
@@ -764,6 +778,43 @@ class PythonSandboxTests(unittest.TestCase):
         self.assertIn("cannot contain", state_result.error)
         self.assertFalse(target.exists())
 
+    def test_first_setup_gets_the_budget_for_grant_propagation(self):
+        # Granting a profile that has never been set up means Windows rewrites the
+        # DACL of every file below every read root. That one-time pass is 34.5 s on
+        # this machine's 223,545-entry interpreter tree and was 144.6 s on the same
+        # tree while 227 stale profiles had stacked grants onto it
+        # (scratch/setup_phases_prerepair.txt and _postrepair.txt), so it is bounded
+        # separately rather than priced from one snapshot. Only the one-time grant
+        # path gets the larger budget; a run with existing state keeps 120 s.
+        def fake_configure(sid, writable, readable, state_path, project_dir, *,
+                           stop_event=None, deadline=None):
+            captured.append(deadline - time.monotonic())
+            raise InterruptedError("stop after the deadline is chosen")
+
+        state_temp = tempfile.TemporaryDirectory(prefix="kestrel-deadline-state-")
+        self.addCleanup(state_temp.cleanup)
+        state_path = str(Path(state_temp.name) / "acl_state.json")
+        captured = []
+        identity = mock.patch.object(
+            python_sandbox, "_profile_identity",
+            return_value=("Kestrel.PythonSandbox.Tests.Deadline", "S-1-test",
+                          state_path))
+        with identity, \
+                mock.patch.object(python_sandbox, "_ensure_profile",
+                                  return_value="S-1-test"), \
+                mock.patch.object(python_sandbox, "_configure_access",
+                                  side_effect=fake_configure):
+            self.run_code("print('must not run')")
+            self.assertEqual(len(captured), 1)
+            self.assertGreater(captured[0], python_sandbox._SETUP_TIMEOUT)
+            self.assertAlmostEqual(captured[0],
+                                   python_sandbox._COLD_SETUP_TIMEOUT, delta=5)
+            with open(state_path, "w", encoding="utf-8") as handle:
+                json.dump({"sid": "S-1-test"}, handle)
+            self.run_code("print('must not run')")
+        self.assertEqual(len(captured), 2)
+        self.assertAlmostEqual(captured[1], python_sandbox._SETUP_TIMEOUT, delta=5)
+
     def test_cancellation_during_setup_prevents_process_creation(self):
         event = threading.Event()
         run_dir = self.root / "run"
@@ -1135,6 +1186,17 @@ class AclLifecycleTests(unittest.TestCase):
                     str(Path(directory) / "missing.json"))
         userenv.DeriveAppContainerSidFromAppContainerName.assert_not_called()
 
+    def test_existing_profile_that_cannot_be_derived_fails_closed(self):
+        userenv = mock.Mock()
+        userenv.CreateAppContainerProfile.return_value = (
+            0x80070000 | python_sandbox._ERROR_ALREADY_EXISTS)
+        userenv.DeriveAppContainerSidFromAppContainerName.return_value = -2147024891
+        with mock.patch.object(python_sandbox, "_apis",
+                               return_value=(mock.Mock(), mock.Mock(), userenv)), \
+                self.assertRaisesRegex(
+                    OSError, "DeriveAppContainerSidFromAppContainerName"):
+            python_sandbox._ensure_profile("Kestrel.PythonSandbox.Test")
+
     def test_retired_protected_grants_are_revoked_without_following_junctions(self):
         for reparse in (False, True):
             with self.subTest(reparse=reparse), \
@@ -1331,6 +1393,42 @@ class AccessControlTests(unittest.TestCase):
             return sorted(aces)
         finally:
             kernel.LocalFree(descriptor)
+
+    def test_existing_profile_with_lost_state_refuses_reuse_despite_surviving_grant(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            root = base / "A"
+            root.mkdir()
+            root_key = os.path.normcase(str(root))
+            state_path = base / "state.json"
+            name = f"Kestrel.PythonSandbox.Tests.LOST.{uuid.uuid4().hex[:12]}"
+            sid = python_sandbox._ensure_profile(name, str(state_path))
+            try:
+                python_sandbox._set_root_access(
+                    root_key, sid, python_sandbox._MODIFY_ACCESS)
+                state = python_sandbox._empty_state(sid)
+                state["writable_roots"] = [root_key]
+                python_sandbox._save_state(str(state_path), state)
+                self.assertEqual(
+                    python_sandbox._load_state(str(state_path), sid)["writable_roots"],
+                    [root_key])
+                before = self.access_aces(root, sid)
+                self.assertTrue(before)
+                self.assertTrue(python_sandbox._root_access_matches(
+                    root_key, sid, python_sandbox._MODIFY_ACCESS))
+                state_path.unlink()
+                with self.assertRaisesRegex(OSError, "state.*refusing to reuse"):
+                    python_sandbox._ensure_profile(name, str(state_path))
+                self.assertFalse(state_path.exists())
+                self.assertEqual(self.access_aces(root, sid), before)
+                self.assertTrue(python_sandbox._root_access_matches(
+                    root_key, sid, python_sandbox._MODIFY_ACCESS))
+            finally:
+                try:
+                    self.assertTrue(python_sandbox._revoke_access(
+                        root_key, sid, clear_label=False))
+                finally:
+                    python_sandbox._delete_profile(name)
 
     def test_retired_parent_cannot_leave_pending_child_with_only_inherited_access(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1613,6 +1711,56 @@ class AccessControlTests(unittest.TestCase):
                 {(os.path.normcase(str(direct)), "write"),
                  (os.path.normcase(str(grouped)), "group")})
 
+    def test_read_root_scan_does_not_stringify_a_sid_per_ace(self):
+        # The audit runs one subprocess per read root while the grants land, so it
+        # stays off the critical path only while it is cheaper than granting:
+        # 3,544 ACL reads per second measured on this machine (114,189 paths in
+        # 32.2 s) against 30.2 s of grant propagation. Per-path cost is therefore
+        # part of the contract, not a tuning detail: the scan needs SID *equality*,
+        # and ConvertSidToStringSidW per ACE is what turned that per-path check
+        # into the dominant cost of a cold setup.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "root"
+            for index in range(8):
+                leaf = root / f"dir{index}"
+                leaf.mkdir(parents=True)
+                for number in range(15):
+                    (leaf / f"file{number}.txt").write_text(
+                        "data", encoding="utf-8")
+            sid = self.derive_sid(
+                f"Kestrel.PythonSandbox.Tests.SIDCOST.{uuid.uuid4().hex[:12]}")
+            with mock.patch.object(
+                    python_sandbox, "_sid_string",
+                    wraps=python_sandbox._sid_string) as stringify:
+                self.assertEqual(python_sandbox._scan_read_root(root, sid), [])
+            self.assertLessEqual(
+                stringify.call_count, 2,
+                f"{stringify.call_count} SID string conversions for 129 paths")
+
+    def test_read_root_scans_cover_a_nested_root_once(self):
+        # The interpreter tree and its site-packages are both read roots, and the
+        # audit walks every path under each, so 108,736 of this machine's 223,545
+        # read-root entries are walked twice per execute_python call. A parent
+        # walk reports everything below it, so the audit set collapses outward;
+        # the grants themselves keep every root they were given.
+        with tempfile.TemporaryDirectory() as directory:
+            outer = Path(directory) / "outer"
+            inner = outer / "inner"
+            inner.mkdir(parents=True)
+            outer_key = os.path.normcase(str(outer))
+            inner_key = os.path.normcase(str(inner))
+            state_path = Path(directory) / "state.json"
+            sid = self.derive_sid(
+                f"Kestrel.PythonSandbox.Tests.NESTED.{uuid.uuid4().hex[:12]}")
+            with mock.patch.object(
+                    python_sandbox, "_protected_paths", return_value=[]), \
+                    mock.patch.object(
+                        python_sandbox, "_start_read_root_scans",
+                        return_value=[]) as scans:
+                python_sandbox._configure_access(
+                    sid, [], [inner_key, outer_key], str(state_path), outer_key)
+            self.assertEqual(list(scans.call_args[0][0]), [outer_key])
+
     def test_read_root_configuration_remediates_direct_descendant_write_allow(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "root"
@@ -1749,6 +1897,52 @@ class AccessControlTests(unittest.TestCase):
                     sid, [], [], str(state_path), root_key)
             self.assertEqual(self.label_aces(root), [("S-1-16-8192", 3, 1)])
             self.assertEqual(self.access_aces(root, sid), [])
+
+    def test_host_direct_medium_label_blocks_an_unrecorded_writable_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "root"
+            child = root / "child"
+            child.mkdir(parents=True)
+            root_key = os.path.normcase(str(root))
+            state_path = Path(directory) / "state.json"
+            sid = self.derive_sid(
+                f"Kestrel.PythonSandbox.Tests.HOSTDIRECT.{uuid.uuid4().hex[:12]}")
+            self.set_label(root)
+            root_labels = self.label_aces(root)
+            child_labels = self.label_aces(child)
+            self.assertEqual(root_labels, [("S-1-16-8192", 3, 1)])
+            self.assertIn(("S-1-16-8192", 0x13, 1), child_labels)
+            self.assertFalse(state_path.exists())
+            self.assertEqual(self.access_aces(root, sid), [])
+            self.assertEqual(self.access_aces(child, sid), [])
+            with mock.patch.object(python_sandbox, "_protected_paths", return_value=[]), \
+                    self.assertRaisesRegex(OSError, "mandatory label"):
+                python_sandbox._configure_access(
+                    sid, [root_key], [], str(state_path), root_key)
+            self.assertEqual(self.label_aces(root), root_labels)
+            self.assertEqual(self.label_aces(child), child_labels)
+            self.assertEqual(self.access_aces(root, sid), [])
+            self.assertEqual(self.access_aces(child, sid), [])
+            self.assertFalse(state_path.exists())
+
+    def test_inherited_label_still_blocks_an_unrecorded_writable_root(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "root"
+            child = root / "child"
+            child.mkdir(parents=True)
+            child_key = os.path.normcase(str(child))
+            state_path = Path(directory) / "state.json"
+            sid = self.derive_sid(
+                f"Kestrel.PythonSandbox.Tests.STRANDEDCHILD.{uuid.uuid4().hex[:12]}")
+            self.set_label(root)
+            self.assertEqual(
+                python_sandbox._root_label_state(child_key), "inherited")
+            with mock.patch.object(python_sandbox, "_protected_paths",
+                                   return_value=[]):
+                with self.assertRaisesRegex(OSError, "mandatory label"):
+                    python_sandbox._configure_access(
+                        sid, [child_key], [], str(state_path), child_key)
+            self.assertEqual(self.access_aces(child, sid), [])
 
     def test_sandbox_created_label_is_cleared_when_root_retires(self):
         with tempfile.TemporaryDirectory() as directory:
