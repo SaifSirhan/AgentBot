@@ -654,10 +654,13 @@ class SystemVerificationTests(unittest.TestCase):
         self.assertTrue(self.supported("notify", "Notification sent: Build",
                                        "I posted a toast."))
 
-    def test_a_completion_about_a_beep_or_a_launch_is_accepted(self):
+    def test_a_completion_about_a_beep_is_accepted_but_a_launch_needs_evidence(self):
         self.assertTrue(self.supported("beep", "Beep.", "Done - I beeped."))
-        self.assertTrue(self.supported("open_app", "Opened notepad.",
-                                       "Done - Notepad is open."))
+        self.assertFalse(self.supported("open_app", "Opened notepad.",
+                                        "Done - Notepad is open."))
+        self.assertTrue(self.supported(
+            "open_app", "Opened notepad.",
+            "Launch requested for Notepad; opening has not been verified."))
 
     def test_a_transient_call_never_evidences_an_unrelated_verb(self):
         # The grant is each action's own vocabulary. A volume call cannot vouch for

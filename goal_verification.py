@@ -17,7 +17,7 @@ from threading import Event
 from xml.etree import ElementTree as ET
 
 from autonomous_loop import CONTROL_TOOLS, RecordedAction, Verification, has_substantive_success
-from verification_adapter import _actions_for, _tool_succeeded, build_engine
+from verification_adapter import _actions_for, _tool_succeeded, build_engine, reply_is_supported
 from verification_engine import _check_cancelled
 from prompt_router import DOCUMENT_WRITE_VERBS
 from tool_registry import call_action
@@ -524,6 +524,7 @@ class AutonomousGoalVerifier:
             counts = Counter()
             observations = []
             executions = []
+            launches = []
             for record in history:
                 self._check_cancelled()
                 item = asdict(record)
@@ -534,6 +535,8 @@ class AutonomousGoalVerifier:
                             calls[index] if index < len(calls) else {})
                 item["captured_arguments"] = captured
                 observations.append(item)
+                if call_action(record.tool, captured) == ("system", "open_app"):
+                    launches.append((record.tool, captured, record.observation))
                 if _successful(record):
                     # A domain call is addressed by its action, so the payload
                     # must reach _actions_for unflattened; a plain tool keeps
@@ -546,6 +549,10 @@ class AutonomousGoalVerifier:
                             tool_input = json.dumps(tool_input, ensure_ascii=False,
                                                    allow_nan=False)
                     executions.append((record.tool, tool_input, record.observation))
+            if launches and not reply_is_supported(
+                    build_engine(launches, stop_event=self._stop_event), "Done.",
+                    stop_event=self._stop_event):
+                return Verification(False, "Application launch requested; opening has not been verified.")
             expected = []
             for index, (tool, tool_input, _) in enumerate(executions):
                 self._check_cancelled()
