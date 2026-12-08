@@ -13,6 +13,7 @@ import json
 import re
 from typing import Any, Callable, Iterable, Sequence
 
+from tool_outcome import render_tool_output
 from tool_registry import call_action
 
 # Tool output goes back to the model verbatim, so one oversized observation
@@ -266,7 +267,7 @@ def messages_from_transcript(step_log: Sequence[str]) -> list[dict]:
     return messages
 
 
-def tool_message(call_id: str, name: str, content: str) -> dict:
+def tool_message(call_id: str, name: str, content: object) -> dict:
     """The result the provider asked for, keyed to the call that produced it."""
     return {"role": "tool", "tool_call_id": call_id, "name": name,
-            "content": _truncate(content)}
+            "content": _truncate(render_tool_output(content))}

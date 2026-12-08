@@ -64,6 +64,7 @@ import prompt_router
 import native_tools
 import verification_adapter
 import capability_health
+from tool_outcome import ToolOutcome, render_tool_output
 
 # MODULE GUIDE
 # 1. Configuration, persistent state, and LLM provider failover
@@ -1049,9 +1050,12 @@ def save_mood(mood):
 
 def note_tool_result(result):
     """Update frustration/success counters for one tool result."""
-    failed = isinstance(result, str) and result.lstrip().startswith("ERROR:")
+    failed = (result.state == "failed" if isinstance(result, ToolOutcome)
+              else isinstance(result, str) and result.lstrip().startswith("ERROR:"))
     with MOOD_LOCK:
         mood = load_mood()
+        if isinstance(result, ToolOutcome) and result.state == "unverified":
+            return mood
         if failed:
             mood["frustration"] = min(MOOD_MAX, mood["frustration"] + 1)
         else:
@@ -3358,7 +3362,7 @@ def execute_reminder(reminder_text):
                 return open_website(target)
             if "." in target and " " not in target:
                 return open_website(target)
-            return open_app(target)
+            return render_tool_output(open_app(target))
 
         if low.startswith("run "):
             cmd = text[4:].strip()
@@ -4680,18 +4684,27 @@ def _launch_app_path(path):
 
 def open_app(app_name):
     key = _clean_app_query(app_name)
-    if key in KNOWN_WEB_APPS:
-        return open_website(KNOWN_WEB_APPS[key])
+    requested = ToolOutcome(
+        "unverified",
+        f"Launch requested for {app_name}; opening has not been verified.")
     try:
+        if key in KNOWN_WEB_APPS:
+            result = open_website(KNOWN_WEB_APPS[key])
+            if isinstance(result, ToolOutcome) and result.state == "failed":
+                return result
+            if isinstance(result, str) and result.lstrip().lower().startswith(
+                    ("error: could not open ", "error: no url given.")):
+                return ToolOutcome("failed", result)
+            return requested
         if 'bluetooth' in key:
             if _shell_open("ms-settings:bluetooth"):
-                return "Opened Bluetooth settings."
+                return requested
         elif 'wifi' in key or 'wi-fi' in key:
             if _shell_open("ms-settings:network-wifi"):
-                return "Opened Wi-Fi settings."
+                return requested
         elif 'setting' in key:
             if _shell_open("ms-settings:"):
-                return "Opened Settings."
+                return requested
 
         # Roblox's player lives in a versioned LocalAppData folder and is not
         # reliably registered anywhere Windows would find by name.
@@ -4699,7 +4712,7 @@ def open_app(app_name):
             for path in _roblox_launch_candidates(key):
                 if _launch_app_path(path):
                     print(f"[open_app] launched {path}")
-                    return f"Opened {app_name}."
+                    return requested
 
         telegram_path = os.path.join(
             os.environ.get('APPDATA', ''), 'Telegram Desktop', 'Telegram.exe')
@@ -4718,7 +4731,7 @@ def open_app(app_name):
         }
         for name, path in explicit.items():
             if name in key and path and _launch_app_path(path):
-                return f"Opened {app_name}."
+                return requested
 
         builtin = {
             'notepad': 'notepad.exe',
@@ -4731,33 +4744,34 @@ def open_app(app_name):
             if name in key:
                 path = shutil.which(exe)
                 if path and _launch_app_path(path):
-                    return f"Opened {app_name}."
+                    return requested
 
         # Native ShellExecute by name.
         if _shell_open(app_name):
-            return f"Opened {app_name}."
+            return requested
 
         # Start Menu shortcuts (per-user first, then all users).
         for path in _start_menu_candidates(key):
             if _launch_app_path(path):
                 print(f"[open_app] launched {path}")
-                return f"Opened {app_name}."
+                return requested
 
         # Registry App Paths.
         for path in _registry_app_path_candidates(key):
             if _launch_app_path(path):
                 print(f"[open_app] launched {path}")
-                return f"Opened {app_name}."
+                return requested
 
         # Finally, resolve bare commands on PATH.
         for candidate in (app_name.strip(), f"{app_name.strip()}.exe"):
             path = shutil.which(candidate)
             if path and _launch_app_path(path):
-                return f"Opened {app_name}."
+                return requested
 
-        return f"ERROR: '{app_name}' was not found."
+        return ToolOutcome("failed", f"'{app_name}' was not found.")
     except Exception as e:
-        return f"ERROR opening {app_name}: {e}"
+        return ToolOutcome(
+            "unverified", f"{requested.message} Launch status is uncertain: {e}")
 
 
 # ---------------------------
@@ -9115,10 +9129,14 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
                 # Baselines must describe the file BEFORE the dispatcher can mutate it.
                 verifier.before_tool(tool, args)
                 observation = execute_tool(action)
-                observation = observation if isinstance(observation, str) else str(observation)
-                prefix = observation.lstrip().lower()
-                ok = (bool(observation.strip())
-                      and not prefix.startswith(("error:", "aborted:", "cancelled:", "canceled:")))
+                if isinstance(observation, ToolOutcome):
+                    ok = observation.completed
+                    observation = render_tool_output(observation)
+                else:
+                    observation = render_tool_output(observation)
+                    prefix = observation.lstrip().lower()
+                    ok = (bool(observation.strip())
+                          and not prefix.startswith(("error:", "aborted:", "cancelled:", "canceled:")))
                 if tool == copilot_tool.SCREEN_COPILOT_TOOL and ok:
                     ok = "Screen Copilot status: completed" in observation
                 return autonomous_engine.ToolResult(ok, observation)
@@ -9467,6 +9485,7 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
     _ran_out_of_steps = False
     tool_executions_this_turn = []
     verification_retries = 0
+    queued_replies = []
 
     def _guard_block(target):
         nonlocal guard_blocks
@@ -9485,11 +9504,16 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
             return True
         return False
 
-    def _run_queued(action):
+    def _run_queued(action, *, defer_chat=True):
         for qa in action.get('_queued_actions', []):
             _raise_if_stopped(stop_event)
             qtool = qa.get('tool')
             qinp = qa.get('input', '')
+            if qtool == 'chat' and defer_chat:
+                queued_replies.append(qa)
+                continue
+            if qtool == 'chat' and not _reply_allowed(qinp):
+                return _retry_after_rejection()
             qname, qpayload = _guard_identity(qa)
             if loop_guard.check(qname, qpayload) == GuardVerdict.BLOCK:
                 if _guard_block(qtool):
@@ -9643,7 +9667,7 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
             inp = action["input"]
 
         if tool == 'done':
-            if not _reply_allowed(inp):
+            if not _reply_allowed(f"Done: {inp}"):
                 if _retry_after_rejection():
                     continue
                 break
@@ -9750,6 +9774,10 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
         step_log.append(
             "System: Decision limit reached without completing the request "
             "(tool grants and invalid replies are capped per turn).")
+
+    if queued_replies and not any(
+            line.startswith(("Action: chat(", "Done:")) for line in step_log):
+        _run_queued({"_queued_actions": queued_replies}, defer_chat=False)
 
     # Response-integrity checks: prevent unsupported action claims.
     tool_ran = any(

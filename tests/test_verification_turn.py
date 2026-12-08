@@ -103,6 +103,37 @@ class VerificationTurnTests(unittest.TestCase):
             step_log = agent._run_agent_turn_impl("do the thing", [])
         return step_log, calls
 
+    def test_unverified_launch_blocks_normal_and_queued_completion(self):
+        from tool_outcome import ToolOutcome
+
+        honest = "Launch requested for Paint; opening has not been verified."
+        for queued in (False, True):
+            with self.subTest(queued=queued):
+                delivered = []
+
+                def execute(action):
+                    if action["tool"] == "system":
+                        return ToolOutcome("unverified", honest)
+                    delivered.append(action["input"])
+                    return "AI: " + action["input"]
+
+                launch = {"tool": "system", "action": "open_app", "input": "Paint"}
+                claim = {"tool": "chat", "input": "I opened Paint."}
+                if queued:
+                    launch["_queued_actions"] = [claim]
+                steps = [(launch, None)]
+                if not queued:
+                    steps.append((claim, None))
+                steps.append(({"tool": "chat", "input": honest}, None))
+                log, _ = self.run_turn(steps, execute)
+                self.assertEqual(final_message(log), honest)
+                self.assertFalse(any("-> Result: AI: I opened Paint." in line for line in log))
+                if queued:
+                    self.assertNotIn("I opened Paint.", delivered)
+                    self.assertNotIn("System: " + agent.verification_adapter.RETRY_MESSAGE, log)
+                else:
+                    self.assertIn("System: " + agent.verification_adapter.RETRY_MESSAGE, log)
+
     def test_chat_without_tools_is_not_sent_to_the_verifier(self):
         """A turn that ran no tool is conversation, not a task claim."""
         step_log, calls = self.run_turn([

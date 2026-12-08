@@ -30,6 +30,7 @@ from verification_engine import (
     _check_cancelled,
 )
 from tool_registry import call_action, effective_effect_class
+from tool_outcome import ToolOutcome
 
 RETRY_MESSAGE = (
     "ERROR: Your claim was rejected by the verification engine because you "
@@ -763,7 +764,17 @@ def build_engine(executions: Iterable[tuple[str, object, object]],
         actions = actions | python_actions
         if not actions:
             continue
-        success = _tool_succeeded(tool, text, tool_input)
+        launch = call_action(tool, tool_input) == ("system", "open_app")
+        if isinstance(output, ToolOutcome):
+            success = output.completed
+        else:
+            success = not launch and _tool_succeeded(tool, text, tool_input)
+        arguments = {"tool_input": _text(tool_input)}
+        if launch:
+            arguments["_launch_outcome"] = {
+                "state": output.state if isinstance(output, ToolOutcome) else "unverified",
+                "target": _action_input(tool_input),
+            }
         if _edit_safe_call(tool, tool_input):
             verifier = _verified_docx
         elif tool == "execute_python" and python_actions:
@@ -779,11 +790,11 @@ def build_engine(executions: Iterable[tuple[str, object, object]],
             )),
             verifiers={action: verifier for action in actions},
         )
-        pending.append((key, _text(tool_input)))
+        pending.append((key, arguments))
     engine = VerificationEngine(tools, stop_event=stop_event)
-    for key, tool_input in pending:
+    for key, arguments in pending:
         _check_cancelled(stop_event)
-        engine.execute_tool(key, {"tool_input": tool_input})
+        engine.execute_tool(key, arguments)
     _check_cancelled(stop_event)
     return engine
 
@@ -853,6 +864,45 @@ def _python_actions_for_reply(reply, actions, receipts):
     return frozenset(supported)
 
 
+def _launch_claims_supported(engine, reply):
+    launches = {}
+    for execution in engine.executions:
+        engine.check_cancelled()
+        outcome = json.loads(execution.arguments_json).get("_launch_outcome")
+        if outcome is not None:
+            target = VerificationEngine._normalize(outcome["target"]).strip().casefold()
+            launches[target] = outcome["state"] == "done" and execution.success
+    if not launches:
+        return True
+    text = VerificationEngine._normalize(reply).casefold()
+    if _COMPLETION.search(text) and not all(launches.values()):
+        return False
+    claims = re.compile(
+        rf"\b(?:opened|launched|started)\b|{_FIRST_PERSON}(?:did\s+)?(?:open|launch|start)\b"
+        r"|\b(?:is|are|was|were)\s+(?:now\s+)?(?:open|running)\b")
+    negative = re.compile(
+        r"(?:\b(?:not|never|cannot)|n['’]t)\s+"
+        r"(?:(?!but\b|and\b)\w+\s+){0,3}$")
+    for clause in re.split(r"[.!?;\n]|\bbut\b", text):
+        for claim in claims.finditer(clause):
+            if negative.search(clause[:claim.start()]):
+                continue
+            mentioned = []
+            for target, completed in launches.items():
+                if not target:
+                    continue
+                for match in re.finditer(r"(?<!\w)" + re.escape(target) + r"(?!\w)", clause):
+                    if not negative.search(clause[:match.start()]):
+                        mentioned.append(completed)
+            if mentioned:
+                if not all(mentioned):
+                    return False
+            elif not (all(launches.values()) and re.search(
+                    r"\b(?:it|them|apps?|applications?|programs?)\b", clause)):
+                return False
+    return True
+
+
 def reply_is_supported(engine: VerificationEngine, reply: str,
                        stop_event: Event | None = None) -> bool:
     """True when the reply may be sent; faults fail closed, cancellation propagates."""
@@ -863,6 +913,8 @@ def reply_is_supported(engine: VerificationEngine, reply: str,
     try:
         check()
         if not isinstance(reply, str):
+            return False
+        if not _launch_claims_supported(engine, reply):
             return False
         engine.filter_reply(reply)
         check()
