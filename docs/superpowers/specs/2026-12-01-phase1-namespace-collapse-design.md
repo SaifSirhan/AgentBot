@@ -87,7 +87,7 @@ Counts are existing handler names that will become enum values.
 
 | Domain tool | actions | Effect profile |
 | --- | --- | --- |
-| `system` | 12 | `system_control` (except `system_status`, `check_battery_health`, `current_time`, `notify`) |
+| `system` | ~~12~~ → **13** (`undo_volume` added 2026-12-08) | `system_control` (except `system_status`, `check_battery_health`, `current_time`, `notify`) |
 | `desktop` | ~~5~~ → **3**, as landed 2026-12-06 (§9.17): the handler defs in the tree are `list_windows`, `focus_window`, `close_window` and nothing else, so the planned `minimize`/`maximize` acts were never written | ~~`system_control`~~ → **mixed**: `list` is `read_only`, `focus`/`close` are `system_control` |
 | `input_control` | 7 | `system_control` |
 | `screen` | 6 | **mixed**: `read_only` except `screenshot_background` (`system_control`) and `save_screenshot` (`write`) |
@@ -410,7 +410,7 @@ prompts, skill docs, and stored macros rather than live config.
 4.5. **The step-line contract** (§14 item 14, not a cluster). Ships between steps 4 and 5 because every later
    cluster is a consumer: a trace that says `system` for a shutdown and for an eject repeats §9.7's finding 3
    twelve times over. **Landed 2026-12-02 — see §9.8.**
-5. **`system`** (12 actions).
+5. **`system`** (~~12~~ → **13** actions; `undo_volume` added 2026-12-08).
 6. `web` (+`read_and_summarize`), `tasks`, `memory`, `telegram`, `gmail`, `media`, `documents`,
    `desktop`, `input_control`, `images`. **`web` landed 2026-12-03 (§9.10), `tasks` the same day (§9.11),
    `memory` and `telegram` on 2026-12-04 (§9.12, §9.13), `gmail` on 2026-12-05 (§9.14), and `media`,
@@ -1282,6 +1282,10 @@ a media key is pressed, the session locks or the PC powers off. The declared cla
 declares `system_control` (§6 rule), pinned by `test_declared_class_is_the_worst_action_it_can_perform` and
 `test_an_unlisted_action_falls_back_to_the_worst_class`. `SYSTEM_POLLING_ACTIONS = {"status"}` (agent.py:6011)
 carries the one member the turn loop passed as a polling name.
+
+**2026-12-08 addendum.** `undo_volume` joined the cluster as a thirteenth action (`system_control`; it restores the
+last volume/mute change and refuses when the device or the observed state moved on). This section's landing record
+stays as written; the present-tense census rows above now read thirteen.
 
 **Group mode fails closed, and the collapse is what makes that one check.** `_canonical_tool` runs at the top of
 `_execute_tool_impl`, before the `SAFE_GROUP_TOOLS` gate, so the retired spelling and the cluster are refused by

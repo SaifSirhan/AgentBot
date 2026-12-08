@@ -65,6 +65,7 @@ import native_tools
 import verification_adapter
 import capability_health
 from tool_outcome import ToolOutcome, render_tool_output
+from volume_undo import VolumeUndo
 
 # MODULE GUIDE
 # 1. Configuration, persistent state, and LLM provider failover
@@ -2804,7 +2805,10 @@ def clipboard_write(text):
 # ---------------------------
 # VOLUME
 # ---------------------------
-def _get_volume_interface():
+VOLUME_UNDO = VolumeUndo()
+
+
+def _get_volume_interface(devices=None):
     """Return IAudioEndpointVolume for the default speakers.
 
     pycaw 2024+ removed AudioDevice.Activate; the supported accessor is the
@@ -2812,7 +2816,8 @@ def _get_volume_interface():
     AudioDevice wrapper or on the raw IMMDevice inside it), so keep those
     paths for compatibility.
     """
-    devices = AudioUtilities.GetSpeakers()
+    if devices is None:
+        devices = AudioUtilities.GetSpeakers()
     endpoint = getattr(devices, "EndpointVolume", None)
     if endpoint is not None:
         return endpoint
@@ -2828,28 +2833,37 @@ def _get_volume_interface():
     return cast(interface, POINTER(IAudioEndpointVolume))
 
 
+def _get_volume_device():
+    device = AudioUtilities.GetSpeakers()
+    device_id = getattr(device, "id", None)
+    if device_id is None:
+        device_id = getattr(device, "_dev", device).GetId()
+    return device_id, _get_volume_interface(device)
+
+
 def set_volume(input_str):
     if not PYCAW_AVAILABLE:
         return "ERROR: pycaw not installed."
     try:
-        vol = _get_volume_interface()
         if isinstance(input_str, (int, float)) and not isinstance(input_str, bool):
             level = max(0, min(100, int(input_str)))
         else:
             s = str(input_str).strip().lower()
             if s in ("mute", "off"):
-                vol.SetMute(1, None)
-                return "Muted."
+                return VOLUME_UNDO.change(_get_volume_device, muted=1)
             if s in ("unmute", "on"):
-                vol.SetMute(0, None)
-                return "Unmuted."
+                return VOLUME_UNDO.change(_get_volume_device, muted=0)
             level = int(re.sub(r'[^0-9]', '', s))
             level = max(0, min(100, level))
-        vol.SetMute(0, None)
-        vol.SetMasterVolumeLevelScalar(level / 100.0, None)
-        return f"Volume set to {level}%."
+        return VOLUME_UNDO.change(_get_volume_device, level=level / 100.0)
     except Exception as e:
         return f"ERROR: {e}"
+
+
+def undo_volume():
+    if not PYCAW_AVAILABLE:
+        return ToolOutcome("failed", "pycaw not installed; volume undo is unavailable.")
+    return VOLUME_UNDO.restore(_get_volume_device)
 
 
 # ---------------------------
@@ -6181,7 +6195,7 @@ def _domain_payload(raw_tool, action, inp):
     declared = set((spec.input_schema.get("properties") or {})) if spec else set()
     siblings = action if isinstance(action, dict) else {}
     for key, value in siblings.items():
-        if key in declared and key not in payload:
+        if key in declared and key not in payload and key != "input":
             payload[key] = value
     return payload
 
@@ -6257,6 +6271,7 @@ SYSTEM_ACTIONS = {
     "lock": ("lock_pc", False, 0, ""),
     "sleep": ("sleep_pc", False, 0, ""),
     "volume": ("set_volume", True, 1, "'45', 'mute' or 'unmute'"),
+    "undo_volume": ("undo_volume", False, 0, ""),
     "media": ("media_control", True, 1, "'play', 'pause', 'next', 'prev', 'stop'"),
     "notify": ("notify", True, 1, "'title|message'"),
     "open_app": ("open_app", True, 1, "an app name"),
@@ -6272,6 +6287,7 @@ SYSTEM_ACTION_EFFECTS = {
     "battery": "read_only",
     "time": "read_only",
     "volume": "system_control",
+    "undo_volume": "system_control",
     "media": "system_control",
     "notify": "system_control",
     "beep": "system_control",
@@ -7868,7 +7884,8 @@ def _build_tool_registry():
                 "Touch the machine with one action: status, battery, time = "
                 "read; volume = '45'/'mute', media = 'play'/'pause'/'next'/"
                 "'prev'/'stop', notify = 'title|message', beep, open_app = a "
-                "name; lock, sleep, shutdown, restart."),
+                "name; undo_volume restores only the last volume/mute change in this session; "
+                "lock, sleep, shutdown, restart."),
             input_schema={
                 "type": "object",
                 "properties": {

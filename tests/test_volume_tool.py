@@ -69,7 +69,8 @@ class SetVolumeTests(unittest.TestCase):
         self.patches = [
             mock.patch.object(agent, "PYCAW_AVAILABLE", True),
             mock.patch.object(
-                agent, "_get_volume_interface", return_value=self.endpoint),
+                agent, "_get_volume_device", return_value=("test-speakers", self.endpoint)),
+            mock.patch.object(agent, "VOLUME_UNDO", agent.VolumeUndo()),
         ]
         for patcher in self.patches:
             patcher.start()

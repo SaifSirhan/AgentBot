@@ -45,7 +45,7 @@ from tool_registry import (
 READ_ACTIONS = ("status", "battery", "time")
 # Each one changes the machine or the user's senses, so none may batch beside a
 # read: a toast, a keypress, a lock, a shutdown.
-CONTROL_ACTIONS = ("volume", "media", "notify", "beep", "open_app", "lock",
+CONTROL_ACTIONS = ("volume", "undo_volume", "media", "notify", "beep", "open_app", "lock",
                    "sleep", "shutdown", "restart")
 # The one member the turn loop passed as a polling name before the collapse.
 POLLING_ACTIONS = ("status",)
@@ -77,6 +77,7 @@ HANDLERS = {
     "battery": "check_battery_health",
     "time": "current_time",
     "volume": "set_volume",
+    "undo_volume": "undo_volume",
     "media": "media_control",
     "notify": "notify",
     "beep": "beep",
@@ -110,7 +111,7 @@ def _words(text):
 
 
 class SystemRegistrationTests(unittest.TestCase):
-    def test_system_is_one_declaration_with_twelve_actions(self):
+    def test_system_is_one_declaration_with_thirteen_actions(self):
         spec = _spec()
         self.assertIsNotNone(spec, "the system cluster is not registered")
         enum = spec.input_schema["properties"]["action"]["enum"]
@@ -364,7 +365,10 @@ class SystemAliasTests(unittest.TestCase):
         vol = mock.Mock()
         vol.SetMasterVolumeLevelScalar.side_effect = lambda v, o: seen.append(v)
         vol.SetMute.side_effect = lambda v, o: seen.append(("mute", v))
-        with mock.patch.object(agent, "_get_volume_interface", return_value=vol):
+        vol.GetMasterVolumeLevelScalar.side_effect = (0.5, 1.0, 1.0, 0.05, 0.05, 0.05)
+        vol.GetMute.side_effect = (0, 0, 0, 0, 0, 1)
+        with mock.patch.object(agent, "_get_volume_device", return_value=("test-speakers", vol)), \
+                mock.patch.object(agent, "VOLUME_UNDO", agent.VolumeUndo()):
             self.assertEqual(agent._execute_tool_impl(_call("volume", "101")),
                              "Volume set to 100%.")
             self.assertEqual(agent._execute_tool_impl(_call("volume", "-5")),
@@ -583,7 +587,7 @@ class SystemGuardTests(unittest.TestCase):
                             _identity("current_time", "x"))
 
     def test_the_step_line_carries_the_resolved_action(self):
-        # Item 14's contract, on the cluster: twelve actions share one tool
+        # Item 14's contract, on the cluster: thirteen actions share one tool
         # name, so a line that printed only `system` cannot be read back. The
         # input is appended by the caller, after this head.
         self.assertEqual(

@@ -1,6 +1,6 @@
 """Manual GUI smoke for the `system` cluster (roadmap Phase 1 step 5 gate).
 
-Runs seven system-cluster requests through AgentWindow._start_agent_turn with the
+Runs nine system-cluster requests through AgentWindow._start_agent_turn with the
 real dispatcher, the real verification adapter and the real machine. Only the
 planner is stubbed: a live call would make this smoke measure the model instead
 of the plumbing, and the cluster's dispatch is what changed. Nothing here costs a
@@ -9,9 +9,10 @@ provider call — every turn ends with a scripted `done`.
 The legs are the properties this collapse could silently lose: an unlisted action
 running no handler, the polling read keeping its carrier, a retired spelling
 reaching the cluster it now belongs to, a write whose effect the machine can
-confirm and undo, and the §7.3 power gate surviving both the dispatcher and the
-approval relay. The two power legs stub `subprocess.Popen` deliberately: the
-smoke must be able to prove the gate fired without being able to shut the PC off
+confirm and undo, the undo returning the mixer to the state it observed rather
+than to a remembered number, and the §7.3 power gate surviving both the dispatcher
+and the approval relay. The two power legs stub `subprocess.Popen` deliberately:
+the smoke must be able to prove the gate fired without being able to shut the PC off
 if it did not.
 
 The volume and notify legs assert evidence *acceptance*, which they did not until
@@ -34,7 +35,7 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-ROOT = Path(r"C:\Users\USER\AgentBot")
+ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from PySide6.QtWidgets import QApplication  # noqa: E402
@@ -161,6 +162,37 @@ finally:
 pump(10)
 assert abs(vol.GetMasterVolumeLevelScalar() - before_level) < 0.01, "volume not restored"
 assert vol.GetMute() == before_mute, "mute state not restored"
+
+# 4b. The undo act, measured on the mixer rather than in a record: the dispatcher
+#     moves the volume, then `undo_volume` returns it to what was observed before
+#     that move. The evidence row is what lets the honest report through the engine,
+#     so this leg asserts acceptance as well as the physical effect.
+undo_baseline = (vol.GetMasterVolumeLevelScalar(), vol.GetMute())
+try:
+    steps = drive("Set my volume to 55 percent",
+                  call("volume", "55"),
+                  finish={"tool": "done",
+                          "input": "Done - I changed your volume to 55%."})
+    assert_dispatched(steps, "system[volume]", "Volume set to 55%.")
+    pump(10)
+    assert abs(vol.GetMasterVolumeLevelScalar() - 0.55) < 0.01, "volume did not move"
+    steps = drive("Undo that volume change",
+                  call("undo_volume"),
+                  finish={"tool": "done",
+                          "input": "Done - I restored your previous volume."})
+    assert_dispatched(steps, "system[undo_volume]",
+                      "Restored the previous volume and mute settings.")
+    pump(10)
+    assert abs(vol.GetMasterVolumeLevelScalar() - undo_baseline[0]) < 0.01, (
+        f"undo did not return the mixer: {vol.GetMasterVolumeLevelScalar()}")
+    assert vol.GetMute() == undo_baseline[1], "undo did not restore the mute state"
+    assert_accepted(steps, "system(undo_volume)")
+    assert verification_adapter._actions_for(
+        "system", {"action": "undo_volume", "input": ""}) == {"restore", "edit"}
+finally:
+    vol.SetMasterVolumeLevelScalar(undo_baseline[0], None)
+    vol.SetMute(int(undo_baseline[1]), None)
+pump(10)
 
 # 5. A text-taking action whose argument the handler actually parses. A toast
 #    leaves no artifact, so `notify` now evidences `send` from its own return

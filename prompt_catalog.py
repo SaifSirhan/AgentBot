@@ -96,9 +96,10 @@ DESCRIPTIONS = {
         "Drive the PC with one action: status, battery health, time, "
         "open_app to launch a program, lock, sleep, shutdown or restart "
         "(power asks you to confirm), plus volume '0-100', media "
-        "'play|pause|next|prev|stop', notify, beep. Input: "
+        "'play|pause|next|prev|stop', notify, beep. undo_volume restores only the "
+        "last volume/mute change in this session. Input: "
         '{"action": status|battery|time|open_app|lock|sleep|shutdown|restart|'
-        'volume|media|notify|beep, "input": the argument}.'),
+        'volume|undo_volume|media|notify|beep, "input": the argument}.'),
     "input_control": (
         "Drive the mouse and keyboard with one action: click at 'x,y' (append "
         "'| Window title'), type into the focused window, read_pixel for the hex "
@@ -175,7 +176,7 @@ EXTRA_KEYWORDS = {
     "execute_python": ("python", "script", "run", "code", "docker",
                        "terminal", "server"),
     "system": ("system", "status", "battery", "power", "time", "date", "now",
-               "volume", "mute", "media", "play", "pause", "skip", "next",
+               "volume", "mute", "undo", "media", "play", "pause", "skip", "next",
                "previous", "prev", "stop", "music", "track", "song", "notify",
                "beep", "toast", "open", "app", "launch", "application",
                "docker", "terminal", "server", "code", "lock", "sleep",

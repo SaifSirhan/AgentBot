@@ -279,6 +279,7 @@ DOMAIN_ACTION_EVIDENCE = {
     # for `send` whatever the sentence's object is; that cost is ruled on and
     # measured in the Phase 1 design spec, §14 item 15.
     ("system", "volume"): frozenset({"edit"}),
+    ("system", "undo_volume"): frozenset({"restore", "edit"}),
     ("system", "notify"): frozenset({"send", "publish"}),
     ("system", "beep"): frozenset({"start"}),
     ("system", "open_app"): frozenset({"start"}),
