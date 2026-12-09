@@ -343,7 +343,10 @@ Per turn, expose: **core floor ∪ retrieved top-K ∪ last-used-and-granted**, 
    promised — retrieval and the reword together on the shipped defaults — was spent after the commit, per the user's
    decision 1, and it failed the pre-registered formatting gate at 34/168 (spec §14 item 106). The user then chose the
    arm the suite scored best over the combination they had funded: the pre-reword K=8 arm is 23/168, which is the exact
-   figure Gate B set as its bar, and the merge carries that number rather than the 34 (spec §14 items 107–108).** Gated on the same-commit A/B at `30465d7` (K=8 beat
+   figure Gate B set as its bar, and the merge carries that number rather than the 34 (spec §14 items 107–108).**
+   Verified on the reverted tree by a full offline sweep — 139 modules, 4,295 tests, every module `OK`, no timeouts
+   once the driver's per-module cap went from 300s to 1500s (`scratch/revert-sweep-20261209-143746.txt`, spec §14
+   items 104 and 108). Gated on the same-commit A/B at `30465d7` (K=8 beat
    `all` on selection 0.7041 vs 0.4717 and formatting 23/168 vs 35/168, `errors` 0, `expected_exposed` 165/168 in both
    arms) and on the `TOOL_PROTOCOL` reword at `60f883e`, both landed the same day — the reword since reverted, because
    its 35 → 1 win was measured only against the unpruned catalog — with `agent._tool_routing_mode`

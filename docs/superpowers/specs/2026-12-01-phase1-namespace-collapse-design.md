@@ -6201,6 +6201,8 @@ requesting a ruling — that came from a phrase grep and was wrong; roughly seve
     `test_python_sandbox` 100 / 1088s, `test_verification_adapter` 37 / 425s — each *faster* than the baseline duration
     the report records, so the flip neither broke nor slowed them and the 300s cap was the only thing that made them
     look red. The driver's cap must be raised before `scratch/flip_sweep.sh` is trusted for those three names.
+    **Raised for the merge sweep, which is what settles it: `scratch/revert-sweep.sh` caps each module at 1500s and all
+    three report a verdict instead of `rc=124` — 608s / 1080s / 438s, matching the uncapped re-run above.**
 
     `test_autonomous_integration` (5 legs) was item 103's ranker fault, and `test_desktop_cluster` /
     `test_documents_cluster` (one leg each) were inherited arms of the same class as the three in item 102 — each
@@ -6392,6 +6394,19 @@ requesting a ruling — that came from a phrase grep and was wrong; roughly seve
       that the accuracy and array-gate evidence is independent of it and that the cue fix demonstrably did not address
       the pruned arm. The formatting hunt stays open as Phase 2's last unfinished clause; Phase 2 is **not** closed by
       this commit, contrary to what "we will officially be done with Phase 2" anticipated before the gate failed.
+    - **The merge sweep, run on the committed reverted tree.** `scratch/revert-sweep-20261209-143746.txt`, on a clean
+      `278e152`, 1500s per module, 14:37:46 → 15:36:32 (58m46s): **139 modules, 4,295 tests, every module reporting
+      `OK`, zero `FAILED`, zero `rc=124`, zero `Ran 0 tests`, and exactly one expected failure** — the re-marked
+      `FormattingCueTests` leg above. Same module population as the 12:30 sweep. Two things the comparison settles:
+      the three `rc=124` phantom reds from item 104 are gone once the cap is raised (608s / 1080s / 438s, each under
+      the cap and each passing), and the four reds the 12:30 sweep reported on a dirty tree do not reproduce here —
+      `test_autonomous_integration` is 36/OK rather than 5 failures, `test_sticky_tools` 4/OK rather than 2, and
+      `test_desktop_cluster` / `test_documents_cluster` 99 and 104/OK. That is consistent with item 104's confession
+      that pins were being written while that sweep ran; it is not proof the earlier reds were artifacts, because no
+      re-run of them was done against `60f883e` itself. One residual: `test_autonomous_integration` exits `rc=139`
+      (SIGSEGV at teardown) inside the loop while its summary says `OK`, and the same `rc=139` sits on the same module
+      in the 12:30 sweep. Run alone it returns `rc=0` in 14.4s. The verdict is the module's own `OK`; the nonzero exit
+      is a loop artifact worth its own investigation, not a Phase 2 gate.
 
 ## 15. Where this step's evidence lives
 
