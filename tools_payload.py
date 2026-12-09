@@ -1,9 +1,9 @@
 """Per-turn tool payload measurement (roadmap Phase 0, deliverable A).
 
-Builds the exact `tools` array the turn loop sends, using production
-`build_specs` and the registry's own descriptions, then writes a baseline JSON
-so later phases can diff against it. Nothing here reimplements the sizing
-logic: a number that disagrees with production would be worse than no number.
+Builds the exact `tools` array the turn loop sends, through production
+`agent._native_tool_array`, then writes a baseline JSON so later phases can diff
+against it. Nothing here reimplements the sizing logic: a number that disagrees
+with production would be worse than no number.
 
 Run: python tools_payload.py
 """
@@ -17,15 +17,16 @@ from pathlib import Path
 
 import agent
 import autonomous_loop
-import native_tools
 
 REPORT_DIR = Path(__file__).resolve().parent / "docs" / "reports"
 
+# Ruling A: these are prompt protocol, not catalog rows. They ride in the array,
+# so the payload gate counts their chars, and they stay out of the row ceiling.
+PROTOCOL_ROWS = frozenset({agent.REQUEST_TOOL, "finish"})
+
 
 def _specs_for(names):
-    return native_tools.build_specs(
-        sorted(set(names) - {"chat", "done"}),
-        agent.TOOL_REGISTRY, agent._router_tool_description)
+    return agent._native_tool_array(names)
 
 
 def _default_names():
@@ -66,9 +67,15 @@ def _measure(specs):
             for spec in specs]
     rows.sort(key=lambda row: (-row["chars"], row["name"]))
     total = sum(row["chars"] for row in rows)
+    protocol = [row for row in rows if row["name"] in PROTOCOL_ROWS]
+    protocol_chars = sum(row["chars"] for row in protocol)
     return {
         "tool_count": len(rows),
+        "catalog_rows": len(rows) - len(protocol),
+        "protocol_rows": len(protocol),
         "total_chars": total,
+        "catalog_chars": total - protocol_chars,
+        "protocol_chars": protocol_chars,
         "est_tokens_chars_div_4": (total + 3) // 4,
         "tools": rows,
     }
@@ -89,7 +96,9 @@ def build_report():
         "commit": _commit(),
         "interpreter": sys.version.split()[0],
         "counter": "chars = len(json.dumps(spec, ensure_ascii=False)); "
-                   "est tokens = chars / 4",
+                   "est tokens = chars / 4; the array is built by production's "
+                   "_native_tool_array, so it carries the protocol rows named "
+                   "in PROTOCOL_ROWS",
         "scenarios": {
             "default": _measure(_specs_for(_default_names())),
             "group_chat": _measure(_specs_for(_group_names())),
@@ -105,8 +114,9 @@ def main():
     path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
     for name, data in report["scenarios"].items():
-        print(f"{name}: {data['tool_count']} tools, "
-              f"{data['total_chars']} chars (~{data['est_tokens_chars_div_4']} tokens)")
+        print(f"{name}: {data['catalog_rows']} catalog rows + "
+              f"{data['protocol_rows']} protocol, {data['total_chars']} chars "
+              f"(~{data['est_tokens_chars_div_4']} tokens)")
     print("\nTop 15 by serialized size (default turn):")
     for index, row in enumerate(report["scenarios"]["default"]["tools"][:15], 1):
         print(f"{index:>2}. {row['name']:<28} {row['chars']:>6}")

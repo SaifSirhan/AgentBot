@@ -1324,9 +1324,9 @@ TOOL_PROTOCOL_NATIVE = (
 )
 
 # The hatch both protocols advertise. Ruling A keeps it out of the catalog -- it
-# is protocol, not a row -- so it never reaches the exposure lists and each native
-# array builder has to add it itself. A hatch the prompt names but the tool-call
-# guard rejects is worse than no hatch: the turn spends its retries on
+# is protocol, not a row -- so it never reaches the exposure lists and only the
+# array builder adds it. A hatch the prompt names but the tool-call guard rejects
+# is worse than no hatch: the turn spends its retries on
 # "'request_tool' is not a valid tool name" and ends in an apology.
 REQUEST_TOOL = "request_tool"
 REQUEST_TOOL_DESCRIPTION = ('Add a tool to this turn, then call it next. '
@@ -1463,6 +1463,22 @@ def _router_tool_description(name):
         if tool.name == name:
             return tool.description
     return name.replace("_", " ")
+
+
+def _native_tool_array(allowed, extras=()):
+    """The `tools` array for one native request.
+
+    One builder, because the array is what availability means: each call site
+    reads its names back out of the result, so a turn cannot accept a row it
+    never advertised or reject the hatch it promised. `chat` and `done` are
+    step_log prose rather than calls, and the hatch is protocol rather than a
+    catalog row (Ruling A) -- both are settled here so no caller has to remember.
+
+    Sorted for prompt-cache stability; see native_tools.build_specs.
+    """
+    names = (set(allowed) - {"chat", "done"}) | set(extras) | {REQUEST_TOOL}
+    return native_tools.build_specs(sorted(names), TOOL_REGISTRY,
+                                    _router_tool_description)
 
 
 def _closest_tool_name(name):
@@ -2010,12 +2026,10 @@ def _native_action(user_request, native_context, transcript, max_retries=2):
     messages.extend(native_tools.messages_from_transcript(transcript))
 
     allowed = set(getattr(_ROUTED, "allowed", None) or ()) or set(_available_tool_names())
-    # The autonomous loop already carries the hatch (see
-    # _autonomous_native_reply's `extras`); this path has to match it or a
-    # per-turn pruned tool can never come back.
-    names = (allowed - {"chat", "done"}) | {REQUEST_TOOL}
-    tools = native_tools.build_specs(sorted(names), TOOL_REGISTRY,
-                                     _router_tool_description)
+    tools = _native_tool_array(allowed)
+    # The guard checks the names on the wire, not the ones in the allowlist: the
+    # two differed once already, and only this set is what the model was offered.
+    names = {spec["function"]["name"] for spec in tools}
 
     for _attempt in range(max_retries + 1):
         _raise_if_stopped()
@@ -9011,10 +9025,7 @@ def _autonomous_native_reply(messages):
     allowed = set(getattr(_ROUTED, "allowed", None) or ())
     if not allowed:
         return None
-    extras = {REQUEST_TOOL, "finish"}
-    names = sorted((allowed - {"chat", "done"}) | extras)
-    tools = [dict(spec) for spec in native_tools.build_specs(
-        names, TOOL_REGISTRY, _router_tool_description)]
+    tools = [dict(spec) for spec in _native_tool_array(allowed, {"finish"})]
     # build_specs gives every name the generic shape; finish is a control
     # signal, not a tool that takes an input string.
     tools = [_AUTONOMOUS_FINISH if spec["function"]["name"] == "finish" else spec
@@ -9036,8 +9047,8 @@ def _autonomous_native_reply(messages):
         return None
 
     actions, rejects = native_tools.actions_from_tool_calls(
-        message, valid_names=VALID_TOOLS | extras,
-        allowed=allowed | extras,
+        message, valid_names=VALID_TOOLS | {"finish", REQUEST_TOOL},
+        allowed={spec["function"]["name"] for spec in tools},
         object_input_tools=OBJECT_INPUT_TOOLS, aliases=ALIASES)
     if rejects:
         print(f"\n[Autonomous native call rejected] {rejects[0]}")

@@ -226,16 +226,70 @@ class ToolArrayTests(unittest.TestCase):
         agent._set_copilot_runtime(approval_handler=mock.Mock())
         self.addCleanup(agent._clear_copilot_runtime)
         agent._set_turn_route("open spotify and play jazz")
-        tools = native_tools.build_specs(
-            sorted(agent._ROUTED.allowed - {"chat", "done"}),
-            agent.TOOL_REGISTRY, agent._router_tool_description)
+        tools = agent._native_tool_array(agent._ROUTED.allowed)
         agent._clear_turn_route()
         self.assertEqual(
             {spec["function"]["name"] for spec in tools},
             agent.VALID_TOOLS - {"chat", "done"}
             - agent.prompt_catalog.SECURITY_TOOLS
-            - set(tool_registry.ALIASES),
+            - set(tool_registry.ALIASES)
+            # Ruling A: the hatch is prompt protocol, so it is never an exposure
+            # row, but the array that carries it has to carry it.
+            | {agent.REQUEST_TOOL},
         )
+
+
+class SharedToolArrayTests(unittest.TestCase):
+    """One builder for the array every native path sends.
+
+    `_native_action`, `_autonomous_native_reply` and `tools_payload._specs_for`
+    each assembled their own. The first two added the request_tool hatch and the
+    third did not, so the Phase 2 payload baseline was measured against an array
+    no turn ever put on the wire -- the same drift that made the hatch unusable,
+    one layer up. The assertions here are on the array the provider receives,
+    because a prompt line and an allowlist entry are not availability.
+    """
+
+    def setUp(self):
+        agent._clear_turn_route()
+        self.addCleanup(agent._clear_turn_route)
+
+    def _advertised(self, allowed):
+        """The names `_native_action` actually puts in the outgoing request."""
+        reply = {"role": "assistant", "content": "ok", "tool_calls": []}
+        with mock.patch.object(agent, "_build_plan_prompt", return_value="p"), \
+                mock.patch.object(agent, "_call_deepseek_native",
+                                  return_value=(reply, None)) as native:
+            agent._ROUTED.allowed = set(allowed)
+            agent._native_action("q", "ctx", [])
+        return {spec["function"]["name"] for spec in native.call_args.args[1]}
+
+    def test_the_payload_baseline_measures_the_array_a_turn_sends(self):
+        import tools_payload
+        allowed = {"chat", "done", "web", "files"}
+        self.assertEqual(
+            {spec["function"]["name"] for spec in tools_payload._specs_for(allowed)},
+            self._advertised(allowed))
+
+    def test_one_builder_backs_the_native_paths(self):
+        array = agent._native_tool_array(["web", "files", "chat", "done"])
+        # Sorted because the array is prompt prefix: a stable order is what lets
+        # the provider's cache hit. `chat`/`done` are prose, never rows.
+        self.assertEqual([spec["function"]["name"] for spec in array],
+                         ["files", "request_tool", "web"])
+
+    def test_the_hatch_is_added_once_even_when_already_allowed(self):
+        array = agent._native_tool_array({"web", agent.REQUEST_TOOL})
+        self.assertEqual(
+            [spec["function"]["name"] for spec in array].count("request_tool"), 1)
+
+    def test_the_row_ceiling_is_not_counted_off_the_array(self):
+        import tools_payload
+        measured = tools_payload._measure(agent._native_tool_array({"web", "files"}))
+        self.assertEqual(measured["tool_count"], 3)
+        self.assertEqual(measured["catalog_rows"], 2)
+        self.assertEqual(measured["total_chars"],
+                         measured["catalog_chars"] + measured["protocol_chars"])
 
 
 if __name__ == "__main__":

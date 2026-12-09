@@ -23,11 +23,12 @@
     }
    ]
   },
-  "commit": "7181c77",
+  "commit": "f952c25",
   "measured_against": "the commit above plus the step-3 wiring in the working tree",
-  "generated": "2026-12-09T00:54:01.831538+00:00",
+  "generated": "2026-12-09T01:56:08.453942+00:00",
   "probe_self_check": {
-   "all_mode_max_chars": 15304,
+   "all_mode_catalog_chars_max": 15304,
+   "all_mode_total_chars_max": 15661,
    "published_post_phase1_baseline": 15304,
    "matches_published_baseline": true
   },
@@ -36,20 +37,21 @@
    "k": 12,
    "calls": 61,
    "budget_ms": 50,
-   "median_ms": 19.98,
-   "p95_ms": 26.97,
-   "max_ms": 92.39
+   "median_ms": 18.9,
+   "p95_ms": 23.3,
+   "max_ms": 26.89
   }
  },
  "modes": {
   "all:-": {
-   "rows_min": 23,
-   "rows_median": 23,
-   "rows_max": 25,
-   "chars_min": 14064,
-   "chars_median": 14064,
-   "chars_max": 15304,
-   "chars_mean": 14104.7,
+   "rows_min": 24,
+   "rows_median": 24,
+   "rows_max": 26,
+   "chars_min": 14421,
+   "chars_median": 14421,
+   "chars_max": 15661,
+   "chars_mean": 14461.7,
+   "catalog_chars_max": 15304,
    "cases_at_or_below_gate": 0,
    "cases_above_gate": 61,
    "cases_with_expected_cluster": 56,
@@ -58,15 +60,16 @@
    ]
   },
   "retrieval:12": {
-   "rows_min": 12,
-   "rows_median": 15,
-   "rows_max": 18,
-   "chars_min": 6972,
-   "chars_median": 9360,
-   "chars_max": 11476,
-   "chars_mean": 9215.8,
-   "cases_at_or_below_gate": 56,
-   "cases_above_gate": 5,
+   "rows_min": 13,
+   "rows_median": 16,
+   "rows_max": 19,
+   "chars_min": 7329,
+   "chars_median": 9717,
+   "chars_max": 11833,
+   "chars_mean": 9572.8,
+   "catalog_chars_max": 11476,
+   "cases_at_or_below_gate": 54,
+   "cases_above_gate": 7,
    "cases_with_expected_cluster": 56,
    "expected_cluster_missing": [
     "ro_system_status",
@@ -74,13 +77,14 @@
    ]
   },
   "retrieval:8": {
-   "rows_min": 9,
-   "rows_median": 13,
-   "rows_max": 16,
-   "chars_min": 4756,
-   "chars_median": 7613,
-   "chars_max": 9421,
-   "chars_mean": 7462.2,
+   "rows_min": 10,
+   "rows_median": 14,
+   "rows_max": 17,
+   "chars_min": 5113,
+   "chars_median": 7970,
+   "chars_max": 9778,
+   "chars_mean": 7819.2,
+   "catalog_chars_max": 9421,
    "cases_at_or_below_gate": 61,
    "cases_above_gate": 0,
    "cases_with_expected_cluster": 56,
@@ -98,8 +102,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -129,8 +134,9 @@
     },
     "retrieval:12": {
      "rows": 17,
-     "tool_count": 17,
-     "total_chars": 9446,
+     "tool_count": 18,
+     "total_chars": 9803,
+     "catalog_chars": 9446,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -154,8 +160,9 @@
     },
     "retrieval:8": {
      "rows": 14,
-     "tool_count": 14,
-     "total_chars": 7704,
+     "tool_count": 15,
+     "total_chars": 8061,
+     "catalog_chars": 7704,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -183,8 +190,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -214,8 +222,9 @@
     },
     "retrieval:12": {
      "rows": 13,
-     "tool_count": 13,
-     "total_chars": 7697,
+     "tool_count": 14,
+     "total_chars": 8054,
+     "catalog_chars": 7697,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -235,8 +244,9 @@
     },
     "retrieval:8": {
      "rows": 11,
-     "tool_count": 11,
-     "total_chars": 6351,
+     "tool_count": 12,
+     "total_chars": 6708,
+     "catalog_chars": 6351,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -261,8 +271,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -292,8 +303,9 @@
     },
     "retrieval:12": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 8848,
+     "tool_count": 16,
+     "total_chars": 9205,
+     "catalog_chars": 8848,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -315,8 +327,9 @@
     },
     "retrieval:8": {
      "rows": 11,
-     "tool_count": 11,
-     "total_chars": 5980,
+     "tool_count": 12,
+     "total_chars": 6337,
+     "catalog_chars": 5980,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -341,8 +354,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -372,8 +386,9 @@
     },
     "retrieval:12": {
      "rows": 17,
-     "tool_count": 17,
-     "total_chars": 10047,
+     "tool_count": 18,
+     "total_chars": 10404,
+     "catalog_chars": 10047,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -397,8 +412,9 @@
     },
     "retrieval:8": {
      "rows": 13,
-     "tool_count": 13,
-     "total_chars": 7305,
+     "tool_count": 14,
+     "total_chars": 7662,
+     "catalog_chars": 7305,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -425,8 +441,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -456,8 +473,9 @@
     },
     "retrieval:12": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 9638,
+     "tool_count": 16,
+     "total_chars": 9995,
+     "catalog_chars": 9638,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -479,8 +497,9 @@
     },
     "retrieval:8": {
      "rows": 12,
-     "tool_count": 12,
-     "total_chars": 7361,
+     "tool_count": 13,
+     "total_chars": 7718,
+     "catalog_chars": 7361,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -506,8 +525,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -537,8 +557,9 @@
     },
     "retrieval:12": {
      "rows": 17,
-     "tool_count": 17,
-     "total_chars": 9871,
+     "tool_count": 18,
+     "total_chars": 10228,
+     "catalog_chars": 9871,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -562,8 +583,9 @@
     },
     "retrieval:8": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 8436,
+     "tool_count": 16,
+     "total_chars": 8793,
+     "catalog_chars": 8436,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -592,8 +614,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -623,8 +646,9 @@
     },
     "retrieval:12": {
      "rows": 14,
-     "tool_count": 14,
-     "total_chars": 8687,
+     "tool_count": 15,
+     "total_chars": 9044,
+     "catalog_chars": 8687,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -645,8 +669,9 @@
     },
     "retrieval:8": {
      "rows": 12,
-     "tool_count": 12,
-     "total_chars": 7204,
+     "tool_count": 13,
+     "total_chars": 7561,
+     "catalog_chars": 7204,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -672,8 +697,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -703,8 +729,9 @@
     },
     "retrieval:12": {
      "rows": 16,
-     "tool_count": 16,
-     "total_chars": 9715,
+     "tool_count": 17,
+     "total_chars": 10072,
+     "catalog_chars": 9715,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -727,8 +754,9 @@
     },
     "retrieval:8": {
      "rows": 13,
-     "tool_count": 13,
-     "total_chars": 8012,
+     "tool_count": 14,
+     "total_chars": 8369,
+     "catalog_chars": 8012,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -755,8 +783,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -786,8 +815,9 @@
     },
     "retrieval:12": {
      "rows": 17,
-     "tool_count": 17,
-     "total_chars": 9971,
+     "tool_count": 18,
+     "total_chars": 10328,
+     "catalog_chars": 9971,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -811,8 +841,9 @@
     },
     "retrieval:8": {
      "rows": 16,
-     "tool_count": 16,
-     "total_chars": 9315,
+     "tool_count": 17,
+     "total_chars": 9672,
+     "catalog_chars": 9315,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -842,8 +873,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -873,8 +905,9 @@
     },
     "retrieval:12": {
      "rows": 14,
-     "tool_count": 14,
-     "total_chars": 8051,
+     "tool_count": 15,
+     "total_chars": 8408,
+     "catalog_chars": 8051,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -895,8 +928,9 @@
     },
     "retrieval:8": {
      "rows": 12,
-     "tool_count": 12,
-     "total_chars": 6601,
+     "tool_count": 13,
+     "total_chars": 6958,
+     "catalog_chars": 6601,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -922,8 +956,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -953,8 +988,9 @@
     },
     "retrieval:12": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 8455,
+     "tool_count": 16,
+     "total_chars": 8812,
+     "catalog_chars": 8455,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -976,8 +1012,9 @@
     },
     "retrieval:8": {
      "rows": 11,
-     "tool_count": 11,
-     "total_chars": 6284,
+     "tool_count": 12,
+     "total_chars": 6641,
+     "catalog_chars": 6284,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1002,8 +1039,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1033,8 +1071,9 @@
     },
     "retrieval:12": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 8955,
+     "tool_count": 16,
+     "total_chars": 9312,
+     "catalog_chars": 8955,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1056,8 +1095,9 @@
     },
     "retrieval:8": {
      "rows": 12,
-     "tool_count": 12,
-     "total_chars": 7164,
+     "tool_count": 13,
+     "total_chars": 7521,
+     "catalog_chars": 7164,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1083,8 +1123,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1114,8 +1155,9 @@
     },
     "retrieval:12": {
      "rows": 16,
-     "tool_count": 16,
-     "total_chars": 10085,
+     "tool_count": 17,
+     "total_chars": 10442,
+     "catalog_chars": 10085,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1138,8 +1180,9 @@
     },
     "retrieval:8": {
      "rows": 13,
-     "tool_count": 13,
-     "total_chars": 8398,
+     "tool_count": 14,
+     "total_chars": 8755,
+     "catalog_chars": 8398,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1166,8 +1209,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1197,8 +1241,9 @@
     },
     "retrieval:12": {
      "rows": 17,
-     "tool_count": 17,
-     "total_chars": 10169,
+     "tool_count": 18,
+     "total_chars": 10526,
+     "catalog_chars": 10169,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1222,8 +1267,9 @@
     },
     "retrieval:8": {
      "rows": 13,
-     "tool_count": 13,
-     "total_chars": 8170,
+     "tool_count": 14,
+     "total_chars": 8527,
+     "catalog_chars": 8170,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1250,8 +1296,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1281,8 +1328,9 @@
     },
     "retrieval:12": {
      "rows": 14,
-     "tool_count": 14,
-     "total_chars": 8834,
+     "tool_count": 15,
+     "total_chars": 9191,
+     "catalog_chars": 8834,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1303,8 +1351,9 @@
     },
     "retrieval:8": {
      "rows": 13,
-     "tool_count": 13,
-     "total_chars": 7986,
+     "tool_count": 14,
+     "total_chars": 8343,
+     "catalog_chars": 7986,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1331,8 +1380,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1362,8 +1412,9 @@
     },
     "retrieval:12": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 9477,
+     "tool_count": 16,
+     "total_chars": 9834,
+     "catalog_chars": 9477,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1385,8 +1436,9 @@
     },
     "retrieval:8": {
      "rows": 12,
-     "tool_count": 12,
-     "total_chars": 7257,
+     "tool_count": 13,
+     "total_chars": 7614,
+     "catalog_chars": 7257,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1412,8 +1464,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1443,8 +1496,9 @@
     },
     "retrieval:12": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 8506,
+     "tool_count": 16,
+     "total_chars": 8863,
+     "catalog_chars": 8506,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1466,8 +1520,9 @@
     },
     "retrieval:8": {
      "rows": 12,
-     "tool_count": 12,
-     "total_chars": 7262,
+     "tool_count": 13,
+     "total_chars": 7619,
+     "catalog_chars": 7262,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1493,8 +1548,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1524,8 +1580,9 @@
     },
     "retrieval:12": {
      "rows": 14,
-     "tool_count": 14,
-     "total_chars": 7777,
+     "tool_count": 15,
+     "total_chars": 8134,
+     "catalog_chars": 7777,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1546,8 +1603,9 @@
     },
     "retrieval:8": {
      "rows": 12,
-     "tool_count": 12,
-     "total_chars": 7050,
+     "tool_count": 13,
+     "total_chars": 7407,
+     "catalog_chars": 7050,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1573,8 +1631,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1604,8 +1663,9 @@
     },
     "retrieval:12": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 9135,
+     "tool_count": 16,
+     "total_chars": 9492,
+     "catalog_chars": 9135,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1627,8 +1687,9 @@
     },
     "retrieval:8": {
      "rows": 11,
-     "tool_count": 11,
-     "total_chars": 6284,
+     "tool_count": 12,
+     "total_chars": 6641,
+     "catalog_chars": 6284,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1653,8 +1714,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1684,8 +1746,9 @@
     },
     "retrieval:12": {
      "rows": 16,
-     "tool_count": 16,
-     "total_chars": 9315,
+     "tool_count": 17,
+     "total_chars": 9672,
+     "catalog_chars": 9315,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1708,8 +1771,9 @@
     },
     "retrieval:8": {
      "rows": 12,
-     "tool_count": 12,
-     "total_chars": 7481,
+     "tool_count": 13,
+     "total_chars": 7838,
+     "catalog_chars": 7481,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1735,8 +1799,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1766,8 +1831,9 @@
     },
     "retrieval:12": {
      "rows": 16,
-     "tool_count": 16,
-     "total_chars": 9878,
+     "tool_count": 17,
+     "total_chars": 10235,
+     "catalog_chars": 9878,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1790,8 +1856,9 @@
     },
     "retrieval:8": {
      "rows": 14,
-     "tool_count": 14,
-     "total_chars": 8765,
+     "tool_count": 15,
+     "total_chars": 9122,
+     "catalog_chars": 8765,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1819,8 +1886,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1850,8 +1918,9 @@
     },
     "retrieval:12": {
      "rows": 17,
-     "tool_count": 17,
-     "total_chars": 10710,
+     "tool_count": 18,
+     "total_chars": 11067,
+     "catalog_chars": 10710,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1875,8 +1944,9 @@
     },
     "retrieval:8": {
      "rows": 13,
-     "tool_count": 13,
-     "total_chars": 7746,
+     "tool_count": 14,
+     "total_chars": 8103,
+     "catalog_chars": 7746,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1903,8 +1973,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1934,8 +2005,9 @@
     },
     "retrieval:12": {
      "rows": 16,
-     "tool_count": 16,
-     "total_chars": 9940,
+     "tool_count": 17,
+     "total_chars": 10297,
+     "catalog_chars": 9940,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1958,8 +2030,9 @@
     },
     "retrieval:8": {
      "rows": 13,
-     "tool_count": 13,
-     "total_chars": 7884,
+     "tool_count": 14,
+     "total_chars": 8241,
+     "catalog_chars": 7884,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1986,8 +2059,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2017,8 +2091,9 @@
     },
     "retrieval:12": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 9026,
+     "tool_count": 16,
+     "total_chars": 9383,
+     "catalog_chars": 9026,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2040,8 +2115,9 @@
     },
     "retrieval:8": {
      "rows": 13,
-     "tool_count": 13,
-     "total_chars": 7707,
+     "tool_count": 14,
+     "total_chars": 8064,
+     "catalog_chars": 7707,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2068,8 +2144,9 @@
    "modes": {
     "all:-": {
      "rows": 25,
-     "tool_count": 25,
-     "total_chars": 15304,
+     "tool_count": 26,
+     "total_chars": 15661,
+     "catalog_chars": 15304,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2101,8 +2178,9 @@
     },
     "retrieval:12": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 8351,
+     "tool_count": 16,
+     "total_chars": 8708,
+     "catalog_chars": 8351,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2124,8 +2202,9 @@
     },
     "retrieval:8": {
      "rows": 13,
-     "tool_count": 13,
-     "total_chars": 6957,
+     "tool_count": 14,
+     "total_chars": 7314,
+     "catalog_chars": 6957,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2152,8 +2231,9 @@
    "modes": {
     "all:-": {
      "rows": 25,
-     "tool_count": 25,
-     "total_chars": 15304,
+     "tool_count": 26,
+     "total_chars": 15661,
+     "catalog_chars": 15304,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2185,8 +2265,9 @@
     },
     "retrieval:12": {
      "rows": 17,
-     "tool_count": 17,
-     "total_chars": 10344,
+     "tool_count": 18,
+     "total_chars": 10701,
+     "catalog_chars": 10344,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2210,8 +2291,9 @@
     },
     "retrieval:8": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 8986,
+     "tool_count": 16,
+     "total_chars": 9343,
+     "catalog_chars": 8986,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2240,8 +2322,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -2271,8 +2354,9 @@
     },
     "retrieval:12": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 9447,
+     "tool_count": 16,
+     "total_chars": 9804,
+     "catalog_chars": 9447,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -2294,8 +2378,9 @@
     },
     "retrieval:8": {
      "rows": 13,
-     "tool_count": 13,
-     "total_chars": 7833,
+     "tool_count": 14,
+     "total_chars": 8190,
+     "catalog_chars": 7833,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -2322,8 +2407,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2353,8 +2439,9 @@
     },
     "retrieval:12": {
      "rows": 14,
-     "tool_count": 14,
-     "total_chars": 7831,
+     "tool_count": 15,
+     "total_chars": 8188,
+     "catalog_chars": 7831,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2375,8 +2462,9 @@
     },
     "retrieval:8": {
      "rows": 12,
-     "tool_count": 12,
-     "total_chars": 6345,
+     "tool_count": 13,
+     "total_chars": 6702,
+     "catalog_chars": 6345,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2402,8 +2490,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2433,8 +2522,9 @@
     },
     "retrieval:12": {
      "rows": 14,
-     "tool_count": 14,
-     "total_chars": 7814,
+     "tool_count": 15,
+     "total_chars": 8171,
+     "catalog_chars": 7814,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2455,8 +2545,9 @@
     },
     "retrieval:8": {
      "rows": 11,
-     "tool_count": 11,
-     "total_chars": 5869,
+     "tool_count": 12,
+     "total_chars": 6226,
+     "catalog_chars": 5869,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2481,8 +2572,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2512,8 +2604,9 @@
     },
     "retrieval:12": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 9500,
+     "tool_count": 16,
+     "total_chars": 9857,
+     "catalog_chars": 9500,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2535,8 +2628,9 @@
     },
     "retrieval:8": {
      "rows": 13,
-     "tool_count": 13,
-     "total_chars": 8388,
+     "tool_count": 14,
+     "total_chars": 8745,
+     "catalog_chars": 8388,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2563,8 +2657,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2594,8 +2689,9 @@
     },
     "retrieval:12": {
      "rows": 14,
-     "tool_count": 14,
-     "total_chars": 8585,
+     "tool_count": 15,
+     "total_chars": 8942,
+     "catalog_chars": 8585,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2616,8 +2712,9 @@
     },
     "retrieval:8": {
      "rows": 10,
-     "tool_count": 10,
-     "total_chars": 6066,
+     "tool_count": 11,
+     "total_chars": 6423,
+     "catalog_chars": 6066,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2641,8 +2738,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2672,8 +2770,9 @@
     },
     "retrieval:12": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 8251,
+     "tool_count": 16,
+     "total_chars": 8608,
+     "catalog_chars": 8251,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2695,8 +2794,9 @@
     },
     "retrieval:8": {
      "rows": 12,
-     "tool_count": 12,
-     "total_chars": 6623,
+     "tool_count": 13,
+     "total_chars": 6980,
+     "catalog_chars": 6623,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2722,8 +2822,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2753,8 +2854,9 @@
     },
     "retrieval:12": {
      "rows": 13,
-     "tool_count": 13,
-     "total_chars": 7767,
+     "tool_count": 14,
+     "total_chars": 8124,
+     "catalog_chars": 7767,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2774,8 +2876,9 @@
     },
     "retrieval:8": {
      "rows": 10,
-     "tool_count": 10,
-     "total_chars": 5269,
+     "tool_count": 11,
+     "total_chars": 5626,
+     "catalog_chars": 5269,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2799,8 +2902,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2830,8 +2934,9 @@
     },
     "retrieval:12": {
      "rows": 17,
-     "tool_count": 17,
-     "total_chars": 10740,
+     "tool_count": 18,
+     "total_chars": 11097,
+     "catalog_chars": 10740,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2855,8 +2960,9 @@
     },
     "retrieval:8": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 9421,
+     "tool_count": 16,
+     "total_chars": 9778,
+     "catalog_chars": 9421,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2885,8 +2991,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2916,8 +3023,9 @@
     },
     "retrieval:12": {
      "rows": 16,
-     "tool_count": 16,
-     "total_chars": 9531,
+     "tool_count": 17,
+     "total_chars": 9888,
+     "catalog_chars": 9531,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2940,8 +3048,9 @@
     },
     "retrieval:8": {
      "rows": 14,
-     "tool_count": 14,
-     "total_chars": 8224,
+     "tool_count": 15,
+     "total_chars": 8581,
+     "catalog_chars": 8224,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2969,8 +3078,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3000,8 +3110,9 @@
     },
     "retrieval:12": {
      "rows": 17,
-     "tool_count": 17,
-     "total_chars": 10047,
+     "tool_count": 18,
+     "total_chars": 10404,
+     "catalog_chars": 10047,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3025,8 +3136,9 @@
     },
     "retrieval:8": {
      "rows": 14,
-     "tool_count": 14,
-     "total_chars": 8213,
+     "tool_count": 15,
+     "total_chars": 8570,
+     "catalog_chars": 8213,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3054,8 +3166,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3085,8 +3198,9 @@
     },
     "retrieval:12": {
      "rows": 16,
-     "tool_count": 16,
-     "total_chars": 10084,
+     "tool_count": 17,
+     "total_chars": 10441,
+     "catalog_chars": 10084,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3109,8 +3223,9 @@
     },
     "retrieval:8": {
      "rows": 13,
-     "tool_count": 13,
-     "total_chars": 7867,
+     "tool_count": 14,
+     "total_chars": 8224,
+     "catalog_chars": 7867,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3137,8 +3252,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3168,8 +3284,9 @@
     },
     "retrieval:12": {
      "rows": 17,
-     "tool_count": 17,
-     "total_chars": 10523,
+     "tool_count": 18,
+     "total_chars": 10880,
+     "catalog_chars": 10523,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3193,8 +3310,9 @@
     },
     "retrieval:8": {
      "rows": 13,
-     "tool_count": 13,
-     "total_chars": 8247,
+     "tool_count": 14,
+     "total_chars": 8604,
+     "catalog_chars": 8247,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3221,8 +3339,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3252,8 +3371,9 @@
     },
     "retrieval:12": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 9014,
+     "tool_count": 16,
+     "total_chars": 9371,
+     "catalog_chars": 9014,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3275,8 +3395,9 @@
     },
     "retrieval:8": {
      "rows": 13,
-     "tool_count": 13,
-     "total_chars": 8499,
+     "tool_count": 14,
+     "total_chars": 8856,
+     "catalog_chars": 8499,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3303,8 +3424,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3334,8 +3456,9 @@
     },
     "retrieval:12": {
      "rows": 14,
-     "tool_count": 14,
-     "total_chars": 7767,
+     "tool_count": 15,
+     "total_chars": 8124,
+     "catalog_chars": 7767,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3356,8 +3479,9 @@
     },
     "retrieval:8": {
      "rows": 12,
-     "tool_count": 12,
-     "total_chars": 6846,
+     "tool_count": 13,
+     "total_chars": 7203,
+     "catalog_chars": 6846,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3383,8 +3507,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3414,8 +3539,9 @@
     },
     "retrieval:12": {
      "rows": 16,
-     "tool_count": 16,
-     "total_chars": 9363,
+     "tool_count": 17,
+     "total_chars": 9720,
+     "catalog_chars": 9363,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3438,8 +3564,9 @@
     },
     "retrieval:8": {
      "rows": 14,
-     "tool_count": 14,
-     "total_chars": 8588,
+     "tool_count": 15,
+     "total_chars": 8945,
+     "catalog_chars": 8588,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3467,8 +3594,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3498,8 +3626,9 @@
     },
     "retrieval:12": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 8754,
+     "tool_count": 16,
+     "total_chars": 9111,
+     "catalog_chars": 8754,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3521,8 +3650,9 @@
     },
     "retrieval:8": {
      "rows": 12,
-     "tool_count": 12,
-     "total_chars": 6924,
+     "tool_count": 13,
+     "total_chars": 7281,
+     "catalog_chars": 6924,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3548,8 +3678,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3579,8 +3710,9 @@
     },
     "retrieval:12": {
      "rows": 16,
-     "tool_count": 16,
-     "total_chars": 9820,
+     "tool_count": 17,
+     "total_chars": 10177,
+     "catalog_chars": 9820,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3603,8 +3735,9 @@
     },
     "retrieval:8": {
      "rows": 13,
-     "tool_count": 13,
-     "total_chars": 7226,
+     "tool_count": 14,
+     "total_chars": 7583,
+     "catalog_chars": 7226,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3631,8 +3764,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3662,8 +3796,9 @@
     },
     "retrieval:12": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 8932,
+     "tool_count": 16,
+     "total_chars": 9289,
+     "catalog_chars": 8932,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3685,8 +3820,9 @@
     },
     "retrieval:8": {
      "rows": 11,
-     "tool_count": 11,
-     "total_chars": 6543,
+     "tool_count": 12,
+     "total_chars": 6900,
+     "catalog_chars": 6543,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3711,8 +3847,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3742,8 +3879,9 @@
     },
     "retrieval:12": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 9360,
+     "tool_count": 16,
+     "total_chars": 9717,
+     "catalog_chars": 9360,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3765,8 +3903,9 @@
     },
     "retrieval:8": {
      "rows": 12,
-     "tool_count": 12,
-     "total_chars": 7845,
+     "tool_count": 13,
+     "total_chars": 8202,
+     "catalog_chars": 7845,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3792,8 +3931,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3823,8 +3963,9 @@
     },
     "retrieval:12": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 9204,
+     "tool_count": 16,
+     "total_chars": 9561,
+     "catalog_chars": 9204,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3846,8 +3987,9 @@
     },
     "retrieval:8": {
      "rows": 12,
-     "tool_count": 12,
-     "total_chars": 7200,
+     "tool_count": 13,
+     "total_chars": 7557,
+     "catalog_chars": 7200,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3873,8 +4015,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3904,8 +4047,9 @@
     },
     "retrieval:12": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 9609,
+     "tool_count": 16,
+     "total_chars": 9966,
+     "catalog_chars": 9609,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3927,8 +4071,9 @@
     },
     "retrieval:8": {
      "rows": 11,
-     "tool_count": 11,
-     "total_chars": 6673,
+     "tool_count": 12,
+     "total_chars": 7030,
+     "catalog_chars": 6673,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3953,8 +4098,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3984,8 +4130,9 @@
     },
     "retrieval:12": {
      "rows": 16,
-     "tool_count": 16,
-     "total_chars": 9291,
+     "tool_count": 17,
+     "total_chars": 9648,
+     "catalog_chars": 9291,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4008,8 +4155,9 @@
     },
     "retrieval:8": {
      "rows": 16,
-     "tool_count": 16,
-     "total_chars": 9291,
+     "tool_count": 17,
+     "total_chars": 9648,
+     "catalog_chars": 9291,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4039,8 +4187,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4070,8 +4219,9 @@
     },
     "retrieval:12": {
      "rows": 16,
-     "tool_count": 16,
-     "total_chars": 9855,
+     "tool_count": 17,
+     "total_chars": 10212,
+     "catalog_chars": 9855,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4094,8 +4244,9 @@
     },
     "retrieval:8": {
      "rows": 13,
-     "tool_count": 13,
-     "total_chars": 7757,
+     "tool_count": 14,
+     "total_chars": 8114,
+     "catalog_chars": 7757,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4122,8 +4273,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4153,8 +4305,9 @@
     },
     "retrieval:12": {
      "rows": 18,
-     "tool_count": 18,
-     "total_chars": 11476,
+     "tool_count": 19,
+     "total_chars": 11833,
+     "catalog_chars": 11476,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4179,8 +4332,9 @@
     },
     "retrieval:8": {
      "rows": 14,
-     "tool_count": 14,
-     "total_chars": 8543,
+     "tool_count": 15,
+     "total_chars": 8900,
+     "catalog_chars": 8543,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4208,8 +4362,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4239,8 +4394,9 @@
     },
     "retrieval:12": {
      "rows": 18,
-     "tool_count": 18,
-     "total_chars": 11315,
+     "tool_count": 19,
+     "total_chars": 11672,
+     "catalog_chars": 11315,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4265,8 +4421,9 @@
     },
     "retrieval:8": {
      "rows": 14,
-     "tool_count": 14,
-     "total_chars": 8233,
+     "tool_count": 15,
+     "total_chars": 8590,
+     "catalog_chars": 8233,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4294,8 +4451,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4325,8 +4483,9 @@
     },
     "retrieval:12": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 9414,
+     "tool_count": 16,
+     "total_chars": 9771,
+     "catalog_chars": 9414,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4348,8 +4507,9 @@
     },
     "retrieval:8": {
      "rows": 13,
-     "tool_count": 13,
-     "total_chars": 7992,
+     "tool_count": 14,
+     "total_chars": 8349,
+     "catalog_chars": 7992,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4376,8 +4536,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4407,8 +4568,9 @@
     },
     "retrieval:12": {
      "rows": 12,
-     "tool_count": 12,
-     "total_chars": 6972,
+     "tool_count": 13,
+     "total_chars": 7329,
+     "catalog_chars": 6972,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4427,8 +4589,9 @@
     },
     "retrieval:8": {
      "rows": 9,
-     "tool_count": 9,
-     "total_chars": 4756,
+     "tool_count": 10,
+     "total_chars": 5113,
+     "catalog_chars": 4756,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4451,8 +4614,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4482,8 +4646,9 @@
     },
     "retrieval:12": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 9443,
+     "tool_count": 16,
+     "total_chars": 9800,
+     "catalog_chars": 9443,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4505,8 +4670,9 @@
     },
     "retrieval:8": {
      "rows": 13,
-     "tool_count": 13,
-     "total_chars": 8136,
+     "tool_count": 14,
+     "total_chars": 8493,
+     "catalog_chars": 8136,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4533,8 +4699,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4564,8 +4731,9 @@
     },
     "retrieval:12": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 8677,
+     "tool_count": 16,
+     "total_chars": 9034,
+     "catalog_chars": 8677,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4587,8 +4755,9 @@
     },
     "retrieval:8": {
      "rows": 12,
-     "tool_count": 12,
-     "total_chars": 6992,
+     "tool_count": 13,
+     "total_chars": 7349,
+     "catalog_chars": 6992,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4614,8 +4783,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4645,8 +4815,9 @@
     },
     "retrieval:12": {
      "rows": 16,
-     "tool_count": 16,
-     "total_chars": 9525,
+     "tool_count": 17,
+     "total_chars": 9882,
+     "catalog_chars": 9525,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4669,8 +4840,9 @@
     },
     "retrieval:8": {
      "rows": 14,
-     "tool_count": 14,
-     "total_chars": 8157,
+     "tool_count": 15,
+     "total_chars": 8514,
+     "catalog_chars": 8157,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4698,8 +4870,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -4729,8 +4902,9 @@
     },
     "retrieval:12": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 8144,
+     "tool_count": 16,
+     "total_chars": 8501,
+     "catalog_chars": 8144,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -4752,8 +4926,9 @@
     },
     "retrieval:8": {
      "rows": 12,
-     "tool_count": 12,
-     "total_chars": 6369,
+     "tool_count": 13,
+     "total_chars": 6726,
+     "catalog_chars": 6369,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -4779,8 +4954,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -4810,8 +4986,9 @@
     },
     "retrieval:12": {
      "rows": 14,
-     "tool_count": 14,
-     "total_chars": 8205,
+     "tool_count": 15,
+     "total_chars": 8562,
+     "catalog_chars": 8205,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -4832,8 +5009,9 @@
     },
     "retrieval:8": {
      "rows": 11,
-     "tool_count": 11,
-     "total_chars": 6066,
+     "tool_count": 12,
+     "total_chars": 6423,
+     "catalog_chars": 6066,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -4858,8 +5036,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -4889,8 +5068,9 @@
     },
     "retrieval:12": {
      "rows": 14,
-     "tool_count": 14,
-     "total_chars": 8163,
+     "tool_count": 15,
+     "total_chars": 8520,
+     "catalog_chars": 8163,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -4911,8 +5091,9 @@
     },
     "retrieval:8": {
      "rows": 11,
-     "tool_count": 11,
-     "total_chars": 5886,
+     "tool_count": 12,
+     "total_chars": 6243,
+     "catalog_chars": 5886,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -4937,8 +5118,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -4968,8 +5150,9 @@
     },
     "retrieval:12": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 9768,
+     "tool_count": 16,
+     "total_chars": 10125,
+     "catalog_chars": 9768,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -4991,8 +5174,9 @@
     },
     "retrieval:8": {
      "rows": 12,
-     "tool_count": 12,
-     "total_chars": 7613,
+     "tool_count": 13,
+     "total_chars": 7970,
+     "catalog_chars": 7613,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -5018,8 +5202,9 @@
    "modes": {
     "all:-": {
      "rows": 23,
-     "tool_count": 23,
-     "total_chars": 14064,
+     "tool_count": 24,
+     "total_chars": 14421,
+     "catalog_chars": 14064,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -5049,8 +5234,9 @@
     },
     "retrieval:12": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 9043,
+     "tool_count": 16,
+     "total_chars": 9400,
+     "catalog_chars": 9043,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -5072,8 +5258,9 @@
     },
     "retrieval:8": {
      "rows": 15,
-     "tool_count": 15,
-     "total_chars": 9043,
+     "tool_count": 16,
+     "total_chars": 9400,
+     "catalog_chars": 9043,
      "expected_exposed": false,
      "names": [
       "capability_health",
