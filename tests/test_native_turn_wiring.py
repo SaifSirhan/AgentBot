@@ -223,10 +223,13 @@ class PromptInstructionTests(unittest.TestCase):
 
 class ToolArrayTests(unittest.TestCase):
     def test_tools_array_exposes_the_full_catalog(self):
+        # This is the `all` arm's contract, so the mode is pinned rather than
+        # inherited: since §5.2 step 6 the shipped default prunes the array.
         agent._set_copilot_runtime(approval_handler=mock.Mock())
         self.addCleanup(agent._clear_copilot_runtime)
-        agent._set_turn_route("open spotify and play jazz")
-        tools = agent._native_tool_array(agent._ROUTED.allowed)
+        with mock.patch.object(agent, "_tool_routing_mode", return_value="all"):
+            agent._set_turn_route("open spotify and play jazz")
+            tools = agent._native_tool_array(agent._ROUTED.allowed)
         agent._clear_turn_route()
         self.assertEqual(
             {spec["function"]["name"] for spec in tools},

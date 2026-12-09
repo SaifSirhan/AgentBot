@@ -1361,9 +1361,10 @@ _ROUTER_INDEXES = {}
 def _tool_routing_mode():
     """`all` ships the whole catalog every turn; `retrieval` prunes it.
 
-    The default is `all` on purpose: §5.1 makes the K sweep, not a guess, the
-    thing that switches per-turn exposure on, so wiring the mechanism here must
-    not change what a live turn sees.
+    `retrieval` is the shipped value now (§5.2 step 6), but this stays
+    fail-open: anything other than the literal `retrieval` -- empty, a typo, a
+    value from an older config file -- means the whole catalog, because pruning
+    on a mistake is how a turn loses a tool it has.
     """
     value = str(_cfg.get("TOOL_ROUTING_MODE", "all") or "all").strip().lower()
     return value if value in ("all", "retrieval") else "all"
@@ -1383,11 +1384,13 @@ def _tool_routing_k():
 def _tool_ranker(tools, mode=None):
     """Return a ranker over `tools`, or None when retrieval cannot run.
 
-    Built lazily and memoized by catalog hash: the embedder drags in torch, and
-    loading it at import time would slow every start for a path that is off by
-    default. Every failure returns None instead of raising, because a missing
+    Built lazily and memoized by catalog hash: the embedder drags in torch, so
+    the cost belongs on the first routed turn rather than on every start of the
+    GUI. A failure to build returns None instead of raising, because a missing
     index is a reason to expose everything -- not a reason to guess at a subset
-    and starve a turn of a tool it has.
+    and starve a turn of a tool it has. A ranker that faults later still raises
+    once, so the caller takes that same whole-catalog fallback; the cache entry
+    is dropped at the same time, so only one turn pays for the discovery.
     """
     if (mode or _tool_routing_mode()) != "retrieval":
         return None
@@ -1407,7 +1410,20 @@ def _tool_ranker(tools, mode=None):
         _ROUTER_INDEXES[digest] = cached
     if cached is None:
         return None
-    return lambda text, k: cached.top_k(text, k=k)
+
+    def rank(text, depth):
+        try:
+            return cached.top_k(text, k=depth)
+        except Exception as exc:
+            # The docstring's promise, applied at query time: an index that
+            # builds but then faults is still a reason to expose everything, so
+            # drop the cache entry and let the caller fall back rather than
+            # repeat a broken call on every turn.
+            print(f"[router] tool rank failed: {type(exc).__name__}")
+            _ROUTER_INDEXES[digest] = None
+            raise
+
+    return rank
 
 
 def _route_prompt(user_request):

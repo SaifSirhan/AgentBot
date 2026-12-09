@@ -6072,6 +6072,165 @@ requesting a ruling — that came from a phrase grep and was wrong; roughly seve
     standing claim about K=8 remains item 99's: *does not measurably degrade selection*, with format compliance
     **unexplained**, not **caused by pruning**.
 
+102. **The `format_miss` class is the `TOOL_PROTOCOL` cue, settled by the same-commit A/B item 101 asked for, and
+    `retrieval` at K=8 is the shipped default as of 2026-12-09.**
+
+    **The scale was written down before the treatment number was read**, because the last three verdicts in this
+    section were written after it: for the reword arm, **≤ 24/168 unformatted means the cue is the driver, 25–31 is
+    inconclusive, ≥ 32 fails**, with `errors = 0` and `selection_accuracy` inside item 87's ±0.04 of the control as
+    co-conditions. Two arms then ran at one commit, `30465d7`, `--repeats=3` each, and each run's own `routing` block
+    was read back before any score was quoted: `{"mode": "all", "k": 12}` against `{"mode": "retrieval", "k": 8}`,
+    **errors 0 on both**, exposure genuinely different (mean 23.1 against 12.6 rows/turn).
+
+    **Routing, on one tree — the comparison the anchor could never be.** Per-repeat first (item 87), then pooled:
+    `all` passes 0.393/0.410/0.344 with 39/44/40 decided cases and 13/9/13 unformatted, pooling to `pass_rate`
+    **0.3825**, `selection_accuracy` **0.4717**, `format_miss_rate` **35/168 (0.2083)**. K=8 passes
+    0.492/0.590/0.656 with 41/46/46 decided and 11/6/6 unformatted, pooling to **0.5792**, **0.7041**, **23/168
+    (0.1369)**. `expected_exposed` is **165/168 in both arms**, which is the clause that makes the accuracy comparison
+    mean anything: retrieval hid an expected cluster on 3 slots out of 168, so the gain is not a scoring artifact of
+    pruning the hard cases away. **What the arm does *not* support is "better on every metric"**: `wrong_tool` rose
+    23 → 29 and `refusal` 10 → 12, and **token cost was never measured** — the run records carry no token field, so
+    23.1 → 12.6 rows/turn is a proxy for the advertised payload, not a bill. `hatch_needed_rate` (0.0179) and
+    `flip_rate` (0.2951) are identical in both arms, which is the control that the two arms saw the same suite.
+
+    **The cue was the formatting driver: 35/168 → 1/168, one variable, one commit.** `60f883e` changed nothing but the
+    two `TOOL_PROTOCOL` sentences (the `load_skill("local:core_tools")` imperative rewritten into the JSON shape the
+    surrounding instruction already demands) and re-ran the **`all`** arm, so the comparison against the `all` column
+    above is same-mode, same-K, same-suite: passes 0.525/0.475/0.525, **52/52/54** decided, unformatted **0/1/0**,
+    pooling to `pass_rate` **0.5082**, `selection_accuracy` **0.5126**, `format_miss_rate` **1/168 (0.0060)**, errors
+    0, `flip_rate` 0.1803. That clears the pre-registered bar by a factor of 24, and it clears both co-conditions —
+    accuracy rose rather than drifting, and it rose while `scored_cases` rose from 39/44/40 to 52/52/54, so the
+    denominator effect item 99 warns about runs the *other* way here.
+
+    **And the −34 is not a relabelling, checked case by case rather than in the pooled rates.** The 35 baseline
+    unformatted slots sit on **20 distinct case ids** (their per-case counts sum to exactly 35, which is the check that
+    nothing else in the suite was labelled `unformatted`). On the reword arm those 20 ids give **8 that hit in all
+    three repeats, 6 that hit in some, and 6 that never hit**; as slots, their hits go **15 → 34**, i.e. +19 of the
+    arm-wide +23 came from the formerly-unparseable cases. Of the six that never hit, **four became
+    `action_invisible` in all three repeats** (`ro_gmail_unread`, `web_fetch`, `wr_complete_task`, `wr_list_tasks`) and
+    **two became `wrong_tool` in all three** (`ro_system_status`, `wr_patch_file`). So the reword bought parseable
+    replies for all 35 slots — one, `wr_write_file`, went back to the bare-call shape in a single repeat — and the
+    residue is a different defect: four of the six cases that never hit are `action_invisible`, meaning valid JSON
+    that names the right cluster and **omits the `action` field**, which is the scorer/protocol gap this
+    section already carries, not a formatting failure. **`action_invisible` is the largest loss bucket now** (42 → 56
+    on this arm, against 10 on the K=8 arm): the row count, not the prompt text, is what drives it.
+
+    **What stays open, and what got ruled out on the way.** The sub-question "why did this same cue cost ~1% at
+    `7296116` and 20.8% at `30465d7`" is still open, and one candidate died cheaply: the idea that the cluster era
+    stuffed inline JSON schemas into catalog rows and made a bare-call cue lethal. `tool_registry.py:559`,
+    `f"{self.description} input: {schema}"`, is byte-identical at all three refs, so the row formatter did not change
+    across the drift window. The actionable half is settled — on the tree we ship, the cue is the cause and removing it
+    is the fix.
+
+    **The flip.** `config.DEFAULTS["TOOL_ROUTING_MODE"]` is `"retrieval"` and `prompt_router.RETRIEVAL_K` is **8**: K
+    is not a preference, it is the only depth that fits §5.3's advertised-array gate (max 9,778 chars, 61/61 turns under
+    10,514, against K=12's 11,833 and 54/61). `prompt_router.ROUTING_MODE` already read `"retrieval"` as the function
+    default — the single value holding a live turn to the full catalog was the config entry. `agent._tool_routing_mode`
+    is **unchanged** and still fails open: empty, unknown, or a typo means the whole catalog, because pruning on a
+    mistake is how a turn loses a tool it has. Three legs that asserted the unpruned live path
+    (`test_prompt_router` ×2, `test_native_turn_wiring` ×1) now pin `mode="all"` explicitly instead of inheriting it —
+    same assertions, arm named in the test — and two legs cover the new contract: `test_tool_exposure` pins the shipped
+    mode and K, and `test_prompt_router::test_the_shipped_default_prunes_yet_keeps_the_core_floor` pins the floor
+    present, the catalog strictly smaller (23 rows → fewer), and the hatch line still in the prompt. **The full offline
+    sweep then found six more inherited arms**, one per cluster module (`desktop`, `documents`, `gmail`, `media`,
+    `input_control`, `telegram`): each `test_the_plan_prompt_carries_the_cluster_on_its_tool_line` asserts a *row shape*
+    on an unmatched `"hello"`, which is arm-independent, so each pins `mode="all"` rather than losing its assertion. The
+    group-mode legs in the same files needed nothing — group mode is never pruned. **Not measured, and
+    the honest gap this commit leaves: the combination that actually ships — retrieval *and* the reword together — has
+    never run.** Every number above holds exactly one of the two changes. Item 101's cold-ranker/repeat-order
+    confound in the K=8 arm is also still unresolved.
+
+103. **Shipping `retrieval` exposed a fail-open gap that was silent while `all` was the default: a ranker that faults
+    mid-query used to refuse the whole autonomous route.**
+
+    The offline sweep of all 139 test modules, run to catch legs that quietly inherited the old default, found
+    `test_autonomous_integration` red on 5 legs at the shipped mode and clean (36 OK) under `TOOL_ROUTING_MODE=all`.
+    That discriminator says the flip caused it, but this is not the stale-arm class: the failures were `Expected
+    'execute_tool' to have been called once. Called 0 times`, `llm.call_count == 0`, and the step log reading `AI:
+    Autonomous router failed closed: ValueError.` No assertion had become wrong — the router was genuinely dying.
+
+    **Mechanism.** `expose_tools` called the ranker outside any guard (`prompt_router.py:328`), so a query-time fault
+    escaped `build_dynamic_prompt` into `_set_turn_route`'s `except Exception`, whose documented job for a *fresh*
+    autonomous route is to fail closed with `allowed=None` — which `_run_autonomous_goal` turns into an error result
+    before the first LLM call. Tracing one leg with a spy around `_route_prompt` caught the fault as torch's: the
+    embedder's lazy `model.to(device)` hit `validated == false INTERNAL ASSERT FAILED at
+    torch/csrc/utils/tensor_numpy.cpp:554`. The same five goals routed fine in a bare `_route_prompt` probe (12–15
+    tools retrieved, no exception), so the assert needs the test module's prior state; it is an environment fragility,
+    and the finding is that production used to be unable to survive one. What was **not** isolated: a second leg
+    reported its route failure as `ValueError` rather than `RuntimeError`, and only the `RuntimeError` traceback was
+    captured, so the origin of that one is unrecorded. The guard below is deliberately type-agnostic instead of
+    matching the one fault that got a traceback.
+
+    **The asymmetry was the real defect.** Construction faults were already fail-open — `_tool_ranker` catches them,
+    returns None, and both docstrings say a missing index is "a reason to expose everything". Query-time faults were
+    not, and the two callers disagree about what a raising router means: `agent.py:1725` degrades a chat turn to
+    `TOOL_DESCRIPTIONS` (full catalog, turn proceeds), `agent.py:1624` refuses a `/task` outright. So the same embedder
+    flake cost a chat turn nothing and cost a task turn everything — the starved-turn failure mode the section has
+    been avoiding since the original revert.
+
+    **Fix, tests first.** `expose_tools` now treats a raising ranker as a missing one and returns the whole catalog;
+    `_tool_ranker`'s ranker drops its `_ROUTER_INDEXES` entry when it faults, so only one turn pays for the discovery
+    instead of every turn re-running a broken embedder. Both legs were red before the change for the stated reason
+    (escaped `RuntimeError` at `:328`; the cache entry surviving the fault) and green after: `test_tool_exposure` 53
+    OK, `test_autonomous_integration` 36 OK **at the shipped default** — the fix is in the router, not in the tests,
+    and no leg there was edited. Side effect worth knowing: retrieval makes a routed test module import torch, so that
+    module went 2.0s → 23s. Re-running the module with the fix in place, the only router output left is the two handled
+    lines (`[router] tool index failed: RuntimeError`, `[router] tool rank failed: RuntimeError`) and **zero** `[router]
+    skipped` or `failed closed` — the faults still happen, they just no longer cost the turn.
+
+    **Sharp edge left, deliberately.** `_route_prompt` ends with `next(tool for tool in tools if tool.name ==
+    "load_skill")` (`agent.py:1453`), which raises `StopIteration` — not `None`, not a fallback — if `load_skill` ever
+    leaves the catalog, and a fresh autonomous route would fail closed on it exactly as the ranker did. Not changed:
+    `load_skill` is unconditional in today's catalog, no test asks for the degenerate case, and hardening it here would
+    be speculation about a catalog shape nobody has proposed.
+
+104. **The 139-module sweep after the flip produced four reds and three phantom reds, and the phantoms are the more
+    important finding about the harness.**
+
+    Run against the flipped tree, `scratch/flip-default-sweep-20261209-123015.txt`: 139 modules, `# done` at
+    13:14:18, seven lines that are not `rc=0`. Three of them (`test_execute_python` rc=124, `test_python_sandbox` rc=124,
+    `test_verification_adapter` rc=124) are **cap artifacts, not results** — the driver wrapped every module in
+    `timeout 300`, while `docs/reports/step10-sweep-7296116.json` records those same three modules taking **876s,
+    1539s and 539s** and passing. A capped module has no verdict, and the sweep's own summary cannot tell a killed
+    module from a clean one unless the `rc=124` lines are carried forward explicitly. Re-run uncapped at the flipped
+    tree (`scratch/flip-slow-3-20261209-131935.txt`), all three pass: `test_execute_python` 18 tests / 655s,
+    `test_python_sandbox` 100 / 1088s, `test_verification_adapter` 37 / 425s — each *faster* than the baseline duration
+    the report records, so the flip neither broke nor slowed them and the 300s cap was the only thing that made them
+    look red. The driver's cap must be raised before `scratch/flip_sweep.sh` is trusted for those three names.
+
+    `test_autonomous_integration` (5 legs) was item 103's ranker fault, and `test_desktop_cluster` /
+    `test_documents_cluster` (one leg each) were inherited arms of the same class as the three in item 102 — each
+    `test_the_plan_prompt_carries_the_cluster_on_its_tool_line` reads row *shape* off an unmatched `"hello"`, which is
+    arm-independent, so each now pins `mode="all"`. The same leg exists in the gmail, media, input_control and telegram
+    cluster files and was pinned there too. Group-mode legs in the same files needed nothing: group mode is never
+    pruned, so those assertions were already arm-independent in fact as well as in shape.
+
+    **Which makes this sweep not-a-clean-tree measurement, and that has to be recorded rather than glossed.** The six
+    pins were written at 12:36:12–12:39:27 while the sweep was still running (it started 12:30:15 and finished
+    13:14:18), so any module it reached after that window was measured against an edited tree. `test_desktop_cluster`
+    and `test_documents_cluster` ran *before* their pins — their log lines are the pre-fix reds. For the other four,
+    the sweep line cannot be attributed to a state at all: their `Ran N tests in X s` timings (gmail 76/0.53s,
+    telegram 74/1.78s) show no torch import, which means those two ran *with* the pin, while media (88/15.1s) and
+    input_control (147/19.2s) are ambiguous. The standing rule is that an edit in flight invalidates the sweep, so
+    none of the six is inherited from that log: each was re-run on its own afterwards, and all six pass
+    (`scratch/post-pin-<module>.txt`) at 99, 104, 76, 88, 147 and 74 tests.
+
+    `test_sticky_tools` was the fourth real red, and it is the one worth reading twice. Both failures were in
+    `FullToolsetTurnTests`, whose module docstring states the invariant "routing no longer carries a keyword-selected
+    subset between turns, so every turn exposes the same catalog" — a sentence that was only true because the shipped
+    default was `all`. The two legs now pin `mode="all"` and keep every assertion. The honest part is what retrieval
+    actually changes: after a screenshot turn, a one-word follow-up no longer re-advertises `screen`
+    (`'screen' not found in {…15 rows…}`), because cross-turn stickiness was already removed deliberately and each turn
+    now re-prunes. `test_the_shipped_default_prunes_a_bare_follow_up_and_keeps_the_hatch` pins that new contract — the
+    follow-up's allowlist is strictly smaller than the catalog and `TOOL_PROTOCOL`'s `request_tool` hatch is still in the
+    prompt — and it was proven to have teeth by forcing the arm back to `all` and watching `26 not less than 26`. The
+    sweep's own line predates the retarget (`Ran 3 tests`, 2 failures); the module is 4 OK after it.
+
+    **Suite cost of shipping retrieval**, since it is a change every future sweep pays: a module that routes for real now
+    imports torch. `test_sticky_tools` went 1.6s → 11.5s, `test_prompt_router` 19.6s, `test_native_turn_wiring` 16.5s,
+    `test_autonomous_integration` 2.0s → 23s. `tests/test_tool_exposure.py`'s `RoutedPathTests` avoids it by injecting
+    the ranker, which is the pattern for any new routing test that does not need the embedder's opinion.
+
 ## 15. Where this step's evidence lives
 
 Nothing needed to reproduce a number by hand: `scratch/baseline_4a7fa32.txt` +
@@ -6777,6 +6936,18 @@ reproduce from `evals_suites/selection_v2.json` plus `TOOL_ROUTING_MODE=retrieva
 scratch/splice_rate.py` (gitignored; read-only, no model call, imports `agent` once for the embedder). What is *not*
 available on purpose: the imitated reply text. `raw_detail` in the run store holds it, and the standing rule keeps
 those files open for scored fields and case ids only.
+
+**Phase 2 step 6, the default flip (§14 items 102–104) — where its evidence lives.** The durable record is the code and
+the tests, not a log: the shipped default is `config.DEFAULTS["TOOL_ROUTING_MODE"]` plus
+`prompt_router.ROUTING_MODE`/`RETRIEVAL_K`, and each retargeted leg names its own arm in the test, so the arm a
+module pins travels with the module. The two measurement arms for the flip are the eval store's per-repeat rows at the
+same commit (`30465d7`, `all`/k=12 versus `retrieval`/k=8) and the reword arm's rows at `60f883e`; each row carries
+`"routing"`, which is what proves the arm ran rather than the default. The 1% baseline the reword was judged against is
+item 101's published `format_miss_rate`, not a number in this file. What is *not* durable:
+`scratch/flip-default-sweep-20261209-123015.txt` (gitignored; 139 one-module subprocesses, rerunnable with
+`scratch/flip_sweep.sh` — but raise its `timeout 300` first, see item 104) and
+`scratch/flip-slow-<module>.txt` for the three uncapped re-runs. The `mode="all"` escape hatch that makes every
+inherited-arm test re-verifiable is a one-line env var, so no probe script is needed to re-check any of them.
 
 ## 16. Appendix F — the standalone roster
 

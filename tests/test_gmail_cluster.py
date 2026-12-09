@@ -663,8 +663,13 @@ class GmailPromptTests(unittest.TestCase):
             self.assertNotIn(old, names, old)
 
     def test_the_plan_prompt_carries_the_cluster_on_its_tool_line(self):
+        # Row shape is arm-independent, so the arm is named rather than inherited:
+        # an unmatched "hello" prunes `gmail` for real now that retrieval ships
+        # (§5.2 step 6).
         with mock.patch.object(agent.memory, "get_user_model_block",
-                               return_value=""):
+                               return_value=""), \
+                mock.patch.object(agent, "_tool_routing_mode",
+                                  return_value="all"):
             prompt = agent._build_plan_prompt("hello", "")
         lines = [l for l in prompt.splitlines() if l.startswith("- ")]
         named = {l[2:].split(":", 1)[0] for l in lines}

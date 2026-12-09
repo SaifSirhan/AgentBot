@@ -84,6 +84,50 @@ class ExposeAllTests(unittest.TestCase):
         exposed = prompt_router.expose_tools("turn the volume up", CATALOG)
         self.assertEqual(sorted(exposed), sorted(NAMES))
 
+    def test_a_ranker_that_raises_means_no_pruning_too(self):
+        # The embedder can fault at query time rather than at build time (a
+        # device or lazy-import assert inside torch). Letting that escape turns
+        # the whole route into a failure, which for a /task means the goal is
+        # refused outright. A broken ranker is the same emergency as a missing
+        # one, so it must reach the same place: the whole catalog.
+        def broken(query, k):
+            raise RuntimeError("torch internal assert")
+
+        exposed = prompt_router.expose_tools("turn the volume up", CATALOG,
+                                             mode="retrieval", ranker=broken)
+        self.assertEqual(sorted(exposed), sorted(NAMES))
+
+
+class RankerFaultTests(unittest.TestCase):
+    """What a query-time embedder fault leaves behind in the index cache."""
+
+    def setUp(self):
+        # A private digest, so the poisoned entry cannot stand in for the real
+        # catalog's index; clearing the whole map would make later tests reload
+        # the embedder.
+        self.digest = f"probe-{id(self)}"
+        self.addCleanup(agent._ROUTER_INDEXES.pop, self.digest, None)
+
+    def test_a_query_time_fault_drops_the_cached_index_for_later_turns(self):
+        import tool_embeddings
+
+        class Broken:
+            def top_k(self, query, k=12):
+                raise RuntimeError("torch internal assert")
+
+        agent._ROUTER_INDEXES[self.digest] = Broken()
+        with mock.patch.object(tool_embeddings, "catalog_hash",
+                               return_value=self.digest), \
+                mock.patch.object(agent, "_tool_routing_mode",
+                                  return_value="retrieval"):
+            ranker = agent._tool_ranker(CATALOG)
+            with self.assertRaises(RuntimeError):
+                ranker("turn the volume up", 8)
+            # ExposeAllTests covers this turn's fallback; this leg covers the
+            # next one. A poisoned index that stays cached means every turn
+            # pays a broken embedder to be told the same answer.
+            self.assertIsNone(agent._tool_ranker(CATALOG))
+
 
 class ExposureTests(unittest.TestCase):
     def test_floor_rows_are_always_exposed(self):
@@ -402,11 +446,27 @@ class RoutedPathTests(unittest.TestCase):
 class AgentRoutingConfigTests(unittest.TestCase):
     """The config seam that decides whether retrieval runs at all."""
 
-    def test_retrieval_is_off_until_the_sweep_sets_it(self):
+    def test_the_sweep_result_ships_retrieval_at_k_8(self):
         import agent
-        # §5.1: "The sweep result, not a guess, still sets the default." Wiring
-        # the mechanism must not silently change a live turn.
-        self.assertEqual(agent._tool_routing_mode(), "all")
+        # §5.2 step 6. The same-commit A/B at 30465d7 put K=8 ahead of `all`
+        # on selection (0.7041 vs 0.4717) and formatting (23/168 vs 35/168), and
+        # the §5.3 payload gate only fits at K=8. Reverting this leg needs sweep
+        # numbers, not a hunch; `all` stays reachable as a config value.
+        self.assertEqual(agent._tool_routing_mode(), "retrieval")
+        self.assertEqual(prompt_router.RETRIEVAL_K, 8)
+
+    def test_an_unrecognised_mode_fails_open_to_the_whole_catalog(self):
+        import agent
+        # Pruning is a budget win, not a correctness guarantee: a typo must not
+        # quietly starve a turn of a tool. Only the literal value selects it.
+        original = agent._cfg.get
+        try:
+            agent._cfg.get = lambda key, default="": {
+                "TOOL_ROUTING_MODE": "retrivel",
+            }.get(key, default)
+            self.assertEqual(agent._tool_routing_mode(), "all")
+        finally:
+            agent._cfg.get = original
 
     def test_an_unparseable_k_falls_back_to_the_default(self):
         import agent

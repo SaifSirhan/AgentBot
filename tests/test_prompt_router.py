@@ -450,7 +450,11 @@ class AgentRoutingTests(unittest.TestCase):
                 ["stremio"])
 
     def test_unmatched_request_keeps_core_os_and_python_tools(self):
-        prompt = self.agent._build_plan_prompt("tell me a joke", "")
+        # The `all` arm's contract: with nothing pruned, an unmatched request
+        # still sees the OS rows. Pinned because the shipped default now prunes.
+        with mock.patch.object(self.agent, "_tool_routing_mode",
+                               return_value="all"):
+            prompt = self.agent._build_plan_prompt("tell me a joke", "")
         self.assertIn("- files:", prompt)
         for name in ("open_app", "input_control", "execute_python", "load_skill"):
             self.assertIn(name, prompt)
@@ -464,6 +468,32 @@ class AgentRoutingTests(unittest.TestCase):
         self.assertIn(pr.RULES["os"], prompt)
         self.assertIn(pr.RULES["python"], prompt)
         self.assertNotIn("No relevant tools are exposed.", prompt)
+
+    def test_the_shipped_default_prunes_yet_keeps_the_core_floor(self):
+        """What a live turn sees now that retrieval ships (§5.2 step 6).
+
+        Which rows retrieval drops is the embedder's business, so this names the
+        guarantee instead: the floor is always there, the catalog is not, and the
+        request_tool hatch is still in the prompt to recover what was pruned.
+        """
+        def rows(prompt):
+            names = {line[2:].split(":")[0].split("[")[0]
+                     for line in prompt.split("\n") if line.startswith("- ")}
+            return names & set(self.agent.VALID_TOOLS)
+
+        self.agent._clear_turn_route()
+        self.addCleanup(self.agent._clear_turn_route)
+        with mock.patch.object(self.agent, "_tool_routing_mode",
+                               return_value="all"):
+            wide = rows(self.agent._build_plan_prompt("tell me a joke", ""))
+        narrow = rows(self.agent._build_plan_prompt("tell me a joke", ""))
+        for name in ("memory", "files", "web", "execute_python",
+                     "capability_health"):
+            self.assertIn(name, narrow, name)
+        self.assertLess(len(narrow), len(wide),
+                        f"shipped default exposes {sorted(narrow)} of {len(wide)}")
+        self.assertIn(self.agent.TOOL_PROTOCOL,
+                      self.agent._build_plan_prompt("tell me a joke", ""))
 
     def test_docker_and_terminal_requests_keep_core_tools(self):
         for request in ("start a Docker server", "type in the terminal"):
@@ -496,10 +526,14 @@ class AgentRoutingTests(unittest.TestCase):
         self.assertIn("info[weather]", prompt)
 
     def test_turn_allowlist_exposes_every_catalog_tool(self):
+        # `all` mode's allowlist, pinned explicitly: the shipped default prunes
+        # since §5.2 step 6, and the retrieval side is covered in test_tool_exposure.
         self.agent._set_copilot_runtime(approval_handler=mock.Mock())
         self.addCleanup(self.agent._clear_copilot_runtime)
-        self.agent._set_turn_route("watch a movie")
-        allowed = self.agent._ROUTED.allowed
+        with mock.patch.object(self.agent, "_tool_routing_mode",
+                               return_value="all"):
+            self.agent._set_turn_route("watch a movie")
+            allowed = self.agent._ROUTED.allowed
         self.assertEqual(allowed,
                          set(self.agent.VALID_TOOLS) - pc.SECURITY_TOOLS
                          - set(tool_registry.ALIASES))

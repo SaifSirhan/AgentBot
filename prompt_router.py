@@ -260,7 +260,10 @@ CORE_FLOOR = ("chat", "done", "memory", "files", "web", "execute_python",
 # "all" is the pre-Phase-2 behaviour, kept reachable so a bad retrieval day is a
 # config flip rather than a revert, and so §3.2 can A/B against it.
 ROUTING_MODE = "retrieval"
-RETRIEVAL_K = 12
+# K=8 is the only depth that fits §5.3's advertised-array gate on all 61 eval
+# turns (max 9,778 chars; K=12 busts it in 7 of 61) and the depth the same-commit
+# A/B measured, so it is the built-in rather than a value every caller repeats.
+RETRIEVAL_K = 8
 MAX_EXPOSED_ROWS = 20
 
 
@@ -296,8 +299,9 @@ def expose_tools(user_request: str, tools: Sequence[Tool], *,
     retrieval. A ranker can only choose among the tools it was handed, so a stale
     index entry or an invented name cannot create a row.
 
-    Without a ranker this returns the whole catalog: a missing embedder must not
-    silently turn into the starved-turn failure that broke the first attempt.
+    Without a ranker, or with one that raises, this returns the whole catalog: a
+    missing or broken embedder must not silently turn into the starved-turn
+    failure that broke the first attempt.
     """
     names = [tool.name for tool in tools]
     if mode == "all" or ranker is None:
@@ -322,7 +326,15 @@ def expose_tools(user_request: str, tools: Sequence[Tool], *,
         # Truncated here rather than trusted from the ranker: K is the sweep
         # variable the gates are read against, and a ranker that ignores it must
         # not quietly widen exposure past the ceiling.
-        for name in list(ranker(user_request, k))[:k]:
+        try:
+            ranked = list(ranker(user_request, k))
+        except Exception:
+            # A ranker that faults mid-call is the same emergency as one that
+            # was never built. Letting it escape makes the caller treat routing
+            # as failed, which for an autonomous goal means refusing the task
+            # outright instead of exposing the catalog it would have shipped.
+            return list(names)
+        for name in ranked[:k]:
             add(name)
     return ordered[:max_rows]
 

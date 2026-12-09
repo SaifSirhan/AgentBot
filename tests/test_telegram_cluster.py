@@ -737,8 +737,13 @@ class TelegramPromptTests(unittest.TestCase):
         # The assembled prompt, not just the constant: prose already mentions
         # Telegram, so the claim has to be about the advertised tool lines. One
         # line per tool, in the form `- name: [class, N actions, T s] text`.
+        # Row shape is arm-independent, so the arm is named rather than inherited:
+        # an unmatched "hello" prunes `telegram` for real now that retrieval
+        # ships (§5.2 step 6).
         with mock.patch.object(
-                agent.memory, "get_user_model_block", return_value=""):
+                agent.memory, "get_user_model_block", return_value=""), \
+                mock.patch.object(agent, "_tool_routing_mode",
+                                  return_value="all"):
             prompt = agent._build_plan_prompt("hello", "")
         lines = [l for l in prompt.splitlines() if l.startswith("- ")]
         named = {l[2:].split(":", 1)[0] for l in lines}

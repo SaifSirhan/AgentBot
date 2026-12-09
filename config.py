@@ -26,9 +26,11 @@ DEFAULTS = {
     "PYTHON_SANDBOX_ROOTS": "",
     # Per-turn tool exposure (capability roadmap Phase 2). "all" advertises the
     # whole catalog; "retrieval" keeps the core floor, anything the request names
-    # outright, and TOOL_ROUTING_K vector matches. Left on "all" until the K sweep
-    # shows pruning costs no accuracy -- empty or unknown values mean "all".
-    "TOOL_ROUTING_MODE": "all",
+    # outright, and TOOL_ROUTING_K vector matches. "retrieval" ships because the
+    # same-commit A/B at 30465d7 beat "all" on both selection and formatting, and
+    # only K=8 fits the §5.3 advertised-array gate. An unrecognised value fails
+    # open to "all" so a typo cannot starve a turn of a tool.
+    "TOOL_ROUTING_MODE": "retrieval",
     # Rows retrieval may pull in. Empty uses prompt_router.RETRIEVAL_K.
     "TOOL_ROUTING_K": "",
     # One client: deepseek-flash serves text, vision and search/fetch.

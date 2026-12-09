@@ -712,9 +712,16 @@ class DesktopPromptTests(unittest.TestCase):
                 self.assertNotIn(old, agent._PROMPT_TOOL_NAMES)
 
     def test_the_plan_prompt_carries_the_cluster_on_its_tool_line(self):
+        # Row *shape* is what this leg pins, and shape is arm-independent, so the
+        # arm is named rather than inherited: "hello" prunes `desktop` for real
+        # now that retrieval ships (§5.2 step 6). No leg here asserts that a
+        # desktop-shaped request *retrieves* the row -- that coverage is the eval
+        # suite's `expected_exposed`, not this file's.
         with mock.patch.object(agent.memory, "get_user_model_block",
                                return_value=""), \
-                mock.patch.object(agent, "get_mood_directive", return_value=""):
+                mock.patch.object(agent, "get_mood_directive", return_value=""), \
+                mock.patch.object(agent, "_tool_routing_mode",
+                                  return_value="all"):
             prompt = agent._build_plan_prompt("hello", "")
         lines = [l for l in prompt.splitlines() if l.startswith("- ")]
         named = {l[2:].split(":", 1)[0] for l in lines}

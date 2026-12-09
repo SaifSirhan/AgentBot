@@ -1103,9 +1103,14 @@ class InputControlRoutingTests(unittest.TestCase):
                 self.assertNotIn(old, agent._PROMPT_TOOL_NAMES)
 
     def test_the_plan_prompt_carries_the_cluster_on_its_tool_line(self):
+        # Row shape is arm-independent, so the arm is named rather than inherited:
+        # an unmatched "hello" prunes `input_control` for real now that retrieval
+        # ships (§5.2 step 6).
         with mock.patch.object(agent.memory, "get_user_model_block",
                                return_value=""), \
-                mock.patch.object(agent, "get_mood_directive", return_value=""):
+                mock.patch.object(agent, "get_mood_directive", return_value=""), \
+                mock.patch.object(agent, "_tool_routing_mode",
+                                  return_value="all"):
             prompt = agent._build_plan_prompt("hello", "")
         named = {l[2:].split(":", 1)[0] for l in _plan_lines(prompt)}
         # The first word of each plan line, so `- click_coordinates (any action)`
