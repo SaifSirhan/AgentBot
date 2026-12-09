@@ -711,5 +711,44 @@ class OracleCeilingTests(unittest.TestCase):
         self.assertEqual("hit", outcome)
 
 
+class UnformattedLabelTests(unittest.TestCase):
+    """What a `format_miss` row in the store actually asserts (spec §14 item 101).
+
+    The K=8 arm scored 30 of 168 tool cases `unformatted` against the `all` arm's
+    2. Reading that number needs the label's exact boundary, because the label is
+    the only place the suite separates "wrote a call in the wrong syntax" from
+    "answered in prose": `_outcome` reaches it only through `actual[0] in
+    NO_TOOL_ACTIONS`, so the parsed action was a chat fallback while the raw reply
+    was call-shaped end to end.
+    """
+
+    CASE = {"expected_tool": "weather"}
+
+    def outcome(self, raw, tool_names=("weather", "load_skill")):
+        return evals._outcome(self.CASE, ("chat", None), raw, False, False,
+                              set(tool_names))
+
+    def test_a_bare_call_reply_whose_name_is_known_scores_unformatted(self):
+        self.assertEqual("unformatted", self.outcome('weather("Kathmandu")'))
+
+    def test_the_call_the_prompt_demonstrates_scores_unformatted_too(self):
+        # `agent.py:1309`'s protocol line is literally
+        # 'Call load_skill("local:core_tools") ...'. If a model copies that shape,
+        # the case lands here with `actual_tool` = chat, which is the signature the
+        # 28-of-30 'chat' counter in the K=8 run showed.
+        self.assertEqual("unformatted",
+                         self.outcome('load_skill("local:core_tools")'))
+
+    def test_a_prose_reply_that_names_a_tool_is_not_unformatted(self):
+        # Only the whole reply counts, so this stays a refusal rather than being
+        # swept into the format bucket and inflating the regression.
+        self.assertEqual("refusal",
+                         self.outcome("I can't call weather(\"Kathmandu\") here."))
+
+    def test_an_unrelated_leading_word_is_not_a_call(self):
+        self.assertEqual("wrong_tool",
+                         self.outcome('notify("Kathmandu") is what I wanted'))
+
+
 if __name__ == "__main__":
     unittest.main()

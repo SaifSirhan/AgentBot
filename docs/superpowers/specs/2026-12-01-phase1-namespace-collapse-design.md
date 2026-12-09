@@ -5968,7 +5968,10 @@ requesting a ruling — that came from a phrase grep and was wrong; roughly seve
     exactly matching the offline prediction, so retrieval may be switched on; but the claim carried forward is **"does
     not measurably degrade selection"**, never "improves selection by 16 points", and the regression that the data
     actually shows is **format compliance**: unparseable replies went from 2 of 168 to 30 of 168, a 15× rise that a
-    pruning catalog plausibly causes by hiding the row whose description was the model's formatting cue. That is the
+    pruning catalog plausibly causes by hiding the row whose description was the model's formatting cue. **That last
+    clause was a guess written before the mechanism was read, and item 101 disconfirms it: the splice it points at
+    fires on 66% of retrieval turns and predicts the misses at 70%, which is no enrichment, and the two arms were run
+    on commits 11 apart. The rise is real and unattributed.** That is the
     open risk to watch, and it is invisible in every headline this suite prints. Standing rule added to §4.3's reading
     list: **quote `pass_rate` for comparisons, and quote `scored_cases` alongside any accuracy.**
 
@@ -6002,6 +6005,72 @@ requesting a ruling — that came from a phrase grep and was wrong; roughly seve
     Verification: `tests.test_prompt_router` 37 OK, then a targeted sweep of all 32 modules that import
     `prompt_router` or route a turn — `scratch/step5-targeted-sweep-20261209-112227.txt`, one subprocess each,
     **1,691 tests, rc=0, 0 failures, 0 errors** — run with the step-5 edit in the tree and no other mutation.
+
+101. **The K=8 `format_miss` rise is real but not attributable to retrieval, and the mechanism item 99 guessed is
+    disconfirmed by its own numbers — investigated 2026-12-09, zero new spend.** Item 99 closed with "a pruning
+    catalog plausibly causes it by hiding the row whose description was the model's formatting cue". That sentence was
+    a hypothesis written before anyone looked; here is what looking found.
+
+    **What the label means.** `_outcome` (`evals.py:236`) reaches `unformatted` only through
+    `actual[0] in NO_TOOL_ACTIONS` (`:245`, `NO_TOOL_ACTIONS = (None, "chat", "done")` at `:196`) *and*
+    `_looks_like_a_call(raw, tool_names)` (`:246`), which requires the **whole** stripped reply to match
+    `\A([a-z][a-z0-9_]*)\s*\(.*\)\Z` (`:202`) with the leading name in `tool_names` — and `tool_names` is
+    `set(agent.VALID_TOOLS)` (`:383`), the full valid set, not the turn's exposed rows. So a `format_miss` row is: the
+    model emitted a bare `name("arg")` as the entire reply, and the JSON parser fell that back to `chat`. That is why
+    the K=8 run's 30 cases carry `actual_tool='chat'` 28 times with `actual_action=None` — the fallback, not a choice.
+    Pinned by four zero-spend legs in `tests/test_eval_suite.py::UnformattedLabelTests`, including the exact string the
+    shipped prompt demonstrates. All four were green on the existing code; they define the quantity, they do not test a
+    change. Reading the *actual imitated string* out of the store is blocked by the standing rule that eval run files
+    are opened for scored fields and case ids only — `raw_detail` (`RAW_DETAIL_CHARS = 200`) was not read.
+
+    **The retrieval-only structural difference, found and fixed.** `agent._route_prompt` force-adds `load_skill` after
+    routing (`agent.py:1433-1436`) because the row is protocol-adjacent and deliberately not in
+    `prompt_router.CORE_FLOOR` (`:257`) and its keywords ("skill", "manual", "instructions", "format", "tool") rarely
+    fire. It appended `"\n\n- load_skill: …"`, so the forced row landed **outside** the `Available tools:` list as a
+    one-row block with a blank line above it, directly under the protocol text. Under `mode="all"` the branch never
+    runs — `expose_tools` returns the whole catalog and the sorted list already contains the row. It did not run on the
+    paid anchor arm either, for the same reason: at `7296116` `build_dynamic_prompt` set `selected = list(available_tools)`
+    straight through (`git show 7296116:prompt_router.py`), so every handed-in row including `load_skill` was already
+    listed. Measured on the 61
+    fixture requests with the real embedder, no model call (`scratch/splice_rate.py`): the splice fires on **40 of 61
+    K=8 turns (65.6%)** and **0 of 61** `all` turns; rows 9 / 13 / 16 min/median/max. No fixture case expects
+    `load_skill`, so pruning it costs nothing in score — the defect is prompt *shape* only. Fixed to append with a
+    single newline so the row joins its list; pinned by
+    `tests/test_tool_exposure.py::FormattingCueTests.test_a_forced_row_joins_the_catalog_rather_than_starting_a_second_one`,
+    which was red first with `[] != [14]` at the exact splice site, plus a control leg proving the `all` catalog was
+    already contiguous.
+
+    **Why that fix is not the explanation.** Cross-tabbing the splice set against the unformatted case ids from the
+    three K=8 repeats (`6c639433` / `9302e01b` / `68ae6e30`, case ids only): 20 distinct ids, **14 of them spliced**.
+    Against a 66% base rate, 70% is no enrichment — being spliced predicts nothing beyond being on the retrieval arm.
+    The hypothesis is disconfirmed as an *explanation*; the defect it pointed at was still worth fixing.
+
+    **The real problem with the comparison: the two arms are not the same tree.** The anchor is
+    `2026-12-08T21-30-36_d3fc7826` at `7296116`; the K=8 run is at `7ceabb0`. That is **11 commits** apart, and
+    `7296116` predates Phase 2 steps 1–4 entirely: `TOOL_ROUTING_MODE` did not exist there, and its router exposed
+    23 rows on 59 of 61 cases and 25 on the rest (§5.3's own starting-point measurement). So the anchor arm is not
+    "`all` mode on this branch" — it is a *different router*, pruning by intent only, at a different commit. Diffing the
+    prompt surface between the two commits (`git diff 7296116..7ceabb0 -- agent.py prompt_router.py`) shows the
+    constants themselves untouched (`TOOL_PROTOCOL`, `JSON_TOOL_CALL_INSTRUCTION`, `NATIVE_TOOL_CALL_INSTRUCTION`,
+    `CORE_RULES`, the `instructions` f-string) and `registry_descriptions` already present at `7296116`, so no text
+    change explains it either — which leaves the 2 → 30 count difference unable to be pinned on K at all. It is a real
+    count rise (not sampling noise on 168 slots), and it is **unattributed**.
+
+    **The shared hazard that no arm can escape.** `agent.py:1308` `TOOL_PROTOCOL` opens with
+    `Call load_skill("local:core_tools") for unknown tool input formats.` — the only call-shaped token in a text-mode
+    prompt whose JSON instruction says "Never write `tool("arg")` or XML", and it sits at the *end* of the instruction
+    block, nearest the response point. It is on both arms, so it cannot alone cause an arm difference, but it is the
+    only thing in the shipped prompt whose shape matches the 30 observed replies. Rewording it is a live-turn-path text
+    change and is the user's call, not a test fix, so the leg is checked in as
+    `FormattingCueTests.test_a_prompt_that_forbids_call_syntax_does_not_demonstrate_it` marked
+    `@unittest.expectedFailure`: it fails today by design, and turning it into an unexpected success is the reminder to
+    update this item. Module result: `tests.test_tool_exposure` 50 tests, `OK (expected failures=1)`.
+
+    **What attribution would cost.** One clean experiment, not two sweeps: the **same commit** (current HEAD), two arms
+    `TOOL_ROUTING_MODE=all` and `=retrieval TOOL_ROUTING_K=8`, `--repeats=3` each ≈ 2 × 183 paid calls. If the reword
+    is taken, it rides the retrieval arm of that run as the treatment. Until then the default stays `all`, and the
+    standing claim about K=8 remains item 99's: *does not measurably degrade selection*, with format compliance
+    **unexplained**, not **caused by pruning**.
 
 ## 15. Where this step's evidence lives
 
@@ -6696,6 +6765,18 @@ removed guard is its own diff, and the two retargeted tests in `tests/test_promp
 their names, so no probe script is needed to reconstruct what step 5 asserted. What is *not* durable:
 `scratch/step5-targeted-sweep-20261209-112227.txt` (gitignored; 32 router-touching modules, 1,691 tests, all rc=0) —
 rerunnable with `python -m unittest tests.<module>` one module at a time for the 32 names it lists.
+
+**Phase 2 step 5's format-miss investigation (§14 item 101) — where its evidence lives.** The durable record is three
+test classes and one git command, no scratch needed:
+`tests/test_tool_exposure.py::FormattingCueTests` (the retrieval-only splice, red-first at the splice site, plus the
+`all`-mode control leg and the expected-failure leg that pins the forbidden-syntax example),
+`tests/test_eval_suite.py::UnformattedLabelTests` (the four zero-spend legs that define what a `format_miss` row
+asserts), and `git log --oneline 7296116..7ceabb0` / `git diff 7296116..7ceabb0 -- agent.py prompt_router.py` for the
+11-commits-apart confound and the unchanged prompt constants. The 65.6% / 0% splice rate and the 14-of-20 cross-tab
+reproduce from `evals_suites/selection_v2.json` plus `TOOL_ROUTING_MODE=retrieval TOOL_ROUTING_K=8
+scratch/splice_rate.py` (gitignored; read-only, no model call, imports `agent` once for the embedder). What is *not*
+available on purpose: the imitated reply text. `raw_detail` in the run store holds it, and the standing rule keeps
+those files open for scored fields and case ids only.
 
 ## 16. Appendix F — the standalone roster
 

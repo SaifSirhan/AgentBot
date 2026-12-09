@@ -1433,7 +1433,12 @@ def _route_prompt(user_request):
     load_skill = next(tool for tool in tools if tool.name == "load_skill")
     if load_skill not in selected:
         selected.append(load_skill)
-        prompt += "\n\n- load_skill: " + load_skill.description
+        # One newline, not a blank line. The row belongs to the catalog above, and
+        # a one-row block after it reads as a separate list -- the only structural
+        # asymmetry between the `all` and K=8 arms of the sweep that scored 2 -> 30
+        # unparseable replies (spec §14 item 101).
+        prompt += ("\n" if prompt.split("\n")[-1].startswith("- ")
+                   else "\n\n") + f"- load_skill: {load_skill.description}"
     return prompt, tuple(selected)
 
 

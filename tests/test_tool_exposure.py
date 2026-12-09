@@ -523,5 +523,85 @@ class TurnRouteLogTests(unittest.TestCase):
         self.assertIs(trace["grant_needed"], True)
 
 
+class FormattingCueTests(unittest.TestCase):
+    """Spec §14 item 101: the one regression the K=8 sweep showed.
+
+    `format_miss_rate` went 0.0119 -> 0.1786 between the `all` arm and the K=8
+    arm (2 of 168 tool cases -> 30 of 168), and no headline metric of the suite
+    prints that. `evals._outcome` labels a case `unformatted` only when the
+    *whole* reply matches `^name(arg)$` for a known tool and the parsed action
+    fell back to chat — so on 28 of those 30 cases the model wrote a bare call
+    instead of the JSON object it was told to write. These tests score prompt
+    *shape*, not model behaviour, because the shape is what differs between the
+    two arms and it costs nothing to check.
+    """
+
+    def _mode(self, mode, k="8", ranked=None):
+        agent._clear_turn_route()
+        self.addCleanup(agent._clear_turn_route)
+        original_get = agent._cfg.get
+        agent._cfg.get = lambda key, default="": {
+            "TOOL_ROUTING_MODE": mode, "TOOL_ROUTING_K": k,
+        }.get(key, default)
+        self.addCleanup(setattr, agent._cfg, "get", original_get)
+        if ranked is not None:
+            original_ranker = agent._tool_ranker
+            agent._tool_ranker = lambda tools, mode=None: (
+                lambda text, k: list(ranked))
+            self.addCleanup(setattr, agent, "_tool_ranker", original_ranker)
+
+    @staticmethod
+    def _row_gaps(prompt):
+        """Blank lines sitting between two `- name:` rows of the catalog."""
+        lines = prompt.split("\n")
+        rows = [i for i, line in enumerate(lines) if line.startswith("- ")]
+        if len(rows) < 2:
+            return []
+        return [i for i in range(rows[0], rows[-1] + 1)
+                if not lines[i].startswith("- ")]
+
+    def test_a_forced_row_joins_the_catalog_rather_than_starting_a_second_one(self):
+        # The splice is retrieval-only: under `all`, `load_skill` is already in
+        # the sorted catalog, so `agent.py:1434`'s branch never runs. When it does
+        # run it appends "\\n\\n- load_skill: ...", which leaves the forced row
+        # outside the list it belongs to — a one-row block, blank-lined, sitting
+        # directly above the protocol text. The row must join the list.
+        self._mode("retrieval", ranked=["media", "system", "info"])
+        prompt, selected = agent._route_prompt("play some music")
+        self.assertIn("load_skill", [tool.name for tool in selected])
+        self.assertEqual([], self._row_gaps(prompt),
+                         "the routed catalog is split by a blank line: "
+                         + repr(prompt[prompt.rindex("- ") - 40:]))
+
+    def test_the_all_catalog_is_one_contiguous_block(self):
+        # Control leg. If this one were red too, the split would be a pre-existing
+        # prompt bug rather than something the retrieval arm introduced, and the
+        # K=8 format-miss story would lose its only structural asymmetry.
+        self._mode("all")
+        prompt, _selected = agent._route_prompt("play some music")
+        self.assertEqual([], self._row_gaps(prompt))
+
+    @unittest.expectedFailure
+    def test_a_prompt_that_forbids_call_syntax_does_not_demonstrate_it(self):
+        # The shared hazard, and the reason this leg is expected-failure rather
+        # than a fix: `JSON_TOOL_CALL_INSTRUCTION` says "Never write tool(\"arg\")
+        # or XML", while `agent.py:1309`'s TOOL_PROTOCOL opens with
+        # 'Call load_skill("local:core_tools") for unknown tool input formats.'
+        # That is the only call-shaped token in the prompt and it sits at the end
+        # of the instruction block, which is exactly the form the 28 replies took.
+        # Rewording it changes what every live turn is told, so it is the user's
+        # call, not a test fix. When someone rewords it this leg turns into an
+        # unexpected success, which is the reminder to update §14 item 101.
+        self._mode("all")
+        with mock.patch.object(agent.memory, "get_user_model_block",
+                               return_value=""):
+            prompt = agent._build_plan_prompt("play some music", "")
+        self.assertIn(agent.JSON_TOOL_CALL_INSTRUCTION, prompt)
+        bare = re.findall(r'(?<![\w"\'-])\b(load_skill|request_tool|chat|done)'
+                          r'\s*\(\s*["\']', prompt)
+        self.assertEqual([], bare,
+                         f"prompt demonstrates the syntax it forbids: {bare}")
+
+
 if __name__ == "__main__":
     unittest.main()
