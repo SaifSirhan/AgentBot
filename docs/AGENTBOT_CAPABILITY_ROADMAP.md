@@ -337,23 +337,27 @@ Per turn, expose: **core floor ∪ retrieved top-K ∪ last-used-and-granted**, 
    that read it afterwards would record an empty route on every turn and still pass in isolation.
 5. Remove the `raise ValueError` on over-budget (`prompt_router.py:330`) **only after** retrieval is on; it becomes unreachable rather than dangerous. **LANDED 2026-12-09 (spec §14 item 100).** Two corrections to this line as written: the raise had drifted to `prompt_router.py:420-423`, and it was never reachable in the first place — the live budget is 7,600 est tokens against a ~3,703-token largest routed prompt in *both* modes, while `_route_prompt` appends its one forced row *after* routing, outside the check. Removing it turns "catalog grew" from a destroyed user turn into a bigger prompt; `token_count` still rides on the record. Verified by 37 `test_prompt_router` tests plus a 32-module / 1,691-test targeted sweep, all green.
 
-6. Flip the shipped default: `TOOL_ROUTING_MODE` → `retrieval`, `RETRIEVAL_K` → `8`. **Committed on
-   `line-e-tool-retrieval` as `929c5c3` on 2026-12-09 and NOT merged to `main`: the confirming paid arm the flip
+6. Flip the shipped default: `TOOL_ROUTING_MODE` → `retrieval`, `RETRIEVAL_K` → `8`. **LANDED on `main`
+   2026-12-09 — with `60f883e`'s `TOOL_PROTOCOL` reword reverted, so what merges is retrieval at K=8 on the
+   pre-reword prompt. The flip was committed on `line-e-tool-retrieval` as `929c5c3`; the confirming paid arm it
    promised — retrieval and the reword together on the shipped defaults — was spent after the commit, per the user's
-   decision 1, and it failed the pre-registered formatting gate at 34/168. `main` still runs `all`, and the branch
-   carries the unresolved question (spec §14 items 106–107).** Gated on the same-commit A/B at `30465d7` (K=8 beat
+   decision 1, and it failed the pre-registered formatting gate at 34/168 (spec §14 item 106). The user then chose the
+   arm the suite scored best over the combination they had funded: the pre-reword K=8 arm is 23/168, which is the exact
+   figure Gate B set as its bar, and the merge carries that number rather than the 34 (spec §14 items 107–108).** Gated on the same-commit A/B at `30465d7` (K=8 beat
    `all` on selection 0.7041 vs 0.4717 and formatting 23/168 vs 35/168, `errors` 0, `expected_exposed` 165/168 in both
-   arms) and on the `TOOL_PROTOCOL` reword at `60f883e`, both landed the same day, with `agent._tool_routing_mode`
+   arms) and on the `TOOL_PROTOCOL` reword at `60f883e`, both landed the same day — the reword since reverted, because
+   its 35 → 1 win was measured only against the unpruned catalog — with `agent._tool_routing_mode`
    left fail-open so an empty or unknown value still means the whole catalog. The full-tree
    sweep that followed the flip found a second hole in that same promise, now closed: a ranker that faults *at query
    time* rather than at build time escaped `expose_tools` and made `_set_turn_route` fail an autonomous route closed,
    so a `/task` was refused outright instead of degrading to the full catalog (spec §14 item 103). The flip is
    confirmed to reach a live turn rather than sit shadowed: `%APPDATA%\Kestrel\config.json` carries no
    `TOOL_ROUTING_*` key, so `config.DEFAULTS` is what `_tool_routing_mode()` reads — which is also why the failed gate
-   matters: the branch, not `main`, is where a live turn would start pruning a catalog and losing formatting cues with
-   it. **What the combined arm does settle: the reword's 35 → 1 formatting win is `all`-arm-only and does not transfer
-   to a pruned catalog, so the formatting hunt item 102 closed as unnecessary is open again, now as an exposure
-   question rather than a cue-text one (spec §14 item 107).**
+   mattered: a live turn would start pruning a catalog and losing formatting cues with it, and after the merge that
+   turn runs on `main`. **What the combined arm does settle: the reword's 35 → 1 formatting win is `all`-arm-only and
+   does not transfer to a pruned catalog, so the formatting hunt item 102 closed as unnecessary is open again, now as
+   an exposure question rather than a cue-text one — and the tree that merges carries the 23/168 number with that hunt
+   still open (spec §14 items 107–108).**
 
 ### 5.3 Gates
 
@@ -368,7 +372,9 @@ guess is disconfirmed — spec §14 item 101: the `load_skill` splice it points 
 and the splice itself was fixed anyway.** Open risk, tracked as spec §14 items 99 and 101, and the standing reading rule going forward is *quote `pass_rate`, quote `scored_cases` with any accuracy*. Also settled by the same probe: no re-anchoring spend is owed for the 0.5708 baseline, because spec §14 item 86's "fixture caps at 0.9286" was retracted — the cap was the old rehearsal oracle's own missing argument, and a complete oracle scores 56/56, so gates here are stated against 1.0 and the fixture is unchanged. **What this unblocks but does not do:** §5.2 step 5's `ValueError` removal, and flipping `TOOL_ROUTING_MODE`'s shipped default from `all` to `retrieval`. Both are behaviour changes to the live turn path with a format-compliance question still open, so neither rides a docs commit; they are the next two decisions, in that order. **Update 2026-12-09: step 5's `ValueError` is removed and verified
 (spec §14 item 100); the default flip is still withheld, and per the user's ruling an 18% JSON breakage is not
 shippable. The format-compliance question is now the only thing standing between this branch and
-`TOOL_ROUTING_MODE = "retrieval"` as the shipped default.** **Investigated the same day (spec §14 item 101): the
+`TOOL_ROUTING_MODE = "retrieval"` as the shipped default.** **Superseded four hours later by step 6 as merged: the
+flip landed on the 23/168 arm instead of waiting, so the 18% ruling governs the figure it was written against, not the
+number that shipped — 13.7% is accepted, not fixed (spec §14 item 108).** **Investigated the same day (spec §14 item 101): the
 pruning-cue explanation does not survive its own numbers, the retrieval-only splice it described is fixed anyway, and
 the 2 → 30 rise is **unattributed** because the two arms ran on commits 11 apart. Settling it takes one clean
 same-commit A/B (`all` vs K=8, 3 repeats each ≈ 2 × 183 paid calls), which needs the user's approval; the default
@@ -400,10 +406,12 @@ row count, not prompt text.** **Shipped:** `TOOL_ROUTING_MODE = "retrieval"`, `R
 `agent._tool_routing_mode` deliberately still fails open to the whole catalog on an empty or unknown value, so a typo
 cannot starve a turn. Three legs that asserted the unpruned live path now name `mode="all"` themselves instead of
 inheriting it, and `test_prompt_router::test_the_shipped_default_prunes_yet_keeps_the_core_floor` pins the new
-contract; it fails with `23 not less than 23` when the default is reverted, which is the check that it can fail. **Two
-things this does not claim: the combination that ships — retrieval *and* the reword — has never been on the wire
-together, since every number above holds exactly one of the two changes (one paid arm settles that); and item 101's
-cold-ranker/repeat-order confound is still open.**
+contract; it fails with `23 not less than 23` when the default is reverted, which is the check that it can fail.
+**After the revert (spec §14 item 108) the shipped tree is `30465d7`'s retrieval arm plus `929c5c3`'s defaults, so the
+combination that merges has a number: 23/168 unformatted, 0.7041 selection, `errors` 0. What the combined arm's 34/168
+settled is that the reword's cue win does not survive pruning. The one component still with no number attached is
+`929c5c3`'s fail-open wrapper — provably inert in the arm that measured it (zero `[router] tool rank failed` lines) and
+never on the wire in the configuration that merged. Item 101's cold-ranker/repeat-order confound stays open.**
 - A deliberately adversarial test: a request whose only correct tool is *not* retrieved must succeed via `request_tool`, and must **not** produce "I can't do that". This is the regression that broke the last attempt; test it explicitly. **Written 2026-12-09 as `tests/test_request_tool.py::NativeRecoveryTests` (5 tests), and it did fail first — on the live native path, not the JSON fallback every earlier recovery test exercised: the model was handed a prompt promising `request_tool` and an array omitting it, so the guard answered "'request_tool' is not a valid tool name" until the retries ran out and the turn ended in "Model produced no usable tool call". The assertions are on the captured outgoing `tools` array rather than the allowlist, because only the request the provider sees is availability: advertising the hatch must not advertise the pruned tool, and the grant must reach the *next* array. What is still open here is the rate, not the path — the < 5% figure needs the paid eval.**
 - Group chat, copilot-disabled, and autonomous-loop paths each get their own exposure test (`agent.py:1169`, `SAFE_GROUP_TOOLS`, `CONTROL_TOOLS`). **Covered 2026-12-09 by `tests/test_tool_exposure.py::RoutedPathTests`: group mode is never pruned by retrieval, a disabled copilot cannot be retrieved back into the array, losing the runtime revokes a row that was already exposed, and a grant survives the next routing call inside a loop.**
 

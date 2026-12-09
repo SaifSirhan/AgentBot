@@ -6347,7 +6347,51 @@ requesting a ruling — that came from a phrase grep and was wrong; roughly seve
     `929c5c3` and `main` keeps `TOOL_ROUTING_MODE = "all"`. The retrieval mechanism, the K=8 depth, the array gate, the
     fail-open hardening and the hatch floor all stand on their own evidence; what is unproven is only that the shipped
     prompt text and the pruned catalog are safe *together*. The cheap next move is offline, not paid: re-open item
-    102's hunt as an exposure question and find what the `all` arm's extra rows supply that the reworded prose did not.
+    102's hunt as an exposure question and find what the `all` arm's extra rows supply that the reworded prose did
+    not. *(Superseded eleven minutes later by item 108: the branch merges with the reword reverted, so the arm that
+    ships is the one that scored 23/168.)*
+
+108. **Option B taken: `main` ships retrieval at K=8 with the pre-reword prompt, and the reword is reverted — decided
+    14:28 on 2026-12-09, no further spend.** Reading the four-arm table, the user chose the arm the suite actually
+    scored best rather than the combination: revert `60f883e`, keep `929c5c3`'s defaults, hunt the formatting failures
+    offline later. Item 107's "the flip stays unmerged" consequence is superseded by this decision; the *finding*
+    behind it stands.
+
+    - **What reverted.** `agent.TOOL_PROTOCOL`'s first line, back to `'Call load_skill("local:core_tools") for unknown
+      tool input formats.'`, verified byte-identical to `30465d7`'s constant by an AST read of both trees
+      (sha256 prefix `cd7a9d42f98dfa9d` on each) rather than by eye. `TOOL_PROTOCOL_NATIVE`, `TOOL_DESCRIPTIONS` and
+      the group-mode block were never reworded and are untouched. The two `60f883e` test retargets that read
+      `agent.TOOL_PROTOCOL` instead of the literal were **kept** — they are wording-agnostic and strictly better than
+      the literal assertions they replaced, so they survive the revert without change.
+    - **The marker, proven necessary before it was restored.** With the prompt reverted and the marker still absent,
+      `tests/test_tool_exposure.py::FormattingCueTests::test_a_prompt_that_forbids_call_syntax_does_not_demonstrate_it`
+      fails with exactly `[] != ['load_skill']` while the module's other 52 legs pass. Only then was
+      `@unittest.expectedFailure` restored, with a comment naming why: the defect is open on the shipped arm, and an
+      unexpected success here later means someone fixed it, which is the reminder to update this item. No test was
+      deleted or softened — the leg goes back to the state `60f883e` found it in.
+    - **What ships, and what is extrapolated.** Defaults confirmed as the live values, not shadowed:
+      `prompt_router.ROUTING_MODE = "retrieval"`, `RETRIEVAL_K = 8`, `config.DEFAULTS["TOOL_ROUTING_MODE"] =
+      "retrieval"`, `TOOL_ROUTING_K = ""` (so the built-in applies), and `%APPDATA%\Kestrel\config.json` carries no
+      `TOOL_ROUTING_*` key. **The 23/168 arm ran at `30465d7` with mode and K forced through the env seam; the shipped
+      tree reaches the same routing through defaults and additionally carries the fail-open ranker wrapper.** That
+      wrapper is the one component with no number attached to this arm: it is inert unless a ranker faults, and it
+      cannot widen a pruned catalog, so the extrapolation is small — but it is an extrapolation, and this section does
+      not pretend the shipped combination was itself on the wire. Closing that gap would cost another 183 calls, which
+      the user declined.
+    - **The measurement's boundary, stated because the headline invites over-reading.** Every `format_miss_rate` in
+      this section is a **text-protocol** number: `evals._preview_first_action` calls
+      `agent._build_plan_prompt(user_request, context)` with `native=False`, so all four arms scored the prose path.
+      A live turn prefers native — `_next_action` takes `_native_action` whenever `_ROUTED.native_context` exists and
+      falls back to `ask_ai_for_plan` only when the request itself could not be made. So "K=8 gives 70.4% selection
+      accuracy and 23/168 unformatted" describes the fallback protocol and the harness, and `TOOL_PROTOCOL_NATIVE`
+      carries the same call-shaped cue into the native path without ever having been A/B'd. That is the honest scope of
+      the claim, and it is the first thing to measure when spend is allowed again.
+    - **A prior ruling is overridden, deliberately, and is recorded here rather than quietly.** The roadmap's accuracy
+      bullet holds that "per the user's ruling an 18% JSON breakage is not shippable", which is why the flip was
+      withheld at 30/168. This decision ships 23/168 — 13.7%, the same defect at a slightly milder dose, on the grounds
+      that the accuracy and array-gate evidence is independent of it and that the cue fix demonstrably did not address
+      the pruned arm. The formatting hunt stays open as Phase 2's last unfinished clause; Phase 2 is **not** closed by
+      this commit, contrary to what "we will officially be done with Phase 2" anticipated before the gate failed.
 
 ## 15. Where this step's evidence lives
 

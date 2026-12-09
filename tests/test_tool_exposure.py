@@ -641,15 +641,20 @@ class FormattingCueTests(unittest.TestCase):
         prompt, _selected = agent._route_prompt("play some music")
         self.assertEqual([], self._row_gaps(prompt))
 
+    @unittest.expectedFailure
     def test_a_prompt_that_forbids_call_syntax_does_not_demonstrate_it(self):
         # The shared hazard from spec item 101. `JSON_TOOL_CALL_INSTRUCTION`
         # forbids `tool("arg")`, so any cue written in that shape elsewhere in
         # the same prompt teaches the syntax the prompt bans -- and this leg
         # sits at the end of the instruction block, nearest the response point.
-        # `TOOL_PROTOCOL` used to open with 'Call load_skill("local:core_tools")
-        # ...'; it now states the JSON form, and this leg keeps it there.
-        # Not expected-failure any more: an accidental revert here turns the
-        # module red instead of quietly passing.
+        # `60f883e` reworded `TOOL_PROTOCOL` into the JSON form and this leg
+        # passed; the combined arm then measured 34/168 unformatted against the
+        # reword's own 23/168 control, so the reword bought nothing once the
+        # catalog is pruned (item 107) and the cue is back. Expected-failure is
+        # the honest label: the hazard is open on the shipped tree. self._mode
+        # chooses the catalog, not this block -- agent.py:1736 splices
+        # TOOL_PROTOCOL the same way at either mode -- so a future pass can only
+        # come from rewording the cue, which is what cleared it last time.
         self._mode("all")
         with mock.patch.object(agent.memory, "get_user_model_block",
                                return_value=""):

@@ -1305,12 +1305,14 @@ def _available_tool_names():
         return advertised
     return advertised - {copilot_tool.SCREEN_COPILOT_TOOL}
 
-# Both lines use the JSON shape deliberately. The block is appended to a text
-# prompt whose call instruction forbids `tool("arg")`; a cue written in that
-# banned shape is the one token a model can copy (spec item 101).
+# Reverted to the call-shaped cue on measurement, not on preference: the JSON
+# reword moved unformatted replies 35/168 -> 1/168 with the whole catalog on the
+# wire and 23/168 -> 34/168 with retrieval at K=8, so the fix belonged to a mode
+# this branch no longer ships (spec item 107). The hazard item 101 found is real
+# and still open; `tests/test_tool_exposure.py::FormattingCueTests` carries it as
+# an expected failure rather than pretending it is fixed.
 TOOL_PROTOCOL = (
-    'For an unknown tool input format, output '
-    '{"tool": "load_skill", "input": "local:core_tools"}.\n'
+    'Call load_skill("local:core_tools") for unknown tool input formats.\n'
     'If a tool is not listed, output '
     '{"tool": "request_tool", "input": "tool_name"}.'
 )
