@@ -5826,6 +5826,23 @@ commit or push without a new explicit ask.
     decision about how to combine them. `1d2fd578` stays in the set because ruling 4 fixed `--repeats=3`,
     but it is the outage-degraded sample: its six errors are why it reads 0.076 low and why its
     `premature_action_rate` of 0.0 must not be read as a result, the two healthy repeats both saying 0.2.
+88. **A gate that counts rows cannot reuse a floor written in retired names — the Phase 2 preflight found the
+    roadmap's own core floor was 60% stale.** Checked offline on `7296116`, zero provider calls: six of roadmap
+    §5.1's ten floor names are not advertised rows. `remember`/`find_files`/`read_file`/`web_fetch` resolve through
+    `tool_registry.ALIASES` to `memory`/`files`/`files`/`web`, and `request_tool`/`finish` were never catalog rows
+    at all. Re-expressed, the floor is **7 rows**. The bullet's own instruction to "derive the list from a runtime
+    `VALID_TOOLS` dump" would have rebuilt the defect: `VALID_TOOLS` is **137 names against 27 advertised rows**,
+    110 of them unexposable. **Ruled 2026-12-08 (Ruling A): derive the floor from `agent._available_tool_names()`;
+    because `request_tool`/`finish` live in the prompt text rather than the tools array, they do not count against
+    exposure, and floor 7 + K 12 = 19 fits the ≤ 20 gate this spec moved into Phase 2 — the floor/K contradiction
+    was an artifact of counting retired names as rows.** The sweep is therefore K ∈ {8, 12}; `mode = "all"` is the
+    A/B control, not a data point. **Ruled the same day (Ruling B):** §5.3's "payload ≥ 70% below §3.1 baseline"
+    compared a routed *prompt* (~13,005 chars, rules included) against a *tools-array* baseline (35,048) — two
+    different quantities, which made a passing tree look like a failing one at 63%. The gate is now
+    array-to-array: **advertised tools array ≤ 10,514 chars**, which is the char face of the same ≤ 20-row ceiling
+    (15,304 today, ~4,790 to remove), and the prompt's rule text gets no gate until it has its own baseline.
+    Phase 1's lesson, restated for Phase 2: after a namespace collapse, every downstream list of tool names is a
+    liability until it is re-derived from the catalog the model actually sees.
 
 ## 15. Where this step's evidence lives
 
