@@ -31,6 +31,12 @@ BATCH_GRANT_ERROR = (
 
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
+# Phase 3 (roadmap §6): every declaration answers two questions — what it does
+# at length, and what it does in one line. The cap is enforced in __post_init__
+# so a brief cannot grow into the description it was meant to replace.
+BRIEF_MAX_CHARS = 160
+TIERS = ("core", "extra")
+
 # Names that were renamed after prompts, skills docs, and macros had already
 # been written against them. Resolved at the dispatch boundary and when a tool
 # is granted, so an old name reaches the canonical handler and its validation.
@@ -472,6 +478,8 @@ class ToolSpec:
     is_polling: bool = False
     action_effects: dict[str, str] = field(default_factory=dict)
     polling_actions: frozenset[str] = frozenset()
+    brief: str | None = None
+    tier: str | None = None
 
     def _declared_actions(self) -> tuple:
         action_schema = (self.input_schema.get("properties") or {}).get(
@@ -526,6 +534,18 @@ class ToolSpec:
                 raise ValueError(
                     f"tool '{self.name}' polls undeclared actions: "
                     + ", ".join(repr(action) for action in unknown))
+        if self.tier is not None and self.tier not in TIERS:
+            raise ValueError(
+                f"tool '{self.name}' tier must be one of {list(TIERS)} "
+                f"or None, got {self.tier!r}")
+        if self.brief is not None:
+            if not str(self.brief).strip():
+                raise ValueError(
+                    f"tool '{self.name}' brief must be non-empty text or None")
+            if len(self.brief) > BRIEF_MAX_CHARS:
+                raise ValueError(
+                    f"tool '{self.name}' brief must be at most "
+                    f"{BRIEF_MAX_CHARS} characters, got {len(self.brief)}")
         if not callable(self.func):
             raise TypeError(f"tool '{self.name}' func must be callable")
 
@@ -614,6 +634,123 @@ class ToolRegistry:
         for spec in self.specs:
             lines.append(f"- {spec.name} {spec.catalog_description()}")
         return "\n".join(lines)
+
+
+@dataclass(frozen=True)
+class Budget:
+    """The two limits a turn can afford: how many, and how much prose.
+
+    A model's problem is two problems, so either limit can bite first. `None`
+    on both means no budget at all, which is the shape this repo runs with
+    today and must keep producing byte for byte.
+    """
+    max_tools: int | None = None
+    max_chars: int | None = None
+
+    def __post_init__(self):
+        for label, value in (("max_tools", self.max_tools),
+                             ("max_chars", self.max_chars)):
+            if value is None:
+                continue
+            if (isinstance(value, bool) or not isinstance(value, int)
+                    or value <= 0):
+                raise ValueError(
+                    f"{label} must be a positive integer or None, got {value!r}")
+
+
+@dataclass(frozen=True)
+class PricedDecl:
+    """One declaration as the caller measured it, plus what it can shrink to.
+
+    Prices are supplied rather than computed here: this module cannot import
+    the request builder without depending on it, and a budget that sized its
+    own shape would drift from the shape actually sent.
+    """
+    name: str
+    chars: int
+    tier: str | None = None
+    brief_chars: int | None = None
+
+
+@dataclass(frozen=True)
+class BudgetPlan:
+    names: tuple[str, ...]
+    briefs: frozenset[str]
+    dropped: tuple[str, ...]
+    chars: int
+    fits: bool
+
+
+def _wire_cost(decl: PricedDecl, use_brief: bool) -> int:
+    if use_brief and decl.brief_chars is not None:
+        return decl.brief_chars
+    return decl.chars
+
+
+def budget(decls, limits: Budget | None = None) -> BudgetPlan:
+    """Choose which declarations a turn affords, and how each one reads.
+
+    Three stages, cheapest consequence last: keep everything at length, then
+    keep everything with briefs, then lose `extra` rows. A brief is tried
+    before a tool is dropped so the short form buys a slot instead of merely
+    leaving a smaller set. Rows that do not fit are skipped, not stopped at,
+    and the core tier is never dropped — if the core floor alone will not fit,
+    the plan says so through `fits` rather than hiding a core tool.
+    """
+    decls = list(decls or ())
+    order = [decl.name for decl in decls]
+    priced = {decl.name: decl for decl in decls}
+    has_limits = limits is not None and (
+        limits.max_tools is not None or limits.max_chars is not None)
+    if not has_limits:
+        limits = None
+
+    def _ordered(names) -> list[str]:
+        chosen = set(names)
+        return [name for name in order if name in chosen]
+
+    def _affords(names, use_brief: bool) -> bool:
+        chosen = _ordered(names)
+        if limits.max_tools is not None and len(chosen) > limits.max_tools:
+            return False
+        total = sum(_wire_cost(priced[name], use_brief) for name in chosen)
+        return not (limits.max_chars is not None
+                    and total > limits.max_chars)
+
+    def _plan(names, use_brief: bool, fits: bool = True) -> BudgetPlan:
+        chosen = _ordered(names)
+        briefs = frozenset(
+            name for name in chosen
+            if use_brief and priced[name].brief_chars is not None)
+        return BudgetPlan(
+            names=tuple(chosen),
+            briefs=briefs,
+            dropped=tuple(name for name in order if name not in set(chosen)),
+            chars=sum(_wire_cost(priced[name], name in briefs)
+                      for name in chosen),
+            fits=fits)
+
+    if limits is None:
+        return _plan(order, False)
+    if _affords(order, False):
+        return _plan(order, False)
+    if _affords(order, True):
+        return _plan(order, True)
+
+    core = [name for name in order if priced[name].tier == "core"]
+    keep = [name for name in order if priced[name].tier != "core"]
+    while True:
+        # A tool-count limit alone does not earn a brief: short prose only buys
+        # something when characters are the scarce resource, so the survivors
+        # keep their full descriptions whenever that already fits.
+        for use_brief in (False, True):
+            if _affords(core + keep, use_brief):
+                return _plan(core + keep, use_brief)
+        if not keep:
+            return _plan(core, True, fits=False)
+        # Losing the dearest optional row buys back the most room per tool
+        # dropped; ties go to the one that came first, so the choice is stable.
+        keep.remove(max(keep, key=lambda name: _wire_cost(priced[name], True)))
 
 
 def _batch_call(item: Any) -> tuple[Any, Any]:

@@ -14,7 +14,8 @@ import re
 from typing import Any, Callable, Iterable, Sequence
 
 from tool_outcome import render_tool_output
-from tool_registry import call_action
+from tool_registry import PricedDecl, call_action
+from tool_registry import budget as select_within_budget
 
 # Tool output goes back to the model verbatim, so one oversized observation
 # (a file read, a screen dump) would be re-sent on every remaining step.
@@ -102,35 +103,109 @@ def _strict(schema: dict) -> dict:
     return fixed
 
 
+def _wire_entry(name: str, text: str, parameters: dict) -> dict:
+    """One OpenAI `tools` row, assembled from named parts.
+
+    The row is built key by key rather than copied off a ToolSpec, which is why
+    declaration metadata such as `brief` and `tier` cannot reach a request:
+    there is no wholesale dict to leak from, and a test proves the shape.
+    """
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": text[:500],
+            "parameters": parameters,
+        },
+    }
+
+
+def payload_size(specs: Iterable[dict]) -> int:
+    """Serialized cost of a tools array, counted the way the dump counts it."""
+    return sum(len(json.dumps(spec, ensure_ascii=False)) for spec in specs)
+
+
+# How a turn ends, how it recovers a withheld tool, and how it learns an input
+# format before calling anything. None of these carry a ToolSpec, so no tier can
+# be declared for them and no budget may remove them.
+PROTECTED_TOOL_NAMES = frozenset(
+    {"chat", "done", "finish", "request_tool", "load_skill"})
+
+
+def _row(name, registry, describe):
+    """(fat, brief, tier) for one advertised tool, or None if unknown."""
+    spec = registry.get(name) if registry is not None else None
+    if spec is not None and getattr(spec, "input_schema", None):
+        parameters, description = _strict(spec.input_schema), spec.description
+    else:
+        parameters, description = None, None
+
+    text = (description or (spec.description if spec is not None else "")
+            or describe(name) or name.replace("_", " "))
+    parameters = parameters or _string_input_schema(text)
+    return ({
+        "fat": _wire_entry(name, text, parameters),
+        # Read the same defensive way `input_schema` and `tier` are: a spec
+        # object that predates the fields simply has no brief, so its row ships
+        # fat rather than crashing the whole array.
+        "brief": (_wire_entry(name, spec.brief, parameters)
+                  if spec is not None and getattr(spec, "brief", None)
+                  else None),
+        "tier": getattr(spec, "tier", None),
+    })
+
+
+def _chars(entry: dict) -> int:
+    return len(json.dumps(entry, ensure_ascii=False))
+
+
+def price_decls(names: Iterable[str], registry: Any = None,
+                describe: Callable[[str], str] = lambda name: "") -> list:
+    """Each declaration priced the way it will actually be sent.
+
+    The caller supplies no sizing rule: measuring anything other than the row
+    `build_specs` produces would let the budget plan against a shape the
+    provider never sees.
+    """
+    priced = []
+    for name in sorted(set(names or ())):
+        row = _row(name, registry, describe)
+        priced.append(PricedDecl(
+            name=name,
+            chars=_chars(row["fat"]),
+            tier="core" if name in PROTECTED_TOOL_NAMES else row["tier"],
+            brief_chars=_chars(row["brief"]) if row["brief"] is not None
+            else None,
+        ))
+    return priced
+
+
 def build_specs(names: Iterable[str], registry: Any = None,
-                describe: Callable[[str], str] = lambda name: "") -> list[dict]:
+                describe: Callable[[str], str] = lambda name: "",
+                budget: Any = None) -> list[dict]:
     """OpenAI `tools` entries for these tool names, in sorted order.
 
     Sorted because the array is part of the prompt prefix: a stable order lets
     the provider's prompt cache hit instead of invalidating on every route.
     A migrated tool brings its own JSON Schema from the registry; the rest take
     the single `input` string the legacy dispatcher already expects.
-    """
-    specs = []
-    for name in sorted(set(names or ())):
-        spec = registry.get(name) if registry is not None else None
-        if spec is not None and getattr(spec, "input_schema", None):
-            parameters, description = _strict(spec.input_schema), spec.description
-        else:
-            parameters, description = None, None
 
-        text = (description or (spec.description if spec is not None else "")
-                or describe(name) or name.replace("_", " "))
-        parameters = parameters or _string_input_schema(text)
-        specs.append({
-            "type": "function",
-            "function": {
-                "name": name,
-                "description": text[:500],
-                "parameters": parameters,
-            },
-        })
-    return specs
+    `budget` is a `tool_registry.Budget` or None. With no budget the array is
+    byte for byte what this function always returned; with one, rows are priced
+    as they would actually be sent, so a short `brief` buys a slot before any
+    tool is dropped and the core tier is never the thing that goes.
+    """
+    order = sorted(set(names or ()))
+    rows = {name: _row(name, registry, describe) for name in order}
+    if budget is None or (budget.max_tools is None and budget.max_chars is None):
+        return [rows[name]["fat"] for name in order]
+
+    plan = select_within_budget(price_decls(order, registry, describe), budget)
+    return [
+        rows[name]["brief"] if name in plan.briefs and rows[name]["brief"]
+        else rows[name]["fat"]
+        for name in plan.names
+    ]
 
 
 def actions_from_tool_calls(message: dict, *, valid_names: Iterable[str],

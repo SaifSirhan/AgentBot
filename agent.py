@@ -39,12 +39,14 @@ import kali_bus
 import sprite_bus
 from tool_registry import (
     ALIASES,
+    Budget,
     InputValidationError,
     MAX_BATCH_ACTIONS,
     BATCH_PARALLEL,
     ToolRegistry,
     ToolSpec,
     batch_execution_mode,
+    budget as select_within_budget,
     call_action,
     resolve_alias,
     resolve_alias_target,
@@ -1428,8 +1430,53 @@ def _tool_ranker(tools, mode=None):
     return rank
 
 
+def _tool_budget():
+    """This turn's payload limits from config, or None when none are usable.
+
+    Both keys are opt-in, and a blank, zero or unparsable value reads as no
+    budget rather than as a limit of one: a typo must not quietly hide tools,
+    which is the failure `prompt_router`'s docstring records for routing.
+    """
+    def _limit(key):
+        raw = _cfg.get(key, "")
+        if raw is None or isinstance(raw, bool):
+            return None
+        try:
+            value = int(str(raw).strip() or "0")
+        except (TypeError, ValueError):
+            return None
+        return value if value > 0 else None
+
+    max_tools = _limit("TOOL_BUDGET_MAX_TOOLS")
+    max_chars = _limit("TOOL_BUDGET_MAX_CHARS")
+    if max_tools is None and max_chars is None:
+        return None
+    return Budget(max_tools=max_tools, max_chars=max_chars)
+
+
+def _budgeted_tools(tools):
+    """The declarations this turn can afford, in the catalog's own order.
+
+    One decision feeds both surfaces: the routed prompt text and the native
+    `tools` array are built from the same surviving names. A disagreement
+    between those two is what made the earlier tool-filtering attempt fail, and
+    keeping them in step is why the budget is applied here rather than inside
+    `build_specs`.
+    """
+    limits = _tool_budget()
+    if limits is None or not tools:
+        return list(tools)
+    names = [tool.name for tool in tools]
+    decls = {decl.name: decl for decl in native_tools.price_decls(
+        names, TOOL_REGISTRY, _router_tool_description)}
+    plan = select_within_budget([decls[name] for name in names], limits)
+    kept = set(plan.names)
+    return [tool for tool in tools if tool.name in kept]
+
+
 def _route_prompt(user_request):
-    tools = prompt_catalog.build_tools(frozenset(_available_tool_names()))
+    tools = _budgeted_tools(prompt_catalog.build_tools(
+        frozenset(_available_tool_names())))
     if "security" not in prompt_router.matching_intents(user_request):
         tools = [
             tool for tool in tools
@@ -1504,8 +1551,11 @@ def _native_tool_array(allowed, extras=()):
     Sorted for prompt-cache stability; see native_tools.build_specs.
     """
     names = (set(allowed) - {"chat", "done"}) | set(extras) | {REQUEST_TOOL}
+    # The routed prompt already dropped what the budget cannot afford, so this
+    # pass re-prices the survivors: it is where a row ships its brief.
     return native_tools.build_specs(sorted(names), TOOL_REGISTRY,
-                                    _router_tool_description)
+                                    _router_tool_description,
+                                    budget=_tool_budget())
 
 
 def _closest_tool_name(name):
@@ -8064,6 +8114,10 @@ def _screen_copilot_tool(inp):
 def _build_tool_registry():
     """Register the migrated core tools. Everything else stays legacy."""
     registry = ToolRegistry()
+    # The core floor (roadmap §5.1), derived from the live catalog rather than
+    # from the document's names: `find_files`, `read_file`, `web_fetch` and
+    # `remember` are aliases now, and a cluster row is the unit a budget can
+    # actually drop, so the floor is stated on the row that carries the act.
     specs = (
         ToolSpec(
             name="execute_python",
@@ -8074,6 +8128,7 @@ def _build_tool_registry():
             effect_class="system_control",
             timeout=120,
             func=execute_python,
+            tier="core",
         ),
         ToolSpec(
             name="system",
@@ -8127,6 +8182,7 @@ def _build_tool_registry():
             # the cluster cannot declare less than its slowest action needs.
             timeout=180,
             func=web_tool,
+            tier="core",
             action_effects=dict(WEB_ACTION_EFFECTS),
         ),
         ToolSpec(
@@ -8152,6 +8208,7 @@ def _build_tool_registry():
             effect_class="system_control",
             timeout=30,
             func=files_tool,
+            tier="core",
             action_effects=dict(FILES_ACTION_EFFECTS),
             polling_actions=FILES_POLLING_ACTIONS,
         ),
@@ -8406,6 +8463,7 @@ def _build_tool_registry():
             effect_class="read_only",
             timeout=5,
             func=capability_health_tool,
+            tier="core",
         ),
         ToolSpec(
             name="memory",
@@ -8457,6 +8515,7 @@ def _build_tool_registry():
             # `system` cluster already uses.
             timeout=45,
             func=memory_tool,
+            tier="core",
             action_effects=dict(MEMORY_ACTION_EFFECTS),
         ),
         ToolSpec(

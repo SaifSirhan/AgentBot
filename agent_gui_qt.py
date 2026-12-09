@@ -735,6 +735,23 @@ def read_config_file_raw():
         return {}
 
 
+def tool_payload_note():
+    """One line: what one turn's tool array costs the model, measured live.
+
+    Shown next to the budget fields so the number a limit is set against is
+    visible while typing it. Built from the same measurement the command-line
+    self-check uses; a second sizing implementation could disagree with the
+    request the turn loop actually sends.
+    """
+    try:
+        import tools_payload
+        report = tools_payload.self_check()
+    except Exception as exc:
+        return f"Tool payload today: not measured ({exc})"
+    return (f"Tool payload today: {report['rows']} tools, "
+            f"{report['chars']:,} chars")
+
+
 THEMES_DIR = Path(__file__).resolve().with_name("themes")
 # holographic_dark is the default; brutalist and crt_green stay selectable and
 # are untouched by the new look.
@@ -6940,6 +6957,16 @@ class AgentWindow(QMainWindow):
         section(lay, "Proactive thoughts")
         checkbox(lay, "Spontaneous thoughts (2h)",
                  "SPONTANEOUS_THOUGHTS_ENABLED")
+        section(lay, "Tool payload")
+        field(lay, "Max tools per turn", "TOOL_BUDGET_MAX_TOOLS")
+        field(lay, "Max payload characters", "TOOL_BUDGET_MAX_CHARS")
+        note = QLabel(tool_payload_note() + " — blank fields mean no limit.")
+        note.setWordWrap(True)
+        note.setStyleSheet(
+            f'color: {COLOR_TEXT_LOW}; font-family: "{FONT_UI}"; '
+            f"font-size: 10px; background: transparent;"
+        )
+        lay.addWidget(note)
         section(lay, "Other")
         dropdown(lay, "Check for updates", "CHECK_UPDATES", ["true", "false"])
         dropdown(lay, "Log level", "LOG_LEVEL", ["info", "debug", "off"])

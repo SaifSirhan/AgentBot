@@ -17,6 +17,8 @@ from pathlib import Path
 
 import agent
 import autonomous_loop
+import native_tools
+from tool_registry import Budget
 
 REPORT_DIR = Path(__file__).resolve().parent / "docs" / "reports"
 
@@ -107,7 +109,88 @@ def build_report():
     }
 
 
-def main():
+# The hard count the self-check measures against. Eight is Mark-L's calibration
+# point (roadmap §6.1), and it is the number their argument rests on, so a self-check
+# at this K answers "does the core floor hold where they claim it matters".
+SELF_CHECK_MAX_TOOLS = 8
+
+
+def self_check():
+    """Real numbers for the live payload, measured with no key and no call.
+
+    The array here is the array a turn sends: same names, same registry, same
+    builder. One name set is used for every figure below; pricing the `chat` and
+    `done` prose rows that the payload excludes is how a self-check comes out
+    with a shorter total than the array it claims to measure.
+    """
+    names = sorted(set(_default_names()) - {"chat", "done"})
+    specs = _specs_for(names)
+    decls = native_tools.price_decls(
+        names, agent.TOOL_REGISTRY, agent._router_tool_description)
+    # Rows that carry declaration metadata into the request would let a `tier`
+    # decide what the model sees twice: once here and once in the provider's
+    # schema, which accepts neither key.
+    rows_with_meta = sum(
+        1 for spec in specs
+        if "brief" in spec or "tier" in spec
+        or "brief" in spec["function"] or "tier" in spec["function"])
+    brief_projection = sum(
+        min(decl.chars, decl.brief_chars)
+        if decl.brief_chars is not None else decl.chars
+        for decl in decls)
+    # `core` is counted over the shipped array, not over the protected names:
+    # the floor a self-check reports has to be the floor a turn loses tools to.
+    core = {decl.name for decl in decls if decl.tier == "core"}
+    limits = agent._tool_budget()
+    hard = native_tools.build_specs(
+        names, agent.TOOL_REGISTRY, agent._router_tool_description,
+        budget=Budget(max_tools=SELF_CHECK_MAX_TOOLS))
+    return {
+        "rows": len(specs),
+        "chars": native_tools.payload_size(specs),
+        "configured": None if limits is None else {
+            "max_tools": limits.max_tools, "max_chars": limits.max_chars},
+        "briefable_rows": sum(1 for decl in decls
+                              if decl.brief_chars is not None),
+        "brief_projection_chars": brief_projection,
+        "rows_with_meta": rows_with_meta,
+        "budget_check": {
+            "max_tools": SELF_CHECK_MAX_TOOLS,
+            "specs": hard,
+            "chars": native_tools.payload_size(hard),
+            "core_rows": len(core),
+            "core_survivors": len(core & {
+                spec["function"]["name"] for spec in hard}),
+        },
+    }
+
+
+def print_self_check(report):
+    """Render the measurement. Deliberately nothing but numbers and one verdict."""
+    saved = report["chars"] - report["brief_projection_chars"]
+    check = report["budget_check"]
+    floor = "holds" if check["core_survivors"] == check["core_rows"] else "BROKE"
+    print(f"rows shipped: {report['rows']}")
+    print(f"payload_size: {report['chars']} chars "
+          f"(~{(report['chars'] + 3) // 4} tokens)")
+    print(f"budget configured: {report['configured'] or 'none — every row ships full'}")
+    if report["briefable_rows"]:
+        print(f"briefable rows: {report['briefable_rows']} — all brief would ship "
+              f"{report['brief_projection_chars']} chars (-{saved})")
+    else:
+        print("briefable rows: 0 — no live tool declares a brief, so compaction "
+              "saves nothing yet")
+    print(f"metadata leak: {report['rows_with_meta']} rows carry brief/tier")
+    print(f"at max_tools={check['max_tools']}: {len(check['specs'])} rows, "
+          f"{check['chars']} chars; core floor {check['core_survivors']}/"
+          f"{check['core_rows']} {floor}")
+
+
+def main(argv=None):
+    if "--self-check" in list(argv if argv is not None else sys.argv[1:]):
+        report = self_check()
+        print_self_check(report)
+        return report
     report = build_report()
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     path = REPORT_DIR / f"tool-payload-{date.today().isoformat()}.json"

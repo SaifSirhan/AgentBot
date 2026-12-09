@@ -33,6 +33,13 @@ DEFAULTS = {
     "TOOL_ROUTING_MODE": "retrieval",
     # Rows retrieval may pull in. Empty uses prompt_router.RETRIEVAL_K.
     "TOOL_ROUTING_K": "",
+    # Per-turn tool payload limits (roadmap Phase 3). Blank means no limit:
+    # every advertised tool ships with its full description, exactly as before
+    # these keys existed. Set them to make a turn drop the priciest optional
+    # tools first and shorten the rest to their briefs; a budget typo is read
+    # as "no budget" rather than as a limit of one.
+    "TOOL_BUDGET_MAX_TOOLS": "",
+    "TOOL_BUDGET_MAX_CHARS": "",
     # One client: deepseek-flash serves text, vision and search/fetch.
     "DEEPSEEK_API_KEY": "",
     "CRAWLBASE_KEY": "",
