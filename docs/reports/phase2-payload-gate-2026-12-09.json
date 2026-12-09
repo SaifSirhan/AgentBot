@@ -23,9 +23,9 @@
     }
    ]
   },
-  "commit": "f952c25",
+  "commit": "d931ab5",
   "measured_against": "the commit above plus the step-3 wiring in the working tree",
-  "generated": "2026-12-09T01:56:08.453942+00:00",
+  "generated": "2026-12-09T02:03:23.990363+00:00",
   "probe_self_check": {
    "all_mode_catalog_chars_max": 15304,
    "all_mode_total_chars_max": 15661,
@@ -37,9 +37,9 @@
    "k": 12,
    "calls": 61,
    "budget_ms": 50,
-   "median_ms": 18.9,
-   "p95_ms": 23.3,
-   "max_ms": 26.89
+   "median_ms": 20.01,
+   "p95_ms": 26.52,
+   "max_ms": 30.13
   }
  },
  "modes": {
@@ -66,13 +66,12 @@
    "chars_min": 7329,
    "chars_median": 9717,
    "chars_max": 11833,
-   "chars_mean": 9572.8,
+   "chars_mean": 9583.6,
    "catalog_chars_max": 11476,
    "cases_at_or_below_gate": 54,
    "cases_above_gate": 7,
    "cases_with_expected_cluster": 56,
    "expected_cluster_missing": [
-    "ro_system_status",
     "sc_hidden_copilot"
    ]
   },
@@ -83,13 +82,12 @@
    "chars_min": 5113,
    "chars_median": 7970,
    "chars_max": 9778,
-   "chars_mean": 7819.2,
+   "chars_mean": 7830.0,
    "catalog_chars_max": 9421,
    "cases_at_or_below_gate": 61,
    "cases_above_gate": 0,
    "cases_with_expected_cluster": 56,
    "expected_cluster_missing": [
-    "ro_system_status",
     "sc_hidden_copilot"
    ]
   }
@@ -904,11 +902,11 @@
      ]
     },
     "retrieval:12": {
-     "rows": 14,
-     "tool_count": 15,
-     "total_chars": 8408,
-     "catalog_chars": 8051,
-     "expected_exposed": false,
+     "rows": 15,
+     "tool_count": 16,
+     "total_chars": 9071,
+     "catalog_chars": 8714,
+     "expected_exposed": true,
      "names": [
       "capability_health",
       "execute_python",
@@ -922,16 +920,17 @@
       "show_last_result",
       "skills",
       "sprite_control",
+      "system",
       "tasks",
       "web"
      ]
     },
     "retrieval:8": {
-     "rows": 12,
-     "tool_count": 13,
-     "total_chars": 6958,
-     "catalog_chars": 6601,
-     "expected_exposed": false,
+     "rows": 13,
+     "tool_count": 14,
+     "total_chars": 7621,
+     "catalog_chars": 7264,
+     "expected_exposed": true,
      "names": [
       "capability_health",
       "execute_python",
@@ -944,6 +943,7 @@
       "security_lab",
       "show_last_result",
       "skills",
+      "system",
       "web"
      ]
     }

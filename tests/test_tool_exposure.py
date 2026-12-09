@@ -177,6 +177,21 @@ class RealCatalogTests(unittest.TestCase):
         self.assertLessEqual(len(exposed), prompt_router.MAX_EXPOSED_ROWS)
         self.assertIn("media", exposed)
 
+    def test_a_cpu_request_boosts_the_row_that_reports_cpu(self):
+        # The eval case ro_system_status ("How is my CPU and RAM doing?") lost
+        # `system` at K=8 and K=12 while `info` and `skills` surfaced. Not a
+        # stale expectation: system[status] is the handler that prints CPU% and
+        # RAM%, but only the other two rows carried "cpu"/"ram" as keywords, so
+        # the exact-word rule scored the answering row zero and the ranker was
+        # left to recover what the boost should have forced in.
+        request = "How is my CPU and RAM doing?"
+        hits = prompt_router.keyword_hits(request, self.tools)
+        self.assertEqual(hits.get("system"), 2)
+        self.assertGreaterEqual(hits.get("system", 0), hits.get("skills", 0))
+        exposed = prompt_router.expose_tools(request, self.tools, k=8,
+                                             ranker=lambda q, k: ["info"])
+        self.assertIn("system", exposed)
+
 
 def _count_tokens(text):
     return len(text) // 4

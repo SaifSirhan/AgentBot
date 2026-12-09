@@ -175,7 +175,11 @@ EXTRA_KEYWORDS = {
                   "xlsx", "pptx", "pdf", "read"),
     "execute_python": ("python", "script", "run", "code", "docker",
                        "terminal", "server"),
-    "system": ("system", "status", "battery", "power", "time", "date", "now",
+    # "cpu"/"ram" also sit on `skills`, which owns the condition watcher. Shared
+    # on purpose: only the ranker tells "watch my CPU until 90%" from "how is my
+    # CPU doing", so both rows have to be exposed for it to have a choice.
+    "system": ("system", "status", "battery", "power", "cpu", "ram",
+               "time", "date", "now",
                "volume", "mute", "undo", "media", "play", "pause", "skip", "next",
                "previous", "prev", "stop", "music", "track", "song", "notify",
                "beep", "toast", "open", "app", "launch", "application",
@@ -255,12 +259,14 @@ EXTRA_KEYWORDS = {
     # dropped: `post_to_social` split into `post`, `to` and `social`, and `to` is a
     # stopword no user types as a verb, so it is the only token not carried over.
     #
-    # Why the row is parity and not an improvement is worth stating, because the
-    # `images` and `security_lab` rows above are both deliberate gains. These keywords
-    # decide nothing at runtime today: `prompt_router.build_dynamic_prompt` ships the
-    # whole catalog on every turn, and the only readers of `Tool.keywords` are this
-    # module's own tests and smokes. The row keeps the metadata honest for the day the
-    # scorer is switched on; it costs no prompt characters either way.
+    # Why the row is parity and not an improvement was worth stating when it was
+    # written, because the `images` and `security_lab` rows above are both
+    # deliberate gains. It is no longer true that these tokens decide nothing:
+    # `prompt_router.keyword_hits` reads them on every routed turn to force rows
+    # past the ranker (§5.2 step 2), so a word that outlived its handler here can
+    # now pull the wrong row into the array. That is what the `system` entry above
+    # had to answer -- "cpu"/"ram" survived on this row through the watcher and
+    # were missing from the row that reports CPU% and RAM%.
     "skills": ("clipboard", "read", "write", "folder", "watch", "watching", "stop",
                "system", "condition", "skill", "manage", "post", "social", "send",
                "maps", "url", "list", "whitelist", "autocorrect", "publish",
