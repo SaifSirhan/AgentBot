@@ -248,6 +248,85 @@ def explicitly_requested_tool_names(user_request: str,
     return tuple(sorted(requested))
 
 
+# Phase 2 step 2 -- what a turn is allowed to see.
+#
+# Ruling A's seven-row floor, measured from the advertised catalog rather than
+# VALID_TOOLS. `chat` and `done` stay in the prompt as protocol and never reach
+# the tools array (prompt_catalog.EXCLUDED), so they are listed for fidelity and
+# skipped by construction.
+CORE_FLOOR = ("chat", "done", "memory", "files", "web", "execute_python",
+              "capability_health")
+
+# "all" is the pre-Phase-2 behaviour, kept reachable so a bad retrieval day is a
+# config flip rather than a revert, and so §3.2 can A/B against it.
+ROUTING_MODE = "retrieval"
+RETRIEVAL_K = 12
+MAX_EXPOSED_ROWS = 20
+
+
+def keyword_hits(user_request: str, tools: Sequence[Tool]) -> dict[str, int]:
+    """Count each tool's exact keywords that appear as whole words.
+
+    Whole-word only: substring matching would fire "volume" on "volumetric" and
+    a table of 365 tokens would then expose nearly everything, which is the same
+    as exposing nothing. Negated clauses are stripped by the same
+    positive_tool_request the intent router uses, so "don't use volume" cannot
+    boost a tool the user just ruled out.
+    """
+    text = positive_tool_request(user_request)
+    hits: dict[str, int] = {}
+    for tool in tools:
+        count = sum(1 for word in tool.keywords
+                    if re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text, re.I))
+        if count:
+            hits[tool.name] = count
+    return hits
+
+
+def expose_tools(user_request: str, tools: Sequence[Tool], *,
+                 granted: Iterable[str] = (),
+                 ranker: Callable[[str, int], Iterable[str]] | None = None,
+                 k: int = RETRIEVAL_K,
+                 mode: str = ROUTING_MODE,
+                 max_rows: int = MAX_EXPOSED_ROWS,
+                 floor: Iterable[str] = CORE_FLOOR) -> list[str]:
+    """The tool names this turn should carry, in the order they should appear.
+
+    Floor, then anything the user named in exact words, then granted tools, then
+    retrieval. A ranker can only choose among the tools it was handed, so a stale
+    index entry or an invented name cannot create a row.
+
+    Without a ranker this returns the whole catalog: a missing embedder must not
+    silently turn into the starved-turn failure that broke the first attempt.
+    """
+    names = [tool.name for tool in tools]
+    if mode == "all" or ranker is None:
+        return list(names)
+    known = set(names)
+    ordered: list[str] = []
+    seen: set[str] = set()
+
+    def add(name: str) -> None:
+        if name in known and name not in seen:
+            seen.add(name)
+            ordered.append(name)
+
+    for name in floor:
+        add(name)
+    hits = keyword_hits(user_request, tools)
+    for name in sorted(hits, key=lambda n: (-hits[n], n)):
+        add(name)
+    for name in granted:
+        add(name)
+    if k > 0:
+        # Truncated here rather than trusted from the ranker: K is the sweep
+        # variable the gates are read against, and a ranker that ignores it must
+        # not quietly widen exposure past the ceiling.
+        for name in list(ranker(user_request, k))[:k]:
+            add(name)
+    return ordered[:max_rows]
+
+
 def build_dynamic_prompt(
     user_request: str,
     available_tools: Sequence[Tool],
