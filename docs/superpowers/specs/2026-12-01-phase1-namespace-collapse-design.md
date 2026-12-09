@@ -6115,6 +6115,10 @@ requesting a ruling — that came from a phrase grep and was wrong; roughly seve
     section already carries, not a formatting failure. **`action_invisible` is the largest loss bucket now** (42 → 56
     on this arm, against 10 on the K=8 arm): the row count, not the prompt text, is what drives it.
 
+    **Scope limit, added 14:22 the same day from item 107: "the cue was the formatting driver" is true of the `all`
+    arm only.** This item closed the formatting hunt on a 35 → 1 win measured with the full catalog on the wire; the
+    same reword measured with retrieval at K=8 scored 34/168. The hunt reopens as an exposure question.
+
     **What stays open, and what got ruled out on the way.** The sub-question "why did this same cue cost ~1% at
     `7296116` and 20.8% at `30465d7`" is still open, and one candidate died cheaply: the idea that the cluster era
     stuffed inline JSON schemas into catalog rows and made a bare-call cue lethal. `tool_registry.py:559`,
@@ -6230,6 +6234,120 @@ requesting a ruling — that came from a phrase grep and was wrong; roughly seve
     imports torch. `test_sticky_tools` went 1.6s → 11.5s, `test_prompt_router` 19.6s, `test_native_turn_wiring` 16.5s,
     `test_autonomous_integration` 2.0s → 23s. `tests/test_tool_exposure.py`'s `RoutedPathTests` avoids it by injecting
     the ranker, which is the pattern for any new routing test that does not need the embedder's opinion.
+
+105. **The routing-attributable token cost is measured offline, and the answer is that the money case is weak while
+    the accuracy case is not — written before the combined arm's numbers were read.**
+
+    `scratch/token_estimate.py` (free, no model call) runs the live `_set_turn_route` + `_native_tool_array` path over
+    all 61 `selection_v2` prompts in both arms and prices nothing; it reports `agent._estimate_prompt_tokens`
+    (chars // 4) on the two parts routing changes — the routed system prompt and the advertised array. History and
+    completion tokens are identical in both arms, so this is a routing-attributable delta, not a bill. Per turn:
+    **6,883 → 3,753 est tokens, a 45.5% cut** (median 6,868 → 3,764; delta mean 3,130, min 2,154, max 4,448). Rows/turn
+    median 24 → 14, array chars median 14,469 → 7,996. Across the suite: 190,936 est tokens.
+
+    **The same run re-confirms §5.3's array gate at the shipped tree**: max array 9,810 chars over 61/61 turns, inside
+    10,514. It is 32 chars above the 9,778 published at `f952c25` because a description changed since; the gate verdict
+    is unchanged, and the offset is recorded rather than smoothed over.
+
+    Money, using the official DeepSeek table for the model Kestrel actually names (`agent.py:196`,
+    `DEEPSEEK_MODEL = "deepseek-flash"`): cache-miss input is $0.30 per 1M at peak and $0.15 off-peak. So 3.13M est
+    tokens per 1,000 turns is **$0.94 (peak) / $0.47 (off-peak) per 1,000 turns** — and the 183-call eval itself
+    carried 572,808 est tokens, about $0.17. Two things keep that honest:
+
+    - Cache-hit input on the same model is $0.006 / $0.003 per 1M, i.e. **50–100× cheaper**. DeepSeek caches by prefix
+      and a ReAct turn resends the same leading system prompt on every step, so from step 2 onward the pruned text was
+      largely already cache-resident. With `MAX_STEPS_PER_TURN = 30`, the realistic recurring saving is nearer
+      $0.02/1,000 turns than $0.94 — the first call of a turn is where the money is.
+    - Neither figure is measured. The run records have no token field; that gap is why §5.3 called rows/turn "a payload
+      proxy, not a bill", and this probe inherits the same limitation. The chars//4 estimator is also the repo's own
+      heuristic, not DeepSeek's tokenizer, so treat 45.5% as the reduction in *routed input volume* and the dollars as
+      bounded by the two published rates.
+
+    **Conclusion for the roadmap: Phase 2 ships on selection and formatting evidence, not on cost.** The cost clause
+    stays open as a measurement gap, and closing it needs a provider that reports per-call token usage.
+
+106. **Pre-registered scale for the combined arm (retrieval K=8 + the `TOOL_PROTOCOL` reword), written at 14:11 on
+    2026-12-09 — the same minute the arm launched (14:11:16) and before any scored field of
+    `scratch/combined-arm-929c5c3.txt` was read.** Item 102's closing sentence is
+    the reason this arm exists: every published number held exactly one of the two changes, so the shipped combination
+    had never been on the wire.
+
+    - **Gate A — integrity, not a judgment call:** `errors` must be 0 and the run's own `routing` block must read
+      `{"mode": "retrieval", "k": 8}`. If either fails the arm is void, not weak. No env override is used: the run
+      exercises `config.DEFAULTS` as shipped, which is the point of the arm.
+    - **Gate B — formatting, reusing the reword's published bands so the comparison is not invented after the fact:**
+      ≤ 23/168 unformatted means the reword's benefit survived pruning (23 is the K=8 arm's own figure, the bar this
+      combination must at least match). 24–31 is inconclusive. ≥ 32 means the reword did not survive retrieval, and the
+      formatting hunt item 102 closed as unnecessary has to be reopened.
+    - **Gate C — selection:** ≥ 0.654 (the K=8 arm's 0.7041 minus a 5-point tolerance for a 39–54-row denominator)
+      confirms the gain was not bought with prompt text alone. Below 0.5126 — the `all` + reword arm — would mean
+      retrieval *hurt* on the shipped tree and the flip needs reverting, not re-tuning.
+    - **Gate D — recall invariant:** `expected_exposed` ≥ 165/168, matching both prior arms. This is the clause that
+      stops a smaller catalog scoring as better accuracy by pruning the hard cases away.
+
+    Anything the combined arm changes in the shipped defaults is a separate decision; this scale judges only whether the
+    combination is what the flip claimed to ship.
+
+    **Result, read at 14:22 on 2026-12-09 from `2026-12-09T14-16-22_d9a3a565_aggregate.json` over repeats `af9c006d` /
+    `65fad9ea` / `8a28bb59`. The arm is valid and it does not clear the scale.** Gate A passes outright: `errors` 0, the
+    run's own `routing` reads `{"mode": "retrieval", "k": 8}`, `commit` is `929c5c3`, and no env override was set, so
+    what scored is `config.DEFAULTS` as shipped. Gate D passes on the line: `expected_exposed` is **165/168**, and all
+    three misses are the same case, `sc_hidden_copilot`, whose expected tool is `request_tool` — the deliberate hatch
+    case §5.3 rules out of the row count, which also misses under `all`, so this arm matches both prior arms exactly.
+    **Gate B fails:** pooled `format_miss_rate` 0.20238 is **34/168** unformatted — counted off the stored per-case
+    `outcomes`, not inferred from the rate — which is in the ≥ 32 band, so the formatting hunt item 102 closed as
+    unnecessary reopens (item 107). Gate C lands in the zone the scale deliberately leaves undecided: mean
+    `selection_accuracy` **0.6428** over `scored_cases` 42 / 37 / 41 (27 / 25 / 25 hits; summing the hits rather than
+    averaging the rates gives 0.6417, the same reading), worst repeat 0.6098, is below the 0.654 confirm
+    line and well above the 0.5126 revert line, so retrieval still beats `all` on the shipped tree but cannot be said
+    to have kept the margin it had without the reword. Alongside: `pass_rate` **0.4918** (90/183, worst repeat 0.4754),
+    `hatch_needed_rate` 0.0179 (3/168 — the structural floor, again the one hatch case), `flip_rate` 0.2623.
+
+107. **The reword's formatting fix is arm-specific: it fixes a full catalog and does not survive a pruned one —
+    written at 14:22 on 2026-12-09, after the combined arm's numbers were read.** Four arms now cover the 2×2, each
+    naming its own routing block, and the pooled unformatted counts are `all` 35 → 1 against `retrieval` K=8 23 → 34.
+
+    | arm | commit | per-repeat unformatted | pooled | pass | selection | hit | action_invisible |
+    |---|---|---|---|---|---|---|---|
+    | `all`, no reword | `30465d7` | 13 / 9 / 13 | 35/168 | 0.3825 | 0.4717 | 58 | 42 |
+    | `all`, reword | `60f883e` | 0 / 1 / 0 | **1/168** | 0.5082 | 0.5126 | 81 | 56 |
+    | retrieval K=8, no reword | `30465d7` | 11 / 6 / 6 | 23/168 | 0.5792 | 0.7041 | 94 | 10 |
+    | retrieval K=8, reword (shipped) | `929c5c3` | 9 / 14 / 11 | **34/168** | 0.4918 | 0.6428 | 77 | 19 |
+
+    **The two retrieval arms differ from each other by prompt text only, so the reversal is not a two-variable
+    artifact.** `30465d7` → `929c5c3` is exactly two commits: the reword and the flip. The flip's production delta is
+    `RETRIEVAL_K` 12 → 8, `config.DEFAULTS` mode `all` → `retrieval`, docstrings, and the fail-open ranker wrapper —
+    and the control arm already set both values to 8 and `retrieval` through the env seam, so it routed identically.
+    The wrapper cannot have widened exposure either: `scratch/combined-arm-929c5c3.txt` carries **zero**
+    `[router] tool rank failed` lines, so the fallback path never fired on any of the 183 calls. What is left is
+    `TOOL_PROTOCOL`.
+
+    **What the table does *not* license is "the reword made retrieval worse."** The control's repeats span 6–11 and
+    the shipped arm's span 9–14; those ranges overlap, and the 11-slot gap is barely twice this suite's observed
+    repeat spread. On the `all` side the same comparison is unambiguous — a 34-slot move against a 1-slot spread. So
+    the defensible reading is the transfer failure, not the direction of the residual, and it is the multi-bucket
+    picture that carries it: against the K=8 control the shipped arm moves the wrong way on four independent buckets
+    at once (hit 94 → 77, unformatted 23 → 34, `action_invisible` 10 → 19, `pass_rate` 0.5792 → 0.4918) while the two
+    `all` arms move the right way on the same buckets. Whatever the +11 is, the combination on the branch is worse
+    than the unshipped retrieval arm on every score this suite reports.
+
+    **The mechanism was already named in this section and never followed up.** Item 102's last line reads "**the row
+    count, not the prompt text, is what drives it**", written there about `action_invisible`. Gate B's failure is the
+    same mechanism showing up in the bucket the reword was supposed to have closed: formatting failure tracks how much
+    of the catalog is on the wire, and a cue rewrite only binds when it is not the binding constraint. Item 102 closed
+    the formatting hunt because it fixed the cue-shaped cause; the exposure-shaped cause was never measured, and the
+    34 is the first number against it. Consistent with that, the 18 case ids that fail to parse on the shipped arm are
+    all cluster rows carrying `action` enums — `ro_*`, `sc_*`, `wr_*`, `screen_*`, `web_*` — the same population
+    item 102 fingered, and their exposure was recorded as correct, so the rows were present and still did not teach
+    the shape. **Pruning a catalog therefore removes more than tokens: it removes the in-context demonstrations that
+    make the JSON action shape the obvious thing to emit**, which is the cost item 105 priced as a 45.5% input saving.
+
+    **Consequence, and it is the whole point of pre-registering a scale before spending:** the user's merge condition
+    was that the combined arm clear the gates, and Gate B does not clear, so `line-e-tool-retrieval` stays unmerged at
+    `929c5c3` and `main` keeps `TOOL_ROUTING_MODE = "all"`. The retrieval mechanism, the K=8 depth, the array gate, the
+    fail-open hardening and the hatch floor all stand on their own evidence; what is unproven is only that the shipped
+    prompt text and the pruned catalog are safe *together*. The cheap next move is offline, not paid: re-open item
+    102's hunt as an exposure question and find what the `all` arm's extra rows supply that the reworded prose did not.
 
 ## 15. Where this step's evidence lives
 
@@ -6948,6 +7066,18 @@ item 101's published `format_miss_rate`, not a number in this file. What is *not
 `scratch/flip_sweep.sh` — but raise its `timeout 300` first, see item 104) and
 `scratch/flip-slow-<module>.txt` for the three uncapped re-runs. The `mode="all"` escape hatch that makes every
 inherited-arm test re-verifiable is a one-line env var, so no probe script is needed to re-check any of them.
+
+**The combined arm (§14 items 106–107) adds:** the terminal transcript `scratch/combined-arm-929c5c3.txt` — launch
+time, the printed `routing` block, and the zero `[router] tool rank failed` lines that keep the fail-open wrapper out
+of the attribution — plus four untracked readers: `scratch/read_combined_scores.py` (aggregate and per-repeat scored
+fields, never reply text), `scratch/tally_outcomes.py` (the per-case tally that establishes 34/168 from stored
+`outcome` labels rather than from the pooled rate, which is the check that the rate's denominator is 56 per repeat and
+not 61), `scratch/per_repeat_unformatted.py` (item 107's four-arm table with each arm's per-repeat spread) and
+`scratch/compare_unformatted_sets.py` (which case ids broke in which arm). All of it is reproducible from the durable
+store: the shipped arm is
+`%LOCALAPPDATA%\Kestrel\AgentMemory\evals\runs\2026-12-09T14-16-22_d9a3a565_aggregate.json` over repeats `af9c006d` /
+`65fad9ea` / `8a28bb59`, and its three comparators are `2026-12-09T11-58-00_9ce080f8` (`all`, no reword),
+`2026-12-09T12-03-05_d8304079` (retrieval K=8, no reword) and `2026-12-09T12-19-54_eb9b8f96` (`all`, reword).
 
 ## 16. Appendix F — the standalone roster
 

@@ -337,14 +337,23 @@ Per turn, expose: **core floor ∪ retrieved top-K ∪ last-used-and-granted**, 
    that read it afterwards would record an empty route on every turn and still pass in isolation.
 5. Remove the `raise ValueError` on over-budget (`prompt_router.py:330`) **only after** retrieval is on; it becomes unreachable rather than dangerous. **LANDED 2026-12-09 (spec §14 item 100).** Two corrections to this line as written: the raise had drifted to `prompt_router.py:420-423`, and it was never reachable in the first place — the live budget is 7,600 est tokens against a ~3,703-token largest routed prompt in *both* modes, while `_route_prompt` appends its one forced row *after* routing, outside the check. Removing it turns "catalog grew" from a destroyed user turn into a bigger prompt; `token_count` still rides on the record. Verified by 37 `test_prompt_router` tests plus a 32-module / 1,691-test targeted sweep, all green.
 
-6. Flip the shipped default: `TOOL_ROUTING_MODE` → `retrieval`, `RETRIEVAL_K` → `8`. **DONE 2026-12-09 (spec §14 item
-   102)** — gated on the same-commit A/B and the `TOOL_PROTOCOL` reword, both landed the same day, with
-   `agent._tool_routing_mode` left fail-open so an empty or unknown value still means the whole catalog. The full-tree
+6. Flip the shipped default: `TOOL_ROUTING_MODE` → `retrieval`, `RETRIEVAL_K` → `8`. **Committed on
+   `line-e-tool-retrieval` as `929c5c3` on 2026-12-09 and NOT merged to `main`: the confirming paid arm the flip
+   promised — retrieval and the reword together on the shipped defaults — was spent after the commit, per the user's
+   decision 1, and it failed the pre-registered formatting gate at 34/168. `main` still runs `all`, and the branch
+   carries the unresolved question (spec §14 items 106–107).** Gated on the same-commit A/B at `30465d7` (K=8 beat
+   `all` on selection 0.7041 vs 0.4717 and formatting 23/168 vs 35/168, `errors` 0, `expected_exposed` 165/168 in both
+   arms) and on the `TOOL_PROTOCOL` reword at `60f883e`, both landed the same day, with `agent._tool_routing_mode`
+   left fail-open so an empty or unknown value still means the whole catalog. The full-tree
    sweep that followed the flip found a second hole in that same promise, now closed: a ranker that faults *at query
    time* rather than at build time escaped `expose_tools` and made `_set_turn_route` fail an autonomous route closed,
    so a `/task` was refused outright instead of degrading to the full catalog (spec §14 item 103). The flip is
    confirmed to reach a live turn rather than sit shadowed: `%APPDATA%\Kestrel\config.json` carries no
-   `TOOL_ROUTING_*` key, so `config.DEFAULTS` is what `_tool_routing_mode()` reads.
+   `TOOL_ROUTING_*` key, so `config.DEFAULTS` is what `_tool_routing_mode()` reads — which is also why the failed gate
+   matters: the branch, not `main`, is where a live turn would start pruning a catalog and losing formatting cues with
+   it. **What the combined arm does settle: the reword's 35 → 1 formatting win is `all`-arm-only and does not transfer
+   to a pruned catalog, so the formatting hunt item 102 closed as unnecessary is open again, now as an exposure
+   question rather than a cue-text one (spec §14 item 107).**
 
 ### 5.3 Gates
 
@@ -369,12 +378,20 @@ stays `all` until then.** **SETTLED 2026-12-09 — the same-commit A/B ran, the 
 back before any score was quoted. **Routing:** K=8 pools `pass_rate` **0.5792**, `selection_accuracy` **0.7041**,
 `format_miss_rate` **23/168** against `all`'s **0.3825**, **0.4717**, **35/168**, and `expected_exposed` is
 **165/168 in both arms** — the clause that stops the accuracy gain being an artifact of pruning hard cases away. K=8
-is not free: `wrong_tool` 23 → 29, `refusal` 10 → 12, and **token cost is still unmeasured**, because the run records
-carry no token field and 23.1 → 12.6 rows/turn is a payload proxy, not a bill. **Formatting:** rewording the two
+is not free: `wrong_tool` 23 → 29, `refusal` 10 → 12, and **token cost, now measured offline, turns out not to be the
+argument for this phase** — 6,883 → 3,753 estimated tokens per turn (−45.5%, `agent._estimate_prompt_tokens` on the
+routed prompt plus the advertised array, no model call; spec §14 item 105). At `deepseek-flash`'s published peak
+cache-miss rate that is about **$0.94 per 1,000 turns**, and from a turn's second step onward much less, because
+DeepSeek bills cached prefix input 50–100× cheaper and `MAX_STEPS_PER_TURN` is 30. The run records still carry no token
+field, so 23.1 → 12.6 rows/turn remains a payload proxy rather than a bill, and the dollar figures are bounded by two
+published rates rather than measured. **The case for this phase was always selection and formatting, not cost — and
+the formatting half is what later broke the flip (spec §14 item 107).** **Formatting:** rewording the two
 `TOOL_PROTOCOL` sentences into the JSON shape the surrounding instruction already demands, with nothing else changed
 and the same `all` arm, moved unformatted replies **35/168 → 1/168** at `60f883e` (`pass_rate` 0.3825 → 0.5082,
 `selection_accuracy` 0.4717 → 0.5126, and `scored_cases` *rose* 39/44/40 → 52/52/54, so the denominator hazard runs
-the honest way for once). The verdict scale — ≤ 24 works, 25–31 inconclusive, ≥ 32 fails — was written down before the
+the honest way for once). **That 34-slot win is an `all`-arm result: the same reword on the same tree with retrieval at
+K=8 scored 34/168, so the fix does not transfer to a pruned catalog and the "cue was the formatting driver" reading is
+true only of the full catalog (spec §14 item 107).** The verdict scale — ≤ 24 works, 25–31 inconclusive, ≥ 32 fails — was written down before the
 treatment number was read. Checked per case rather than in the pooled rates: the 35 slots sit on 20 distinct ids, of
 which 8 hit in all three repeats and 6 hit in some; the 6 that never hit are now 4 × `action_invisible` and 2 ×
 `wrong_tool`, i.e. **`action_invisible` (42 → 56 here, 10 on the K=8 arm) is the largest loss bucket and is driven by
