@@ -343,14 +343,13 @@ class PromptInjectionTests(LessonTestBase):
             prompt = agent._build_plan_prompt("hello", "")
 
         self.assertIn(block, prompt)
-        self.assertLess(prompt.index('load_skill("local:core_tools")'),
-                        prompt.index(block))
+        self.assertLess(prompt.index(agent.TOOL_PROTOCOL), prompt.index(block))
 
     def test_no_lessons_still_leads_with_the_tool_index(self):
         with mock.patch.object(em, "learned_lessons_block", return_value=""):
             prompt = agent._build_plan_prompt("hello", "")
 
-        self.assertIn('load_skill("local:core_tools")', prompt)
+        self.assertIn(agent.TOOL_PROTOCOL, prompt)
         self.assertNotIn("[LEARNED LESSONS]", prompt)
 
     def test_prompt_budget_holds_with_a_full_lessons_block(self):

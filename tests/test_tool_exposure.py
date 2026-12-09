@@ -562,8 +562,8 @@ class FormattingCueTests(unittest.TestCase):
 
     def test_a_forced_row_joins_the_catalog_rather_than_starting_a_second_one(self):
         # The splice is retrieval-only: under `all`, `load_skill` is already in
-        # the sorted catalog, so `agent.py:1434`'s branch never runs. When it does
-        # run it appends "\\n\\n- load_skill: ...", which leaves the forced row
+        # the sorted catalog, so the branch in `_route_prompt` never runs. When
+        # it does run it appends "\\n\\n- load_skill: ...", which leaves the row
         # outside the list it belongs to — a one-row block, blank-lined, sitting
         # directly above the protocol text. The row must join the list.
         self._mode("retrieval", ranked=["media", "system", "info"])
@@ -581,17 +581,15 @@ class FormattingCueTests(unittest.TestCase):
         prompt, _selected = agent._route_prompt("play some music")
         self.assertEqual([], self._row_gaps(prompt))
 
-    @unittest.expectedFailure
     def test_a_prompt_that_forbids_call_syntax_does_not_demonstrate_it(self):
-        # The shared hazard, and the reason this leg is expected-failure rather
-        # than a fix: `JSON_TOOL_CALL_INSTRUCTION` says "Never write tool(\"arg\")
-        # or XML", while `agent.py:1309`'s TOOL_PROTOCOL opens with
-        # 'Call load_skill("local:core_tools") for unknown tool input formats.'
-        # That is the only call-shaped token in the prompt and it sits at the end
-        # of the instruction block, which is exactly the form the 28 replies took.
-        # Rewording it changes what every live turn is told, so it is the user's
-        # call, not a test fix. When someone rewords it this leg turns into an
-        # unexpected success, which is the reminder to update §14 item 101.
+        # The shared hazard from spec item 101. `JSON_TOOL_CALL_INSTRUCTION`
+        # forbids `tool("arg")`, so any cue written in that shape elsewhere in
+        # the same prompt teaches the syntax the prompt bans -- and this leg
+        # sits at the end of the instruction block, nearest the response point.
+        # `TOOL_PROTOCOL` used to open with 'Call load_skill("local:core_tools")
+        # ...'; it now states the JSON form, and this leg keeps it there.
+        # Not expected-failure any more: an accidental revert here turns the
+        # module red instead of quietly passing.
         self._mode("all")
         with mock.patch.object(agent.memory, "get_user_model_block",
                                return_value=""):

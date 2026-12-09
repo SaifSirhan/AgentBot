@@ -1305,8 +1305,12 @@ def _available_tool_names():
         return advertised
     return advertised - {copilot_tool.SCREEN_COPILOT_TOOL}
 
+# Both lines use the JSON shape deliberately. The block is appended to a text
+# prompt whose call instruction forbids `tool("arg")`; a cue written in that
+# banned shape is the one token a model can copy (spec item 101).
 TOOL_PROTOCOL = (
-    'Call load_skill("local:core_tools") for unknown tool input formats.\n'
+    'For an unknown tool input format, output '
+    '{"tool": "load_skill", "input": "local:core_tools"}.\n'
     'If a tool is not listed, output '
     '{"tool": "request_tool", "input": "tool_name"}.'
 )

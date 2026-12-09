@@ -117,8 +117,8 @@ class SkillIntegrationTests(unittest.TestCase):
     def test_prompt_index_points_at_the_core_tools_manual(self):
         prompt = agent._build_plan_prompt("hello", "")
         self.assertIn("Available tools:", prompt)
-        self.assertIn('load_skill("local:core_tools")', prompt)
-        self.assertIn("for unknown tool input formats.", prompt)
+        self.assertIn(agent.TOOL_PROTOCOL, prompt)
+        self.assertIn("unknown tool input format", prompt)
         self.assertIn(
             'To call a tool, output ONLY a JSON object: {"tool": "tool_name", '
             '"input": "tool_input"}. Never write tool("arg") or XML.', prompt)
