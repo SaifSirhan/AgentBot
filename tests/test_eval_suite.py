@@ -651,5 +651,65 @@ class ModuleEntryTests(unittest.TestCase):
         self.assertIn("hatch_needed_rate", out.getvalue())
 
 
+class OracleCeilingTests(unittest.TestCase):
+    """Spec §14 item 86 was retracted; both arms stay pinned so it cannot come back.
+
+    The item claimed four `selection_v2` cases are unmarkable even by an oracle that
+    answers with the fixture's own `expected_tool`, capping every run at 0.9286. A
+    two-arm probe showed the cap belonged to that rehearsal oracle, which answered a
+    tool and an act but never the argument: all four cases are precisely the four
+    carrying `expected_input_contains`. Both arms are asserted because a single "the
+    suite is not capped" test would still pass if the scorer's input check were
+    deleted — which is the regression worth catching.
+    """
+
+    def setUp(self):
+        suite = json.loads(V2_PATH.read_text(encoding="utf-8"))
+        self.cases = [c for c in suite["cases"] if c.get("expected_tool")]
+        self.tool_names = {c["expected_tool"] for c in self.cases}
+
+    def _score(self, case, with_argument):
+        payload = {"action": case["expected_action"]} if case.get("expected_action") else {}
+        if with_argument and case.get("expected_input_contains"):
+            payload["pattern"] = case["expected_input_contains"]
+        action = {"tool": case["expected_tool"], "input": payload}
+        actual = evals._call_pair(action["tool"], action)
+        raw = json.dumps(action)
+        passed = evals._case_passed(case, actual, str(action["input"]))
+        return passed, evals._outcome(case, actual, raw, passed, False, self.tool_names)
+
+    def test_a_complete_oracle_marks_every_tool_case(self):
+        misses = [c["id"] for c in self.cases if not self._score(c, True)[0]]
+        self.assertEqual([], misses,
+                         "these cases are unmarkable even when the oracle answers the "
+                         "argument the fixture demands: %s" % ", ".join(misses))
+
+    def test_an_oracle_that_skips_the_argument_misses_exactly_the_constrained_cases(self):
+        constrained = sorted(c["id"] for c in self.cases if c.get("expected_input_contains"))
+        misses = sorted(c["id"] for c in self.cases if not self._score(c, False)[0])
+        self.assertEqual(constrained, misses)
+        self.assertEqual(4, len(misses),
+                         "the input arm covers a different set than the one §14 item 86 "
+                         "mistook for a scorer ceiling: %s" % ", ".join(misses))
+
+    def test_a_missing_argument_scores_as_wrong_tool_not_action_invisible(self):
+        # This mislabel is why the old rehearsal read as a comparison bug: the act IS
+        # present, so _outcome cannot reach action_invisible and falls through.
+        case = next(c for c in self.cases if c["id"] == "wr_move_files")
+        passed, outcome = self._score(case, False)
+        self.assertFalse(passed)
+        self.assertEqual("wrong_tool", outcome)
+        self.assertEqual(("files", "move"),
+                         evals._call_pair(case["expected_tool"], {"action": "move"}))
+
+    def test_answering_the_argument_turns_that_miss_into_a_hit(self):
+        # Positive control for the pin above: a reply that names the argument passes, so
+        # the arm is doing real work rather than failing every case.
+        case = next(c for c in self.cases if c["id"] == "wr_move_files")
+        passed, outcome = self._score(case, True)
+        self.assertTrue(passed)
+        self.assertEqual("hit", outcome)
+
+
 if __name__ == "__main__":
     unittest.main()
