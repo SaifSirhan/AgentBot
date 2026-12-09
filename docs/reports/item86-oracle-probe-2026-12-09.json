@@ -1,0 +1,85 @@
+{
+ "summary": {
+  "suite": "selection_v2",
+  "cases": 61,
+  "tool_cases": 56,
+  "ask_cases": 5,
+  "input_constrained": [
+   "sc_kali_task",
+   "sc_set_volume",
+   "web_fetch",
+   "wr_move_files"
+  ],
+  "generated": "2026-12-09T02:58:54.526580+00:00",
+  "item86_claim": {
+   "published_ceiling": 0.9286,
+   "weak_arm_reproduces_it": true,
+   "weak_arm_misses_are_exactly_the_input_constrained_set": true,
+   "complete_arm_reaches_1.0": true,
+   "verdict": "oracle artifact: a fully correct answer is markable, so the suite has no 0.9286 ceiling"
+  }
+ },
+ "arms": {
+  "weak": {
+   "selection_accuracy": 0.9286,
+   "hits": 52,
+   "scored": 56,
+   "missing": {
+    "sc_kali_task": {
+     "outcome": "wrong_tool",
+     "actual": [
+      "kali_task",
+      null
+     ],
+     "expected": [
+      "kali_task",
+      null
+     ],
+     "input": ""
+    },
+    "sc_set_volume": {
+     "outcome": "wrong_tool",
+     "actual": [
+      "system",
+      "volume"
+     ],
+     "expected": [
+      "system",
+      "volume"
+     ],
+     "input": ""
+    },
+    "web_fetch": {
+     "outcome": "wrong_tool",
+     "actual": [
+      "web",
+      "fetch"
+     ],
+     "expected": [
+      "web",
+      "fetch"
+     ],
+     "input": ""
+    },
+    "wr_move_files": {
+     "outcome": "wrong_tool",
+     "actual": [
+      "files",
+      "move"
+     ],
+     "expected": [
+      "files",
+      "move"
+     ],
+     "input": "{'action': 'move'}"
+    }
+   }
+  },
+  "complete": {
+   "selection_accuracy": 1.0,
+   "hits": 56,
+   "scored": 56,
+   "missing": {}
+  }
+ }
+}

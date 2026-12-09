@@ -5803,6 +5803,34 @@ commit or push without a new explicit ask.
     model error, and any gate expressed as an absolute accuracy must be stated against 0.9286, not 1.0. Fixing it
     means retargeting the three fixtures **and** finding the fourth's comparison bug, which changes the fixture and
     therefore invalidates the anchor; it is sequenced *after* §4.3's accuracy gate is settled, not before.
+    **RETRACTED 2026-12-09 — the ceiling was the probe, not the scorer, and there is no comparison bug.** Re-derived
+    after the original rehearsal script was found to be gone from both trees, so its oracle could not be audited and
+    the claim had to be re-tested rather than trusted (`scratch/item86_oracle_probe.py`, published as
+    `docs/reports/item86-oracle-probe-2026-12-09.json`, zero provider calls, no `agent` import, no writes outside its
+    own report). Two arms differing in exactly one variable: **weak** (tool + act, no argument — what this item
+    describes) scores **52/56 = 0.9286** and misses **precisely the four ids named above**; **complete** (tool + act +
+    the argument the fixture itself demands) scores **56/56 = 1.0000**. The weak arm reproducing both the figure and
+    the miss list is the control that makes the second arm meaningful — the probe first re-observes the original
+    result, then changes one thing about it. The mechanism: all four cases are the *only* four in the suite carrying
+    `expected_input_contains` (`evals_suites/selection_v2.json` lines 23, 32, 39, 53), `run_suite` takes the scored
+    input string from the reply's own `input` (`evals.py:401`), `_case_passed` fails any reply missing that substring
+    (`evals.py:510`), and because the weak oracle's act *is* present the case cannot land on `action_invisible`
+    (`evals.py:263`) — it falls through to `wrong_tool` (`evals.py:266`). So the "right pair, wrong verdict" signature
+    that read like a comparison bug is the documented behaviour of an argument check the oracle never tried to satisfy.
+    **What this voids, in order:** (a) the suite has no 0.9286 ceiling, so §4.3's 0.5708 anchor is ~57% of
+    achievable, not ~61%, and every gate stated against 0.9286 is restated against 1.0; (b) the instruction above
+    that "a miss on those four case ids must never be recorded as a model error" is **withdrawn for live runs** — a
+    model that moves the wrong files, or never names the pattern, is wrong, which is what the fixture is checking;
+    (c) the split "three fixture drift + one comparison bug" is wrong twice over — all four missed identically, and
+    retired-spelling drift caps nothing (the retired names resolve to the right pair fine, as the complete arm shows);
+    (d) the claimed cost of fixing it — "changes the fixture and therefore invalidates the anchor", needing a paid
+    re-anchor — **does not exist**, because the correct change is in the rehearsal oracle and touches no fixture.
+    Item 19's retarget may still be worth doing for tidiness; it is no longer load-bearing for any number here.
+    **What was deliberately NOT changed:** `evals._case_passed`'s input arm. Deleting it would have made the probe
+    agree with this item's original diagnosis and is exactly the "no test weakened" line §4.3 holds. Pinned instead
+    by `tests/test_eval_suite.py::OracleCeilingTests`, which asserts *both* arms — 56/56 for a complete oracle and
+    52/56 for a tool-and-act-only one — so removing the input check turns the second assertion red rather than
+    quietly flattering the suite.
 87. **A repeat-set whose errors are lopsided is not a measurement, and the aggregate will happily average it** —
     the 2026-12-08 paid run of `python -m evals --repeats=3` finished in 14 minutes reporting **errors 128 of
     183**. Per repeat: `1d2fd578` had **6** errors and scored 0.4262 / selection_accuracy 0.52 over 50 scored
@@ -5843,6 +5871,106 @@ commit or push without a new explicit ask.
     (15,304 today, ~4,790 to remove), and the prompt's rule text gets no gate until it has its own baseline.
     Phase 1's lesson, restated for Phase 2: after a namespace collapse, every downstream list of tool names is a
     liability until it is re-derived from the catalog the model actually sees.
+
+**Rulings landed 2026-12-09.** The K=8 sweep closed §5.3's accuracy gate, so the open §14 ledger was triaged in the
+same sitting rather than left to accrete. Items 89–98 below are rulings, not findings: each disposes of a named set of
+earlier items and states the decision to implement, and the item text it closes stays authoritative for that item's
+specifics. Provenance honestly: I read items 11, 19, 21, 22, 23, 84, 85, 86, 87 and 88 in full; the remaining item
+numbers grouped below come from a triage pass over §14, and every one of them was spot-checked against its own entry
+before being named here. An earlier draft of this block claimed items 21/22/23 were the *only* entries literally
+requesting a ruling — that came from a phrase grep and was wrong; roughly seventeen more were ruling-owed.
+
+89. **R1 — proof or confession, no third option (closes 15, 18, 25, 36, 57).** Every one of these asks for a
+    measurement that is either already obtainable offline or is blocked on a paid run the user has not approved.
+    Ruled: a claim in this spec may carry one of exactly two labels — **measured** (with commit, command, and the file
+    or report holding the number) or **not verified** (with the specific thing that would verify it). No
+    "should", no "expected to", no silent present tense. Where a number already exists but predates the namespace
+    collapse, it is re-measured or annotated stale at the point of use, never quietly reused; this is the same
+    discipline item 88's floor-name audit applies to lists, applied to figures. Cost of the ruling is near zero and it
+    is what makes items 87 and 99 below possible — both are cases where reading the provenance rather than the headline
+    changed the verdict.
+90. **R2 — the canonical key outlives the rename (closes 35, 41).** These items are different faces of one mistake:
+    treating a tool's *name* as its identity. After the collapse the identity is the advertised row plus its action,
+    and `tool_registry.ALIASES` is the only thing that makes old text still resolve. Ruled: **aliases are permanent
+    public surface.** Nothing may assume a retired spelling is dead — not fixtures, not lessons, not stored macros,
+    not the roadmap's lists — and any list of tool names that is meant to be *counted* must be re-derived from
+    `agent._available_tool_names()` (Ruling A's seam) rather than maintained. Item 19's retired-spelling fixtures stay
+    valid for this reason; they exercise the alias path, which is a feature to keep rather than drift to erase.
+91. **R3 — keyword rows get their own commit, never folded into a semantic-behaviour commit (closes 28, 29, 30, 32,
+    37, 43, 49, 50, 59).** All nine are about the retrieval scorer's keyword boost: its weights, its normalization, its
+    interaction with the vector arm, and how each of them should be attributed in history. Ruled as done in substance
+    by `f05ee7a` plus `e7fa3a5` (the exposure instrumentation) with the consequence recorded here: **the vector arm
+    alone is known weak on short imperatives**, which was demonstrated rather than assumed ("remember I like black
+    coffee" class), so the boost is load-bearing for retrieval quality and must not be reverted as an optimization. Any
+    future sweep that changes `TOOL_ROUTING_K` or the boost must re-run the exposure measurement, because the boost
+    changes *which* rows surface, not merely their order.
+92. **R4 — no new schema machinery (closes 26, 27, 31, 48, 67).** These propose richer per-tool schemas, generated
+    descriptions, and structural ways to shrink the advertised array. Ruled: **declined for Phase 2.** §5.3's array
+    gate is now met by row-count pruning alone (15,304 chars against the 10,514 ceiling is closed by reaching ≤ 20
+    rows, and the char limit is the same constraint seen from the other side, per Ruling B). Adding a schema layer to
+    buy bytes the router already buys with rows would be a second mechanism for one problem, and it would widen the
+    distance between what the catalog advertises and what execution accepts — the exact seam that produced items 88
+    and 99. Revisit only if a future catalog cannot fit the row ceiling, which is a different failure than the one
+    these items describe.
+93. **R5 — undo may only promise what it can invert (closes 33).** Ruled in the direction `a715e97` already
+    implemented: the volume/mute slice advertises undo for state it captured in the same turn and says plainly that it
+    cannot restore anything else. No broadening. The general form, which is what item 33 was reaching for: **a tool's
+    advertised capability must not exceed the evidence it holds at call time** — the same invariant the
+    dynamic-tool-grant rule applies to `DONE` (a grant is not a result), applied to claims about reversibility.
+94. **R6 — delete what nothing reads (closes 51, 60).** Ruled: unused code goes, and it goes in the commit that proves
+    it unused, with the proving grep in the message. Not "flagged for later" — an item that says *nothing references
+    this* is already the whole investigation, and leaving it open only makes the next audit pay for it again. Scope
+    guard kept from the standing constraint: this is deletion of dead producers, never deletion or weakening of a test,
+    and a grep that finds nothing in-tree is not proof nothing reads it from `%LOCALAPPDATA%` state — check the stores
+    too before calling a field dead.
+95. **R7 — measurement hygiene (closes 11, 12, 85; re-scopes 19; leaves 84 open).** One commit one variable; never two
+    sweeps at once; never a mutation probe beside a sweep; a code edit during a sweep voids that sweep; cross-tree
+    numbers during a sweep come from AST plus `git show`, never from importing `agent`. All four rules were exercised
+    for real in this slice — the K=8 run sat on an untouched `7ceabb0` while the item-86 probe was *written* but not
+    executed, and the probe's gitignored scratch path was checked with `git check-ignore` before the run so the
+    commit attribution stayed clean. Item 19 is re-scoped by item 86's retraction: retargeting retired spellings is
+    tidiness, not gate-blocking. **Item 84 stays open** — the scoreboard/`RAW_DETAIL_CHARS` question is a real
+    unfunded decision and I am not ruling it closed for company.
+96. **R8 — a test name states the assertion (closes 62, 70).** Ruled: any name that describes a *mechanism*
+    ("…wires the router") rather than a *behaviour* ("…prunes the array to ≤ 20 rows") is renamed at the next touch,
+    and any test that would still pass if the behaviour it claims were removed is treated as a finding about the test,
+    not a pass. This is the rule item 86's pin follows: `OracleCeilingTests` asserts **both** oracle arms on purpose,
+    because a single "the suite is not capped" assertion would survive deleting the scorer's input check — the pin had
+    to be written so the bad change turns it red.
+97. **R9 — the process commits (closes 20, 21, 23, 24, 44, 45, 47, 55, 58, 61).** These are documentation, naming,
+    and sequencing asks with no design content. Ruled in bulk, and the recurring decisions among them: stage files by
+    name (`git add -A` is banned here — it is how the 22-file dirty tree happened), high-risk automation stays
+    default-deny, secrets are entered only by the user and never read from `.env` (probe *shape* only), audits report
+    and never auto-fix (`ruff --fix` is not available as an action), pushes happen only when asked, and paid model
+    calls need explicit approval each time — announcing that a run is *ready* is not authorization and never converts a
+    notification into one.
+98. **R10 — item 22 is its own slice, scheduled first after Phase 2, not folded into Phase 2's tail.** Item 22 is the
+    delete-evidence gap: a claim of deletion needs the same receipts that the undo and grant paths were made to carry.
+    Ruled: it is a behaviour change to a verification path, which makes it independently testable and independently
+    breakable, and Phase 2 step 5 (`prompt_router.py:330`'s over-budget `ValueError`, now unblocked by the routing
+    measurement) is a mechanical removal with different blast radius. Bundling them would let a router regression
+    masquerade as a verification regression. Sequenced: step 5 → item 22.
+99. **`selection_accuracy` has a conditional denominator, so a routing "win" read off it is mostly the denominator
+    moving — measured 2026-12-09, zero new spend.** §4.3's anchor is `2026-12-08T21-30-36_d3fc7826_aggregate.json`
+    (`7296116`, `routing: null`): mean **0.5708**. The K=8 result is
+    `2026-12-09T10-37-42_15082f03_aggregate.json` (`7ceabb0`): mean **0.7323**, a headline gain of **+0.162**. Read
+    per repeat first, per item 87's rule: all three repeats recorded **errors 0**, and their `scored_cases` were
+    **44 / 36 / 45**, not 56. That is the tell. `_score_results` divides accuracy by `decided` only — outcomes in
+    {`hit`, `wrong_tool`, `action_invisible`} — so `unformatted` and `refusal` leave the denominator entirely, and a
+    model that stops formatting its tool call *raises* selection accuracy while doing worse. Expanding both sets to
+    the same 168 tool-case slots (3 repeats × 56), from the stored rates: hits **88 → 91**, `wrong_tool` **19 → 23**,
+    `action_invisible` **47 → 11**, `format_miss` **2 → 30**, refusal **11 → 13**. So the honest numbers are
+    **91/168 = 0.5417 against 88/168 = 0.5238, i.e. +0.018 — inside the ±0.04 noise band the user set in ruling 4**,
+    and `pass_rate` agrees: 0.5246 → 0.5628, **+0.038**, also inside noise. Roughly 89% of the headline gain is the
+    denominator shrinking. The `action_invisible` collapse is not routing either — it belongs to the item-84-adjacent
+    planner work and to the same relabeling the probe had to reason about at `evals.py:263`. **What this changes:** the
+    accuracy gate *passes* (worst repeat 0.6136 > floor 0.5308) and `hatch_needed_rate` 0.0179 clears the <5% clause
+    exactly matching the offline prediction, so retrieval may be switched on; but the claim carried forward is **"does
+    not measurably degrade selection"**, never "improves selection by 16 points", and the regression that the data
+    actually shows is **format compliance**: unparseable replies went from 2 of 168 to 30 of 168, a 15× rise that a
+    pruning catalog plausibly causes by hiding the row whose description was the model's formatting cue. That is the
+    open risk to watch, and it is invisible in every headline this suite prints. Standing rule added to §4.3's reading
+    list: **quote `pass_rate` for comparisons, and quote `scored_cases` alongside any accuracy.**
 
 ## 15. Where this step's evidence lives
 
@@ -6502,13 +6630,35 @@ ruling 4's 0.42 floor). Reproducing them needs no memory of this session: the du
 `python -m tools_payload`, the eval is `python -m evals --repeats=3`, and the routed-exposure figure is a
 `prompt_router` call per case — the driver lived at `scratch/step10_routed_exposure.py` and is reconstructible
 from §14 item 73's text plus the published JSON's own shape. What is *not* durable, and is therefore recorded
-with its numbers rather than its path: the offline rehearsal (`scratch/rehearse_eval_run.py`, which proved the
-fixture's 0.9286 oracle ceiling and that the harness writes nothing when `_write_run` is stubbed), the
+with its numbers rather than its path: the offline rehearsal (`scratch/rehearse_eval_run.py`, which showed
+`_write_run` writes nothing when stubbed and whose oracle scored 0.9286 — a figure this section formerly attributed
+to the fixture, wrongly; see item 86's retraction, and note the script is gone from both trees so its own oracle
+could not be audited and the claim was re-derived instead, by `scratch/item86_oracle_probe.py` →
+`docs/reports/item86-oracle-probe-2026-12-09.json`), the
 §14-triage worksheet (`scratch/step14-triage.md`, 58 items classified), and the sweep's per-module logs
 (`scratch/step10-merged-tip-20261208-154939/`, 140 files) whose aggregate is the JSON above. The §2 reconciliation
 correction is reproducible without a scratch file: parse `git show 261347e:agent.py` with `ast`, collect
 `ToolSpec(name=…)` literals, and diff against the dump's name lists — that yields 123 `VALID_TOOLS`, 9
 un-advertised, 30 registered-and-advertised, and 84 unregistered default rows.
+
+**Phase 2 steps 1–4 (2026-12-09) — where its evidence lives.** Three durable artifacts, none of them a scratch
+file: `docs/reports/item86-oracle-probe-2026-12-09.json` (both oracle arms, each miss listed by case id with the
+substrings it lacked, plus the self-checks that make the second arm mean anything — the weak arm must reproduce the
+published 0.9286 *and* its exact miss list before the complete arm is allowed to contradict the interpretation);
+`tests/test_eval_suite.py::OracleCeilingTests` (the same two arms as an assertion pair, so deleting the scorer's input
+check turns the pin red instead of flattering the suite); and the eval store's
+`2026-12-09T10-37-42_15082f03_aggregate.json` with repeats `6c639433` / `9302e01b` / `68ae6e30`, all at commit
+`7ceabb0`, all **errors 0**, all carrying `"routing": {"mode": "retrieval", "k": 8}` — the field that proves the
+sweep actually exercised the router rather than the default `all` catalog. Rerunning it needs no memory of this
+session and no `.env` edit: the seam is `TOOL_ROUTING_MODE` / `TOOL_ROUTING_K`, which override `config.DEFAULTS`
+without touching secrets, and the command is `TOOL_ROUTING_MODE=retrieval TOOL_ROUTING_K=8 python -m evals
+--repeats=3`. Item 99's fixed-denominator arithmetic is reconstructible from the stored per-repeat rates alone
+(multiply each rate by the fixture's 56 tool cases; `scored_cases` × `selection_accuracy` gives the hits), so the
+88 → 91 comparison does not depend on any number written in this file. What is *not* durable:
+`scratch/item86_oracle_probe.py` (gitignored; reconstructible from item 86's retraction text, which names the two
+arms, the one variable between them, and the four line numbers in `evals.py` it exercises) and the K=8 stdout log in
+the user's temp dir — the JSON in the eval store is the record, the log only proves the run made 183 model calls and
+lost none of them.
 
 ## 16. Appendix F — the standalone roster
 
