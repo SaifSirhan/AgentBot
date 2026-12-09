@@ -1323,6 +1323,15 @@ TOOL_PROTOCOL_NATIVE = (
     'If a tool is not listed, call request_tool with its name.'
 )
 
+# The hatch both protocols advertise. Ruling A keeps it out of the catalog -- it
+# is protocol, not a row -- so it never reaches the exposure lists and each native
+# array builder has to add it itself. A hatch the prompt names but the tool-call
+# guard rejects is worse than no hatch: the turn spends its retries on
+# "'request_tool' is not a valid tool name" and ends in an apology.
+REQUEST_TOOL = "request_tool"
+REQUEST_TOOL_DESCRIPTION = ('Add a tool to this turn, then call it next. '
+                            'input: "tool_name"')
+
 
 def _estimate_prompt_tokens(text):
     return len(text) // 4
@@ -1448,6 +1457,8 @@ def _clear_stop_event():
 
 
 def _router_tool_description(name):
+    if name == REQUEST_TOOL:
+        return REQUEST_TOOL_DESCRIPTION
     for tool in prompt_catalog.build_tools(frozenset(_available_tool_names())):
         if tool.name == name:
             return tool.description
@@ -1999,8 +2010,12 @@ def _native_action(user_request, native_context, transcript, max_retries=2):
     messages.extend(native_tools.messages_from_transcript(transcript))
 
     allowed = set(getattr(_ROUTED, "allowed", None) or ()) or set(_available_tool_names())
-    tools = native_tools.build_specs(sorted(allowed - {"chat", "done"}),
-                                     TOOL_REGISTRY, _router_tool_description)
+    # The autonomous loop already carries the hatch (see
+    # _autonomous_native_reply's `extras`); this path has to match it or a
+    # per-turn pruned tool can never come back.
+    names = (allowed - {"chat", "done"}) | {REQUEST_TOOL}
+    tools = native_tools.build_specs(sorted(names), TOOL_REGISTRY,
+                                     _router_tool_description)
 
     for _attempt in range(max_retries + 1):
         _raise_if_stopped()
@@ -2012,7 +2027,7 @@ def _native_action(user_request, native_context, transcript, max_retries=2):
             return None, None, False
 
         actions, rejects = native_tools.actions_from_tool_calls(
-            message, valid_names=VALID_TOOLS, allowed=allowed,
+            message, valid_names=VALID_TOOLS | {REQUEST_TOOL}, allowed=names,
             object_input_tools=OBJECT_INPUT_TOOLS, aliases=ALIASES)
         if rejects:
             print(f"\n[Native call rejected] {rejects[0]}")
@@ -8996,7 +9011,7 @@ def _autonomous_native_reply(messages):
     allowed = set(getattr(_ROUTED, "allowed", None) or ())
     if not allowed:
         return None
-    extras = {"request_tool", "finish"}
+    extras = {REQUEST_TOOL, "finish"}
     names = sorted((allowed - {"chat", "done"}) | extras)
     tools = [dict(spec) for spec in native_tools.build_specs(
         names, TOOL_REGISTRY, _router_tool_description)]
