@@ -5972,6 +5972,37 @@ requesting a ruling — that came from a phrase grep and was wrong; roughly seve
     open risk to watch, and it is invisible in every headline this suite prints. Standing rule added to §4.3's reading
     list: **quote `pass_rate` for comparisons, and quote `scored_cases` alongside any accuracy.**
 
+100. **Phase 2 step 5 landed 2026-12-09: the over-budget `ValueError` is gone, and the guard was never the thing
+    protecting the budget.** §5.2 step 5 was "remove `prompt_router`'s over-budget raise once retrieval is on"; item
+    98 sequenced it step 5 → item 22, not the reverse (the docs commit `0e30813` says "item 22 … before §5.2 step 5",
+    which inverts the ruling — corrected here rather than rewritten in history, per the no-amend rule). Two facts made
+    the removal correct rather than merely convenient:
+    - **The line cite had drifted.** Item 98 cites `prompt_router.py:330`; by the time step 5 ran the raise sat at
+      :420-423, after the prompt was assembled. `build_dynamic_prompt`'s signature is what :330 now is. Treat every
+      bare line cite in this doc as a symbol-plus-region, not an address.
+    - **The guard did not fire today in either mode, and could not have caught the case that matters.** The live call
+      site (`agent.py:1417` `_route_prompt`) passes `max_tokens=MAX_PROMPT_TOKENS` = 7,800 with `reserve_tokens=200`,
+      against `_estimate_prompt_tokens = len(text)//4` (`agent.py:1336`); the largest routed prompt measured in the
+      payload probes is 14,813 chars ≈ 3,703 est tokens, so budget 7,600 has ~2× headroom at K=8 *and* at `all`.
+      Meanwhile `_route_prompt` appends the forced `load_skill` row **after** routing returns (:1433-1436), so the one
+      line the router genuinely cannot bound was already outside the check. The raise bounded a quantity that had
+      margin and skipped the one that did not.
+    What removing it changes: nothing upstream caught `ValueError` from `_route_prompt` — grep shows the only callers
+    are `agent.py:1599` and `:1700`, plus scratch drivers — so a catalog bump produced a hard failure of the user's
+    turn rather than a larger prompt. The router's contract has always been "never hide a tool to fit the budget";
+    raising honoured that by destroying the turn instead. `RoutedPrompt.token_count` still travels, so the condition
+    stays visible in the record rather than silent. `budget <= 0` still raises: that is a malformed config, not an
+    over-budget prompt. Tests were retargeted, not deleted — `test_budget_raises_instead_of_hiding_tools` became
+    `test_an_over_budget_prompt_is_returned_rather_than_raised` (asserts the full catalog survives *and*
+    `token_count > max_tokens`), and `test_budget_guard_keeps_the_complete_catalog` became
+    `test_an_under_budget_prompt_keeps_every_tool`, which states what its name always promised. The retargeted test
+    was run against the module *before* the raise was removed and errored with exactly
+    `ValueError: Full toolset and rules exceed token budget…` (37 tests, `FAILED (errors=1)`), so the red reason is
+    on record rather than assumed.
+    Verification: `tests.test_prompt_router` 37 OK, then a targeted sweep of all 32 modules that import
+    `prompt_router` or route a turn — `scratch/step5-targeted-sweep-20261209-112227.txt`, one subprocess each,
+    **1,691 tests, rc=0, 0 failures, 0 errors** — run with the step-5 edit in the tree and no other mutation.
+
 ## 15. Where this step's evidence lives
 
 Nothing needed to reproduce a number by hand: `scratch/baseline_4a7fa32.txt` +
@@ -6659,6 +6690,12 @@ without touching secrets, and the command is `TOOL_ROUTING_MODE=retrieval TOOL_R
 arms, the one variable between them, and the four line numbers in `evals.py` it exercises) and the K=8 stdout log in
 the user's temp dir — the JSON in the eval store is the record, the log only proves the run made 183 model calls and
 lost none of them.
+
+**Phase 2 step 5 (2026-12-09) — where its evidence lives.** The durable record is §14 item 100 plus the code: the
+removed guard is its own diff, and the two retargeted tests in `tests/test_prompt_router.py` carry the contract in
+their names, so no probe script is needed to reconstruct what step 5 asserted. What is *not* durable:
+`scratch/step5-targeted-sweep-20261209-112227.txt` (gitignored; 32 router-touching modules, 1,691 tests, all rc=0) —
+rerunnable with `python -m unittest tests.<module>` one module at a time for the 32 names it lists.
 
 ## 16. Appendix F — the standalone roster
 

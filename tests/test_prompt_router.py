@@ -155,17 +155,28 @@ class RoutingTests(unittest.TestCase):
                 count_tokens=words,
             )
 
-    def test_budget_raises_instead_of_hiding_tools(self):
+    def test_an_over_budget_prompt_is_returned_rather_than_raised(self):
+        # Phase 2 step 5: the guard used to raise, which meant an unexpectedly
+        # large catalog ended the user's turn instead of costing a bigger prompt.
+        # Nothing upstream catches ValueError from _route_prompt, so that raise was
+        # the only behaviour a catalog bump could produce.
         tools = [
             pr.Tool(f"file_tool_{i}", "Edit file. " * 50, ("python",))
             for i in range(2)
         ]
-        with self.assertRaisesRegex(ValueError, "(?i)toolset.*budget"):
-            pr.build_dynamic_prompt(
-                "edit a file", tools, count_tokens=len,
-                max_tokens=100, reserve_tokens=0)
+        result = pr.build_dynamic_prompt(
+            "edit a file", tools, count_tokens=len,
+            max_tokens=100, reserve_tokens=0)
+        self.assertEqual(2, len(result.tools),
+                         "an over-budget prompt must not be pruned to fit")
+        for tool in tools:
+            self.assertIn(f"- {tool.name}: {tool.description}",
+                          result.system_prompt)
+        # The condition stays visible rather than silent: the record reports the
+        # count that broke the budget, so a caller or log can see it.
+        self.assertGreater(result.token_count, 100)
 
-    def test_budget_guard_keeps_the_complete_catalog(self):
+    def test_an_under_budget_prompt_keeps_every_tool(self):
         tools = [pr.Tool(f"file_tool_{i}", "Edit file.", ("python",))
                  for i in range(8)]
         result = pr.build_dynamic_prompt(

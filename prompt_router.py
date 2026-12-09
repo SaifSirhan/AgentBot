@@ -417,8 +417,9 @@ def build_dynamic_prompt(
         )
     prompt = "\n\n".join(sections)
     tokens = count_tokens(prompt)
-    if tokens > budget:
-        raise ValueError(
-            "Full toolset and rules exceed token budget; raise max_tokens "
-            "instead of hiding tools.")
+    # Phase 2 step 5: no over-budget raise. This router's contract has always been
+    # "never hide a tool to fit the budget", and raising honoured that by destroying
+    # the turn instead. Nothing upstream catches ValueError from `_route_prompt`, so a
+    # catalog bump produced a hard failure rather than a larger prompt; `tokens` still
+    # travels on the record so the condition stays visible.
     return RoutedPrompt(prompt, tuple(selected), tokens)
