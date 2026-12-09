@@ -23,9 +23,9 @@
     }
    ]
   },
-  "commit": "f05ee7a",
+  "commit": "e7fa3a5",
   "measured_against": "the commit above plus the step-3 wiring in the working tree",
-  "generated": "2026-12-09T02:17:21.211591+00:00",
+  "generated": "2026-12-09T02:24:32.732859+00:00",
   "probe_self_check": {
    "all_mode_catalog_chars_max": 15304,
    "all_mode_total_chars_max": 15661,
@@ -37,9 +37,9 @@
    "k": 12,
    "calls": 61,
    "budget_ms": 50,
-   "median_ms": 21.66,
-   "p95_ms": 30.64,
-   "max_ms": 32.22
+   "median_ms": 22.35,
+   "p95_ms": 28.79,
+   "max_ms": 80.97
   }
  },
  "modes": {
@@ -52,6 +52,10 @@
    "chars_max": 15661,
    "chars_mean": 14461.7,
    "catalog_chars_max": 15304,
+   "routed_prompt_chars_min": 12815,
+   "routed_prompt_chars_median": 13005,
+   "routed_prompt_chars_max": 14813,
+   "paid_arm_routed_prompt_tokens_est": 595860,
    "cases_at_or_below_gate": 0,
    "cases_above_gate": 61,
    "cases_with_expected_cluster": 56,
@@ -70,6 +74,10 @@
    "chars_max": 11833,
    "chars_mean": 9583.6,
    "catalog_chars_max": 11476,
+   "routed_prompt_chars_min": 6470,
+   "routed_prompt_chars_median": 8670,
+   "routed_prompt_chars_max": 10709,
+   "paid_arm_routed_prompt_tokens_est": 399087,
    "cases_at_or_below_gate": 54,
    "cases_above_gate": 7,
    "cases_with_expected_cluster": 56,
@@ -88,6 +96,10 @@
    "chars_max": 9778,
    "chars_mean": 7830.0,
    "catalog_chars_max": 9421,
+   "routed_prompt_chars_min": 4443,
+   "routed_prompt_chars_median": 7231,
+   "routed_prompt_chars_max": 9409,
+   "paid_arm_routed_prompt_tokens_est": 327469,
    "cases_at_or_below_gate": 61,
    "cases_above_gate": 0,
    "cases_with_expected_cluster": 56,
@@ -109,6 +121,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 12831,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -141,6 +154,7 @@
      "tool_count": 18,
      "total_chars": 9803,
      "catalog_chars": 9446,
+     "routed_prompt_chars": 8381,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -167,6 +181,7 @@
      "tool_count": 15,
      "total_chars": 8061,
      "catalog_chars": 7704,
+     "routed_prompt_chars": 6850,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -197,6 +212,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 12815,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -229,6 +245,7 @@
      "tool_count": 14,
      "total_chars": 8054,
      "catalog_chars": 7697,
+     "routed_prompt_chars": 7214,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -251,6 +268,7 @@
      "tool_count": 12,
      "total_chars": 6708,
      "catalog_chars": 6351,
+     "routed_prompt_chars": 5988,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -278,6 +296,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -310,6 +329,7 @@
      "tool_count": 16,
      "total_chars": 9205,
      "catalog_chars": 8848,
+     "routed_prompt_chars": 8480,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -334,6 +354,7 @@
      "tool_count": 12,
      "total_chars": 6337,
      "catalog_chars": 5980,
+     "routed_prompt_chars": 5826,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -361,6 +382,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -393,6 +415,7 @@
      "tool_count": 18,
      "total_chars": 10404,
      "catalog_chars": 10047,
+     "routed_prompt_chars": 9401,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -419,6 +442,7 @@
      "tool_count": 14,
      "total_chars": 7662,
      "catalog_chars": 7305,
+     "routed_prompt_chars": 6871,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -448,6 +472,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -480,6 +505,7 @@
      "tool_count": 16,
      "total_chars": 9995,
      "catalog_chars": 9638,
+     "routed_prompt_chars": 9412,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -504,6 +530,7 @@
      "tool_count": 13,
      "total_chars": 7718,
      "catalog_chars": 7361,
+     "routed_prompt_chars": 7292,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -532,6 +559,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -564,6 +592,7 @@
      "tool_count": 18,
      "total_chars": 10228,
      "catalog_chars": 9871,
+     "routed_prompt_chars": 9206,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -590,6 +619,7 @@
      "tool_count": 16,
      "total_chars": 8793,
      "catalog_chars": 8436,
+     "routed_prompt_chars": 7729,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -621,6 +651,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -653,6 +684,7 @@
      "tool_count": 15,
      "total_chars": 9044,
      "catalog_chars": 8687,
+     "routed_prompt_chars": 8497,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -676,6 +708,7 @@
      "tool_count": 13,
      "total_chars": 7561,
      "catalog_chars": 7204,
+     "routed_prompt_chars": 7139,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -704,6 +737,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -736,6 +770,7 @@
      "tool_count": 17,
      "total_chars": 10072,
      "catalog_chars": 9715,
+     "routed_prompt_chars": 9123,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -761,6 +796,7 @@
      "tool_count": 14,
      "total_chars": 8369,
      "catalog_chars": 8012,
+     "routed_prompt_chars": 7741,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -790,6 +826,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -822,6 +859,7 @@
      "tool_count": 18,
      "total_chars": 10328,
      "catalog_chars": 9971,
+     "routed_prompt_chars": 9279,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -848,6 +886,7 @@
      "tool_count": 17,
      "total_chars": 9672,
      "catalog_chars": 9315,
+     "routed_prompt_chars": 8685,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -880,6 +919,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -912,6 +952,7 @@
      "tool_count": 16,
      "total_chars": 9071,
      "catalog_chars": 8714,
+     "routed_prompt_chars": 8135,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -936,6 +977,7 @@
      "tool_count": 14,
      "total_chars": 7621,
      "catalog_chars": 7264,
+     "routed_prompt_chars": 6807,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -965,6 +1007,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -997,6 +1040,7 @@
      "tool_count": 16,
      "total_chars": 8812,
      "catalog_chars": 8455,
+     "routed_prompt_chars": 7848,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1021,6 +1065,7 @@
      "tool_count": 12,
      "total_chars": 6641,
      "catalog_chars": 6284,
+     "routed_prompt_chars": 6091,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1048,6 +1093,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1080,6 +1126,7 @@
      "tool_count": 16,
      "total_chars": 9312,
      "catalog_chars": 8955,
+     "routed_prompt_chars": 8593,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1104,6 +1151,7 @@
      "tool_count": 13,
      "total_chars": 7521,
      "catalog_chars": 7164,
+     "routed_prompt_chars": 6964,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1132,6 +1180,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1164,6 +1213,7 @@
      "tool_count": 17,
      "total_chars": 10442,
      "catalog_chars": 10085,
+     "routed_prompt_chars": 9641,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1189,6 +1239,7 @@
      "tool_count": 14,
      "total_chars": 8755,
      "catalog_chars": 8398,
+     "routed_prompt_chars": 8311,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1218,6 +1269,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1250,6 +1302,7 @@
      "tool_count": 18,
      "total_chars": 10526,
      "catalog_chars": 10169,
+     "routed_prompt_chars": 9488,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1276,6 +1329,7 @@
      "tool_count": 14,
      "total_chars": 8527,
      "catalog_chars": 8170,
+     "routed_prompt_chars": 7918,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1305,6 +1359,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1337,6 +1392,7 @@
      "tool_count": 15,
      "total_chars": 9191,
      "catalog_chars": 8834,
+     "routed_prompt_chars": 8508,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1360,6 +1416,7 @@
      "tool_count": 14,
      "total_chars": 8343,
      "catalog_chars": 7986,
+     "routed_prompt_chars": 7690,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1389,6 +1446,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1421,6 +1479,7 @@
      "tool_count": 16,
      "total_chars": 9834,
      "catalog_chars": 9477,
+     "routed_prompt_chars": 9033,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1445,6 +1504,7 @@
      "tool_count": 13,
      "total_chars": 7614,
      "catalog_chars": 7257,
+     "routed_prompt_chars": 6983,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1473,6 +1533,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1505,6 +1566,7 @@
      "tool_count": 16,
      "total_chars": 8863,
      "catalog_chars": 8506,
+     "routed_prompt_chars": 8061,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1529,6 +1591,7 @@
      "tool_count": 13,
      "total_chars": 7619,
      "catalog_chars": 7262,
+     "routed_prompt_chars": 7168,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1557,6 +1620,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1589,6 +1653,7 @@
      "tool_count": 15,
      "total_chars": 8134,
      "catalog_chars": 7777,
+     "routed_prompt_chars": 7234,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1612,6 +1677,7 @@
      "tool_count": 13,
      "total_chars": 7407,
      "catalog_chars": 7050,
+     "routed_prompt_chars": 6790,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1640,6 +1706,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1672,6 +1739,7 @@
      "tool_count": 16,
      "total_chars": 9492,
      "catalog_chars": 9135,
+     "routed_prompt_chars": 8505,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1696,6 +1764,7 @@
      "tool_count": 12,
      "total_chars": 6641,
      "catalog_chars": 6284,
+     "routed_prompt_chars": 6090,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1723,6 +1792,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 12816,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1755,6 +1825,7 @@
      "tool_count": 17,
      "total_chars": 9672,
      "catalog_chars": 9315,
+     "routed_prompt_chars": 8456,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1780,6 +1851,7 @@
      "tool_count": 13,
      "total_chars": 7838,
      "catalog_chars": 7481,
+     "routed_prompt_chars": 7195,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1808,6 +1880,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 12816,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1840,6 +1913,7 @@
      "tool_count": 17,
      "total_chars": 10235,
      "catalog_chars": 9878,
+     "routed_prompt_chars": 9214,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1865,6 +1939,7 @@
      "tool_count": 15,
      "total_chars": 9122,
      "catalog_chars": 8765,
+     "routed_prompt_chars": 8360,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1895,6 +1970,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 12816,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1927,6 +2003,7 @@
      "tool_count": 18,
      "total_chars": 11067,
      "catalog_chars": 10710,
+     "routed_prompt_chars": 10010,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1953,6 +2030,7 @@
      "tool_count": 14,
      "total_chars": 8103,
      "catalog_chars": 7746,
+     "routed_prompt_chars": 7231,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -1982,6 +2060,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2014,6 +2093,7 @@
      "tool_count": 17,
      "total_chars": 10297,
      "catalog_chars": 9940,
+     "routed_prompt_chars": 9512,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2039,6 +2119,7 @@
      "tool_count": 14,
      "total_chars": 8241,
      "catalog_chars": 7884,
+     "routed_prompt_chars": 7784,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2068,6 +2149,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 12816,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2100,6 +2182,7 @@
      "tool_count": 16,
      "total_chars": 9383,
      "catalog_chars": 9026,
+     "routed_prompt_chars": 8428,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2124,6 +2207,7 @@
      "tool_count": 14,
      "total_chars": 8064,
      "catalog_chars": 7707,
+     "routed_prompt_chars": 7235,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2153,6 +2237,7 @@
      "tool_count": 26,
      "total_chars": 15661,
      "catalog_chars": 15304,
+     "routed_prompt_chars": 14813,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2187,6 +2272,7 @@
      "tool_count": 16,
      "total_chars": 8708,
      "catalog_chars": 8351,
+     "routed_prompt_chars": 8448,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2211,6 +2297,7 @@
      "tool_count": 14,
      "total_chars": 7314,
      "catalog_chars": 6957,
+     "routed_prompt_chars": 7025,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2240,6 +2327,7 @@
      "tool_count": 26,
      "total_chars": 15661,
      "catalog_chars": 15304,
+     "routed_prompt_chars": 14813,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2274,6 +2362,7 @@
      "tool_count": 18,
      "total_chars": 10701,
      "catalog_chars": 10344,
+     "routed_prompt_chars": 10662,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2300,6 +2389,7 @@
      "tool_count": 16,
      "total_chars": 9343,
      "catalog_chars": 8986,
+     "routed_prompt_chars": 9409,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2331,6 +2421,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 12816,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -2363,6 +2454,7 @@
      "tool_count": 16,
      "total_chars": 9804,
      "catalog_chars": 9447,
+     "routed_prompt_chars": 8999,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -2387,6 +2479,7 @@
      "tool_count": 14,
      "total_chars": 8190,
      "catalog_chars": 7833,
+     "routed_prompt_chars": 7482,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -2416,6 +2509,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2448,6 +2542,7 @@
      "tool_count": 15,
      "total_chars": 8188,
      "catalog_chars": 7831,
+     "routed_prompt_chars": 7287,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2471,6 +2566,7 @@
      "tool_count": 13,
      "total_chars": 6702,
      "catalog_chars": 6345,
+     "routed_prompt_chars": 5790,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2499,6 +2595,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2531,6 +2628,7 @@
      "tool_count": 15,
      "total_chars": 8171,
      "catalog_chars": 7814,
+     "routed_prompt_chars": 7318,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2554,6 +2652,7 @@
      "tool_count": 12,
      "total_chars": 6226,
      "catalog_chars": 5869,
+     "routed_prompt_chars": 5404,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2581,6 +2680,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2613,6 +2713,7 @@
      "tool_count": 16,
      "total_chars": 9857,
      "catalog_chars": 9500,
+     "routed_prompt_chars": 9085,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2637,6 +2738,7 @@
      "tool_count": 14,
      "total_chars": 8745,
      "catalog_chars": 8388,
+     "routed_prompt_chars": 8139,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2666,6 +2768,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2698,6 +2801,7 @@
      "tool_count": 15,
      "total_chars": 8942,
      "catalog_chars": 8585,
+     "routed_prompt_chars": 8350,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2721,6 +2825,7 @@
      "tool_count": 11,
      "total_chars": 6423,
      "catalog_chars": 6066,
+     "routed_prompt_chars": 5916,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2747,6 +2852,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2779,6 +2885,7 @@
      "tool_count": 16,
      "total_chars": 8608,
      "catalog_chars": 8251,
+     "routed_prompt_chars": 7707,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2803,6 +2910,7 @@
      "tool_count": 13,
      "total_chars": 6980,
      "catalog_chars": 6623,
+     "routed_prompt_chars": 6272,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2831,6 +2939,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2863,6 +2972,7 @@
      "tool_count": 14,
      "total_chars": 8124,
      "catalog_chars": 7767,
+     "routed_prompt_chars": 7459,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2885,6 +2995,7 @@
      "tool_count": 11,
      "total_chars": 5626,
      "catalog_chars": 5269,
+     "routed_prompt_chars": 4955,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2911,6 +3022,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2943,6 +3055,7 @@
      "tool_count": 18,
      "total_chars": 11097,
      "catalog_chars": 10740,
+     "routed_prompt_chars": 10244,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -2969,6 +3082,7 @@
      "tool_count": 16,
      "total_chars": 9778,
      "catalog_chars": 9421,
+     "routed_prompt_chars": 9050,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3000,6 +3114,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3032,6 +3147,7 @@
      "tool_count": 17,
      "total_chars": 9888,
      "catalog_chars": 9531,
+     "routed_prompt_chars": 8910,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3057,6 +3173,7 @@
      "tool_count": 15,
      "total_chars": 8581,
      "catalog_chars": 8224,
+     "routed_prompt_chars": 7710,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3087,6 +3204,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3119,6 +3237,7 @@
      "tool_count": 18,
      "total_chars": 10404,
      "catalog_chars": 10047,
+     "routed_prompt_chars": 9402,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3145,6 +3264,7 @@
      "tool_count": 15,
      "total_chars": 8570,
      "catalog_chars": 8213,
+     "routed_prompt_chars": 7762,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3175,6 +3295,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3207,6 +3328,7 @@
      "tool_count": 17,
      "total_chars": 10441,
      "catalog_chars": 10084,
+     "routed_prompt_chars": 9654,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3232,6 +3354,7 @@
      "tool_count": 14,
      "total_chars": 8224,
      "catalog_chars": 7867,
+     "routed_prompt_chars": 7599,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3261,6 +3384,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3293,6 +3417,7 @@
      "tool_count": 18,
      "total_chars": 10880,
      "catalog_chars": 10523,
+     "routed_prompt_chars": 9864,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3319,6 +3444,7 @@
      "tool_count": 14,
      "total_chars": 8604,
      "catalog_chars": 8247,
+     "routed_prompt_chars": 7969,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3348,6 +3474,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3380,6 +3507,7 @@
      "tool_count": 16,
      "total_chars": 9371,
      "catalog_chars": 9014,
+     "routed_prompt_chars": 8461,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3404,6 +3532,7 @@
      "tool_count": 14,
      "total_chars": 8856,
      "catalog_chars": 8499,
+     "routed_prompt_chars": 8397,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3433,6 +3562,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3465,6 +3595,7 @@
      "tool_count": 15,
      "total_chars": 8124,
      "catalog_chars": 7767,
+     "routed_prompt_chars": 7279,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3488,6 +3619,7 @@
      "tool_count": 13,
      "total_chars": 7203,
      "catalog_chars": 6846,
+     "routed_prompt_chars": 6648,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3516,6 +3648,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3548,6 +3681,7 @@
      "tool_count": 17,
      "total_chars": 9720,
      "catalog_chars": 9363,
+     "routed_prompt_chars": 8672,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3573,6 +3707,7 @@
      "tool_count": 15,
      "total_chars": 8945,
      "catalog_chars": 8588,
+     "routed_prompt_chars": 8200,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3603,6 +3738,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3635,6 +3771,7 @@
      "tool_count": 16,
      "total_chars": 9111,
      "catalog_chars": 8754,
+     "routed_prompt_chars": 8312,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3659,6 +3796,7 @@
      "tool_count": 13,
      "total_chars": 7281,
      "catalog_chars": 6924,
+     "routed_prompt_chars": 6488,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3687,6 +3825,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 12864,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3719,6 +3858,7 @@
      "tool_count": 17,
      "total_chars": 10177,
      "catalog_chars": 9820,
+     "routed_prompt_chars": 9234,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3744,6 +3884,7 @@
      "tool_count": 14,
      "total_chars": 7583,
      "catalog_chars": 7226,
+     "routed_prompt_chars": 6633,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3773,6 +3914,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3805,6 +3947,7 @@
      "tool_count": 16,
      "total_chars": 9289,
      "catalog_chars": 8932,
+     "routed_prompt_chars": 8337,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3829,6 +3972,7 @@
      "tool_count": 12,
      "total_chars": 6900,
      "catalog_chars": 6543,
+     "routed_prompt_chars": 6361,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3856,6 +4000,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 12816,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3888,6 +4033,7 @@
      "tool_count": 16,
      "total_chars": 9717,
      "catalog_chars": 9360,
+     "routed_prompt_chars": 8748,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3912,6 +4058,7 @@
      "tool_count": 13,
      "total_chars": 8202,
      "catalog_chars": 7845,
+     "routed_prompt_chars": 7582,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3940,6 +4087,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3972,6 +4120,7 @@
      "tool_count": 16,
      "total_chars": 9561,
      "catalog_chars": 9204,
+     "routed_prompt_chars": 8670,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -3996,6 +4145,7 @@
      "tool_count": 13,
      "total_chars": 7557,
      "catalog_chars": 7200,
+     "routed_prompt_chars": 6821,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4024,6 +4174,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4056,6 +4207,7 @@
      "tool_count": 16,
      "total_chars": 9966,
      "catalog_chars": 9609,
+     "routed_prompt_chars": 9385,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4080,6 +4232,7 @@
      "tool_count": 12,
      "total_chars": 7030,
      "catalog_chars": 6673,
+     "routed_prompt_chars": 6669,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4107,6 +4260,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4139,6 +4293,7 @@
      "tool_count": 17,
      "total_chars": 9648,
      "catalog_chars": 9291,
+     "routed_prompt_chars": 8657,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4164,6 +4319,7 @@
      "tool_count": 17,
      "total_chars": 9648,
      "catalog_chars": 9291,
+     "routed_prompt_chars": 8658,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4196,6 +4352,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4228,6 +4385,7 @@
      "tool_count": 17,
      "total_chars": 10212,
      "catalog_chars": 9855,
+     "routed_prompt_chars": 9412,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4253,6 +4411,7 @@
      "tool_count": 14,
      "total_chars": 8114,
      "catalog_chars": 7757,
+     "routed_prompt_chars": 7466,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4282,6 +4441,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 12816,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4314,6 +4474,7 @@
      "tool_count": 19,
      "total_chars": 11833,
      "catalog_chars": 11476,
+     "routed_prompt_chars": 10709,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4341,6 +4502,7 @@
      "tool_count": 15,
      "total_chars": 8900,
      "catalog_chars": 8543,
+     "routed_prompt_chars": 7995,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4371,6 +4533,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 12816,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4403,6 +4566,7 @@
      "tool_count": 19,
      "total_chars": 11672,
      "catalog_chars": 11315,
+     "routed_prompt_chars": 10542,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4430,6 +4594,7 @@
      "tool_count": 15,
      "total_chars": 8590,
      "catalog_chars": 8233,
+     "routed_prompt_chars": 7706,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4460,6 +4625,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4492,6 +4658,7 @@
      "tool_count": 16,
      "total_chars": 9771,
      "catalog_chars": 9414,
+     "routed_prompt_chars": 9170,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4516,6 +4683,7 @@
      "tool_count": 14,
      "total_chars": 8349,
      "catalog_chars": 7992,
+     "routed_prompt_chars": 7881,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4545,6 +4713,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 12899,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4577,6 +4746,7 @@
      "tool_count": 13,
      "total_chars": 7329,
      "catalog_chars": 6972,
+     "routed_prompt_chars": 6470,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4598,6 +4768,7 @@
      "tool_count": 10,
      "total_chars": 5113,
      "catalog_chars": 4756,
+     "routed_prompt_chars": 4443,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4623,6 +4794,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 12899,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4655,6 +4827,7 @@
      "tool_count": 16,
      "total_chars": 9800,
      "catalog_chars": 9443,
+     "routed_prompt_chars": 9100,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4679,6 +4852,7 @@
      "tool_count": 14,
      "total_chars": 8493,
      "catalog_chars": 8136,
+     "routed_prompt_chars": 7900,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4708,6 +4882,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 12899,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4740,6 +4915,7 @@
      "tool_count": 16,
      "total_chars": 9034,
      "catalog_chars": 8677,
+     "routed_prompt_chars": 8132,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4764,6 +4940,7 @@
      "tool_count": 13,
      "total_chars": 7349,
      "catalog_chars": 6992,
+     "routed_prompt_chars": 6627,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4792,6 +4969,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 12899,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4824,6 +5002,7 @@
      "tool_count": 17,
      "total_chars": 9882,
      "catalog_chars": 9525,
+     "routed_prompt_chars": 8950,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4849,6 +5028,7 @@
      "tool_count": 15,
      "total_chars": 8514,
      "catalog_chars": 8157,
+     "routed_prompt_chars": 7741,
      "expected_exposed": true,
      "names": [
       "capability_health",
@@ -4879,6 +5059,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -4911,6 +5092,7 @@
      "tool_count": 16,
      "total_chars": 8501,
      "catalog_chars": 8144,
+     "routed_prompt_chars": 7394,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -4935,6 +5117,7 @@
      "tool_count": 13,
      "total_chars": 6726,
      "catalog_chars": 6369,
+     "routed_prompt_chars": 5845,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -4963,6 +5146,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -4995,6 +5179,7 @@
      "tool_count": 15,
      "total_chars": 8562,
      "catalog_chars": 8205,
+     "routed_prompt_chars": 7671,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -5018,6 +5203,7 @@
      "tool_count": 12,
      "total_chars": 6423,
      "catalog_chars": 6066,
+     "routed_prompt_chars": 5719,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -5045,6 +5231,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -5077,6 +5264,7 @@
      "tool_count": 15,
      "total_chars": 8520,
      "catalog_chars": 8163,
+     "routed_prompt_chars": 7644,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -5100,6 +5288,7 @@
      "tool_count": 12,
      "total_chars": 6243,
      "catalog_chars": 5886,
+     "routed_prompt_chars": 5524,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -5127,6 +5316,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -5159,6 +5349,7 @@
      "tool_count": 16,
      "total_chars": 10125,
      "catalog_chars": 9768,
+     "routed_prompt_chars": 9526,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -5183,6 +5374,7 @@
      "tool_count": 13,
      "total_chars": 7970,
      "catalog_chars": 7613,
+     "routed_prompt_chars": 7508,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -5211,6 +5403,7 @@
      "tool_count": 24,
      "total_chars": 14421,
      "catalog_chars": 14064,
+     "routed_prompt_chars": 13005,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -5243,6 +5436,7 @@
      "tool_count": 16,
      "total_chars": 9400,
      "catalog_chars": 9043,
+     "routed_prompt_chars": 8593,
      "expected_exposed": false,
      "names": [
       "capability_health",
@@ -5267,6 +5461,7 @@
      "tool_count": 16,
      "total_chars": 9400,
      "catalog_chars": 9043,
+     "routed_prompt_chars": 8594,
      "expected_exposed": false,
      "names": [
       "capability_health",
