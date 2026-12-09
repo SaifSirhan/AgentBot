@@ -23,9 +23,9 @@
     }
    ]
   },
-  "commit": "d931ab5",
+  "commit": "f05ee7a",
   "measured_against": "the commit above plus the step-3 wiring in the working tree",
-  "generated": "2026-12-09T02:03:23.990363+00:00",
+  "generated": "2026-12-09T02:17:21.211591+00:00",
   "probe_self_check": {
    "all_mode_catalog_chars_max": 15304,
    "all_mode_total_chars_max": 15661,
@@ -37,9 +37,9 @@
    "k": 12,
    "calls": 61,
    "budget_ms": 50,
-   "median_ms": 20.01,
-   "p95_ms": 26.52,
-   "max_ms": 30.13
+   "median_ms": 21.66,
+   "p95_ms": 30.64,
+   "max_ms": 32.22
   }
  },
  "modes": {
@@ -57,7 +57,9 @@
    "cases_with_expected_cluster": 56,
    "expected_cluster_missing": [
     "sc_hidden_copilot"
-   ]
+   ],
+   "hatch_needed_rate": 0.0179,
+   "hatch_needed_gate": 0.05
   },
   "retrieval:12": {
    "rows_min": 13,
@@ -73,7 +75,9 @@
    "cases_with_expected_cluster": 56,
    "expected_cluster_missing": [
     "sc_hidden_copilot"
-   ]
+   ],
+   "hatch_needed_rate": 0.0179,
+   "hatch_needed_gate": 0.05
   },
   "retrieval:8": {
    "rows_min": 10,
@@ -89,7 +93,9 @@
    "cases_with_expected_cluster": 56,
    "expected_cluster_missing": [
     "sc_hidden_copilot"
-   ]
+   ],
+   "hatch_needed_rate": 0.0179,
+   "hatch_needed_gate": 0.05
   }
  },
  "cases": [

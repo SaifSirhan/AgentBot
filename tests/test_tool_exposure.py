@@ -385,6 +385,20 @@ class RoutedPathTests(unittest.TestCase):
                 agent._tool_allowed(agent.copilot_tool.SCREEN_COPILOT_TOOL))
 
 
+    def test_an_unrouted_planner_prompt_records_what_it_exposed(self):
+        # evals._preview_first_action builds the prompt without routing the turn
+        # first, so `_build_plan_prompt` routes for itself -- and used to drop the
+        # rows it chose. That left §5.3's "<5% of turns need the hatch" gate with
+        # nothing to read in a paid eval run.
+        original_ranker = agent._tool_ranker
+        agent._tool_ranker = lambda tools, mode=None: (lambda text, k: ["web"])
+        self.addCleanup(setattr, agent, "_tool_ranker", original_ranker)
+        agent._build_plan_prompt("capture the screen", "ctx")
+        exposed = set(agent._ROUTED.exposed or ())
+        self.assertIn("screen", exposed)
+        self.assertNotIn("gmail", exposed)
+
+
 class AgentRoutingConfigTests(unittest.TestCase):
     """The config seam that decides whether retrieval runs at all."""
 

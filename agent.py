@@ -1700,6 +1700,11 @@ def _build_plan_prompt(user_request, context, correction=None, native=False):
             router_prompt, _selected = _route_prompt(user_request)
         except Exception as exc:
             print(f"[router] skipped: {exc}")
+        else:
+            # A caller that never routed the turn still has to leave the decision
+            # behind, or the rows this prompt advertised cannot be recovered:
+            # evals counts on it to say how often retrieval hid the right tool.
+            _ROUTED.exposed = {tool.name for tool in _selected}
     if router_prompt:
         protocol = TOOL_PROTOCOL_NATIVE if native else TOOL_PROTOCOL
         instructions = f"{router_prompt}\n\n{protocol}\n\n{CORE_RULES}"

@@ -478,6 +478,151 @@ class RepeatAveragingTests(unittest.TestCase):
 
 
 
+class ExposureRecordingTests(unittest.TestCase):
+    """§5.3's recovery gate needs to know what routing showed the model.
+
+    A selection-only preview makes one call, so a real `request_tool` grant can
+    never fire in an eval run. What IS measurable is the precondition: how often
+    retrieval hid the cluster the case asks for, which is how often a live turn
+    would have had to reach for the hatch. Without the exposure recorded on the
+    run, that gate has no data source at all.
+    """
+
+    def _run(self, cases, previews):
+        suite = {"name": "t", "mode": "selection_only", "cases": cases}
+        calls = {"n": 0}
+
+        def fake(request, history, force_provider=None):
+            preview = previews[min(calls["n"], len(previews) - 1)]
+            calls["n"] += 1
+            action = {"tool": preview["tool"], "input": ""}
+            return {"action": action, "provider": "fake", "parse_ok": True,
+                    "empty_reply": False, "raw": json.dumps(action),
+                    **({"exposed": preview["exposed"]}
+                       if "exposed" in preview else {})}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(evals, "SUITES_DIR", Path(tmp)), \
+                    mock.patch.object(evals, "RUNS_DIR", Path(tmp)), \
+                    mock.patch.object(evals, "load_suite", return_value=suite), \
+                    mock.patch.object(evals, "_preview_first_action",
+                                      side_effect=fake), \
+                    mock.patch.object(evals, "_current_commit", return_value=""):
+                return evals.run_suite("t")
+
+    def test_a_run_records_the_exposure_its_turn_was_built_from(self):
+        run = self._run(
+            [{"id": "w", "request": "a", "expected_tool": "web"}],
+            [{"tool": "web", "exposed": ["web", "files"]}])
+        self.assertEqual(["web", "files"], run["results"][0]["exposed_tools"])
+        self.assertTrue(run["results"][0]["expected_exposed"])
+        self.assertEqual(0.0, run["hatch_needed_rate"])
+
+    def test_the_run_names_the_routing_that_produced_it(self):
+        # The 0.5708 anchor was an `all`-mode run and the Phase 2 sweeps are
+        # `retrieval` runs. A run file that does not say which is not comparable
+        # with anything, and the K is the variable the gate is read against.
+        original = agent._cfg.get
+        try:
+            agent._cfg.get = lambda key, default="": {
+                "TOOL_ROUTING_MODE": "retrieval", "TOOL_ROUTING_K": "8",
+            }.get(key, default)
+            run = self._run(
+                [{"id": "w", "request": "a", "expected_tool": "web"}],
+                [{"tool": "web", "exposed": ["web", "files"]}])
+        finally:
+            agent._cfg.get = original
+        self.assertEqual({"mode": "retrieval", "k": 8}, run["routing"])
+        self.assertIn("hatch_needed_rate", run)
+
+    def test_a_hidden_expected_cluster_counts_against_recovery(self):
+        run = self._run(
+            [{"id": "w", "request": "a", "expected_tool": "web"},
+             {"id": "m", "request": "b", "expected_tool": "gmail"}],
+            [{"tool": "web", "exposed": ["web", "files"]},
+             {"tool": "gmail", "exposed": ["web", "files"]}])
+        self.assertEqual([True, False],
+                         [row["expected_exposed"] for row in run["results"]])
+        self.assertEqual(0.5, run["hatch_needed_rate"])
+
+    def test_a_retired_name_is_measured_against_the_cluster_it_maps_to(self):
+        # The suites still speak some pre-collapse names. Scoring `weather`
+        # against an exposed `info` row must not read as a retrieval miss.
+        run = self._run(
+            [{"id": "wx", "request": "a", "expected_tool": "weather"}],
+            [{"tool": "info", "exposed": ["info", "files"]}])
+        self.assertTrue(run["results"][0]["expected_exposed"])
+        self.assertEqual(0.0, run["hatch_needed_rate"])
+
+    def test_a_turn_with_no_exposure_data_is_not_counted_as_recovered(self):
+        # `all` mode and a mocked preview both leave the exposure unknown, and
+        # "unknown" is not "no recovery needed": reading it as 0.0 would pass the
+        # <5% gate by measuring nothing, the same None-vs-False ruling
+        # evals.record_trace already makes for grant_needed.
+        run = self._run(
+            [{"id": "w", "request": "a", "expected_tool": "web"}],
+            [{"tool": "web"}])
+        self.assertIsNone(run["results"][0]["exposed_tools"])
+        self.assertIsNone(run["results"][0]["expected_exposed"])
+        self.assertIsNone(run["hatch_needed_rate"])
+
+    def test_a_no_tool_case_needs_no_recovery(self):
+        run = self._run(
+            [{"id": "ask", "request": "a"}],
+            [{"tool": "chat", "exposed": ["web"]}])
+        self.assertIsNone(run["results"][0]["expected_exposed"])
+        self.assertIsNone(run["hatch_needed_rate"])
+
+    def test_the_aggregate_carries_the_recovery_rate(self):
+        suite = {"name": "t", "mode": "selection_only", "cases": [
+            {"id": "w", "request": "a", "expected_tool": "gmail"}]}
+        reply = {"action": {"tool": "gmail", "input": ""}, "provider": "fake",
+                 "parse_ok": True, "empty_reply": False,
+                 "raw": json.dumps({"tool": "gmail", "input": ""}),
+                 "exposed": ["web", "files"]}
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(evals, "SUITES_DIR", Path(tmp)), \
+                    mock.patch.object(evals, "RUNS_DIR", Path(tmp)), \
+                    mock.patch.object(evals, "install_builtin_suite",
+                                      return_value="ok"), \
+                    mock.patch.object(evals, "load_suite", return_value=suite), \
+                    mock.patch.object(evals, "_preview_first_action",
+                                      return_value=reply), \
+                    mock.patch.object(evals, "_current_commit", return_value=""):
+                run = evals.run_builtin_suite("t", repeats=2)
+            aggregate = json.loads(
+                next(Path(tmp).glob("*_aggregate.json")).read_text(encoding="utf-8"))
+        self.assertEqual(1.0, run["hatch_needed_rate"])
+        self.assertEqual(1.0, aggregate["mean_hatch_needed_rate"])
+
+    def test_the_preview_reads_the_exposure_the_prompt_was_built_from(self):
+        # The wiring, not the arithmetic: `_build_plan_prompt` routes an unrouted
+        # turn itself, so the preview has to read the decision back off the turn
+        # state rather than re-route and risk answering a different question.
+        agent._clear_turn_route()
+        self.addCleanup(agent._clear_turn_route)
+
+        def build(request, context):
+            agent._ROUTED.exposed = {"web", "files"}
+            return "prompt"
+
+        with mock.patch.object(agent, "_build_plan_prompt", side_effect=build), \
+                mock.patch.object(agent, "_call_llm",
+                                  return_value='{"tool": "web", "input": "x"}'):
+            preview = evals._preview_first_action("a", history=[])
+        self.assertEqual(["files", "web"], preview["exposed"])
+
+    def test_a_stale_exposure_cannot_leak_from_the_previous_case(self):
+        agent._clear_turn_route()
+        self.addCleanup(agent._clear_turn_route)
+        agent._ROUTED.exposed = {"gmail"}
+        with mock.patch.object(agent, "_build_plan_prompt", return_value="prompt"), \
+                mock.patch.object(agent, "_call_llm",
+                                  return_value='{"tool": "web", "input": "x"}'):
+            preview = evals._preview_first_action("a", history=[])
+        self.assertIsNone(preview["exposed"])
+
+
 class ModuleEntryTests(unittest.TestCase):
     """`python -m evals` must work, not just importing the module."""
 
@@ -497,11 +642,13 @@ class ModuleEntryTests(unittest.TestCase):
         self.assertEqual("selection_v2", recorded["suite"])
         self.assertTrue(out.getvalue().strip(), "entry point printed nothing")
         for key in ("selection_accuracy", "wrong_tool_rate",
-                    "action_invisible_rate", "errors"):
+                    "action_invisible_rate", "hatch_needed_rate", "routing",
+                    "errors"):
             self.assertIn(key, recorded)
         # `python -m evals` is where a turn is read without opening the run file,
         # so the split has to be printed, not only stored.
         self.assertIn("action_invisible_rate", out.getvalue())
+        self.assertIn("hatch_needed_rate", out.getvalue())
 
 
 if __name__ == "__main__":

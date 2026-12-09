@@ -279,11 +279,18 @@ def _score_results(results):
     # or the split would silently flatter the number the gate reads.
     decided = [r for r in tool_cases
                if r["outcome"] in ("hit", "wrong_tool", "action_invisible")]
+    # Recovery pressure is a property of routing, not of the reply, so it counts
+    # every tool case whose exposure is known -- including the ones the provider
+    # failed to answer. Cases with no exposure data are left out entirely rather
+    # than read as "no recovery needed", the same rule `grant_needed` follows.
+    measured = [r for r in tool_cases if r.get("expected_exposed") is not None]
     outcomes = [r["outcome"] for r in results]
     return {
         "scored_cases": len(decided),
         "selection_accuracy": _rate(sum(1 for r in decided if r["passed"]),
                                     len(decided)),
+        "hatch_needed_rate": _rate(
+            sum(1 for r in measured if not r["expected_exposed"]), len(measured)),
         "wrong_tool_rate": _rate(outcomes.count("wrong_tool"), len(tool_cases)),
         "action_invisible_rate": _rate(
             outcomes.count("action_invisible"), len(tool_cases)),
@@ -331,6 +338,7 @@ def summarize_selection_runs(runs):
         "mode": runs[0]["mode"],
         "force_provider": runs[0]["force_provider"],
         "commit": runs[0]["commit"],
+        "routing": runs[0].get("routing"),
         "repeats": len(runs),
         "run_ids": [run["run_id"] for run in runs],
         "flipped_cases": sorted(flipped),
@@ -341,13 +349,17 @@ def summarize_selection_runs(runs):
         "note": runs[0]["note"],
     }
     for key in ("pass_rate", "selection_accuracy", "wrong_tool_rate",
-                "action_invisible_rate",
+                "action_invisible_rate", "hatch_needed_rate",
                 "refusal_rate", "format_miss_rate", "premature_action_rate"):
         values = [run[key] for run in runs if run.get(key) is not None]
         summary[f"mean_{key}"] = sum(values) / len(values) if values else None
         if key in ("pass_rate", "selection_accuracy"):
             # Lower is worse for the two accuracy numbers, higher for the rates.
             summary[f"worst_{key}"] = min(values) if values else None
+        elif key == "hatch_needed_rate":
+            # Above the <5% gate is the failure, so the worst repeat is the one
+            # that has to be read.
+            summary[f"worst_{key}"] = max(values) if values else None
         summary[key] = summary[f"mean_{key}"]
     return summary
 
@@ -394,6 +406,8 @@ def run_suite(suite_name: str, force_provider: str = None) -> dict:
         # "correctly chose no tool").
         errored = bool(preview.get("empty_reply")) or preview.get("error") is not None
         passed = (not errored) and _case_passed(case, actual, actual_input)
+        exposed = preview.get("exposed")
+        expected = _expected_pair(case)
         results.append({
             "case_id": case["id"],
             "passed": passed,
@@ -403,6 +417,12 @@ def run_suite(suite_name: str, force_provider: str = None) -> dict:
             "actual_action": actual[1],
             "expected_tool": case.get("expected_tool"),
             "expected_action": case.get("expected_action"),
+            # The exposure the reply was asked under, and whether the answering
+            # cluster was in it. A live turn whose cluster was hidden has to reach
+            # for `request_tool`, so this is the recovery pressure §5.3 gates.
+            "exposed_tools": exposed,
+            "expected_exposed": (None if expected is None or exposed is None
+                                 else expected[0] in exposed),
             "provider": preview.get("provider"),
             "parse_ok": preview.get("parse_ok"),
             "empty_reply": preview.get("empty_reply"),
@@ -418,6 +438,10 @@ def run_suite(suite_name: str, force_provider: str = None) -> dict:
         "mode": suite.get("mode", "selection_only"),
         "force_provider": force_provider,
         "commit": _current_commit(),
+        # Which exposure decision produced these replies. The pre-Phase-2 anchor
+        # was an `all` run, so without this a comparison cannot be attributed.
+        "routing": {"mode": agent._tool_routing_mode(),
+                    "k": agent._tool_routing_k()},
         "repeats": 1,
         "results": results,
         "errors": sum(1 for r in results if r.get("errored")),
@@ -511,12 +535,16 @@ def _preview_first_action(user_request: str, history: list, force_provider: str 
     executes a tool.
 
     Returns {"action": {...}|None, "provider": str|None, "parse_ok": bool,
-             "empty_reply": bool, "raw": str}.
+             "empty_reply": bool, "raw": str, "exposed": list|None}.
     """
     import agent
 
     context = "[selection-only preview]"
+    # Each case is its own turn. Without the clear, a case that failed to route
+    # would be scored against the previous case's exposure.
+    agent._clear_turn_route()
     prompt_text = agent._build_plan_prompt(user_request, context)
+    exposed = getattr(agent._ROUTED, "exposed", None)
     raw = agent._call_llm(prompt_text, force_json=False, max_tokens=512,
                           force_provider=force_provider)
     provider = getattr(agent, "_LAST_PROVIDER", None)
@@ -541,6 +569,7 @@ def _preview_first_action(user_request: str, history: list, force_provider: str 
         "parse_ok": parse_ok,
         "empty_reply": empty,
         "raw": raw or "",
+        "exposed": sorted(exposed) if exposed is not None else None,
     }
 
 
@@ -552,7 +581,10 @@ if __name__ == "__main__":
                      if a.startswith("--repeats=")), 1)
     _run = run_builtin_suite("selection_v2", force_provider=_provider,
                              repeats=max(1, _repeats))
-    print(json.dumps({key: _run.get(key) for key in (
+    print(json.dumps({**{key: _run.get(key) for key in (
         "suite", "mode", "repeats", "pass_rate", "selection_accuracy",
-        "wrong_tool_rate", "action_invisible_rate", "refusal_rate",
-        "format_miss_rate", "flip_rate", "errors")}, indent=2))
+        "wrong_tool_rate", "action_invisible_rate", "hatch_needed_rate",
+        "refusal_rate", "format_miss_rate", "flip_rate", "errors")},
+        # Read the sweep off the terminal, not only out of the run file: mode and
+        # K are what make a number comparable with the `all` anchor.
+        "routing": _run.get("routing")}, indent=2))
