@@ -326,6 +326,13 @@ Per turn, expose: **core floor ∪ retrieved top-K ∪ last-used-and-granted**, 
 2. `expose_tools(user_text, history) -> set[str]` in `prompt_router.py`, replacing the "expose everything" branch — **keep the old behaviour reachable behind `tool_routing.mode = "all"`** so §3.2 can A/B and so a bad retrieval day is a config flip, not a revert.
 3. Wire into `agent.py:1215` (`build_dynamic_prompt`) and `agent.py:1683` (`build_specs`) with one shared decision, so the prompt text and the native `tools` array can never disagree. **A disagreement here is the exact bug class that caused the original revert.**
 4. Log every turn: exposed set, requested-and-granted set, whether a grant was needed. This log is the tuning data.
+   — **done 2026-12-09 on the existing sink, not a new one**: `evals.record_trace` gained `exposed_tools`, `granted_tools`
+   and a derived `grant_needed`, so the route decision lands in the same per-turn JSON as the score fields. Two recording
+   rules Phase 2 depends on: only a grant that reached *past* this turn's exposure counts (the autonomous loop re-grants
+   its own exposed set every step, and counting that would report routing as failing on every task), and an unrouted turn
+   records `null` rather than `false` so group-mode turns cannot dilute the <5% ratio in §5.3. The trace is written after
+   `_clear_turn_route()`, so the route is read inside the `finally` before the clear — pinned by a test, because a capture
+   that read it afterwards would record an empty route on every turn and still pass in isolation.
 5. Remove the `raise ValueError` on over-budget (`prompt_router.py:330`) **only after** retrieval is on; it becomes unreachable rather than dangerous.
 
 ### 5.3 Gates

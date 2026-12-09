@@ -1,4 +1,4 @@
-"""Phase 2 step 2: per-turn exposure -- keyword boost, retrieval, floor, ceiling.
+"""Phase 2 steps 2-4: per-turn exposure, the paths it must not break, the log.
 
 Run: python -m unittest tests.test_tool_exposure -v
 
@@ -7,13 +7,19 @@ than a new one, because two keyword tables that disagree is the bug class that
 caused the original revert. Embedding order comes from an injected ranker so
 these tests never import torch.
 """
+import json
 import os
 import re
 import sys
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import agent
+import native_tools
 import prompt_router
 
 
@@ -255,6 +261,115 @@ class WiringTests(unittest.TestCase):
         self.assertIn("No relevant tools are exposed", routed.system_prompt)
 
 
+class RoutedPathTests(unittest.TestCase):
+    """§5.3: what per-turn pruning must not break, before it can be switched on.
+
+    The ranker is injected rather than embedded: the suite runs one module per
+    subprocess, and importing torch to discover an order these tests already
+    state would cost seconds and prove nothing. Each test names the row it
+    prunes, so a failure says which path lost which tool.
+    """
+
+    def setUp(self):
+        agent._clear_turn_route()
+        self.addCleanup(agent._clear_turn_route)
+        original_get = agent._cfg.get
+        agent._cfg.get = lambda key, default="": {
+            "TOOL_ROUTING_MODE": "retrieval", "TOOL_ROUTING_K": "12",
+        }.get(key, default)
+        self.addCleanup(setattr, agent._cfg, "get", original_get)
+
+    def route(self, request, ranked):
+        """Route `request` with retrieval forced on and exactly `ranked` retrieved."""
+        original_ranker = agent._tool_ranker
+        agent._tool_ranker = lambda tools, mode=None: (
+            lambda text, k: list(ranked))
+        self.addCleanup(setattr, agent, "_tool_ranker", original_ranker)
+        agent._set_turn_route(request)
+        return set(agent._ROUTED.allowed or ())
+
+    def array_names(self):
+        """The tools array the next step would send, built the way the loop builds it."""
+        allowed = set(getattr(agent._ROUTED, "allowed", None) or ())
+        names = allowed or set(agent._available_tool_names())
+        specs = native_tools.build_specs(
+            sorted(names - {"chat", "done"}),
+            agent.TOOL_REGISTRY, agent._router_tool_description)
+        return {spec["function"]["name"] for spec in specs}
+
+    def test_a_pruned_tool_reaches_the_array_once_granted(self):
+        # The recovery contract: request_tool must land in the NEXT step's array,
+        # not just the allowlist. This is the native-path half of the claim that
+        # a retrieval miss is cheap, and the array is built from `_ROUTED.allowed`
+        # per step (agent.py:1987), the same expression ToolArrayTests pins.
+        #
+        # The request is deliberately not about mail or files: `read` is a
+        # keyword of four rows, so "read the file notes.txt" boosts `gmail`
+        # itself and the test would prune nothing. That over-reach is §5.4's
+        # stated risk, measured rather than argued.
+        allowed = self.route("capture the screen", ["web", "screen"])
+        self.assertNotIn("gmail", allowed)
+        ok, message = agent._grant_requested_tool("gmail")
+        self.assertTrue(ok, message)
+        self.assertIn("gmail", self.array_names())
+        self.assertIn("- gmail:", agent._ROUTED.prompt)
+
+    def test_a_pruned_tool_is_denied_as_unavailable_not_impossible(self):
+        self.route("capture the screen", ["web", "screen"])
+        action, error = agent.parse_action('{"tool": "gmail", "input": "unread"}')
+        self.assertIsNone(action)
+        self.assertIn("not available this turn", error)
+        self.assertNotIn("I can't", error)
+        self.assertIn("request_tool", agent._build_plan_prompt(
+            "capture the screen", "ctx", native=True))
+
+    def test_a_grant_survives_the_next_routing_call_in_a_loop(self):
+        # §5.1's "last-used-and-granted" half: while a task loop is running, a
+        # later routing decision may add rows but must never revoke a grant.
+        from types import SimpleNamespace
+        self.route("read the file notes.txt", ["web"])
+        agent._ROUTED.autonomous_loop = SimpleNamespace(tools={})
+        self.addCleanup(lambda: agent._ROUTED.__dict__.pop("autonomous_loop", None))
+        ok, message = agent._grant_requested_tool("gmail")
+        self.assertTrue(ok, message)
+        self.route("now search the web for the same thing", ["web"])
+        self.assertIn("gmail", agent._ROUTED.allowed)
+        self.assertIn("gmail", self.array_names())
+        self.assertIn("gmail", agent._ROUTED.autonomous_loop.tools)
+
+    def test_group_mode_is_never_pruned_by_retrieval(self):
+        # A group turn keeps the whole safe catalog because routing is skipped
+        # entirely, so switching the mode on cannot starve a shared chat.
+        with mock.patch.object(agent, "GROUP_MODE", True):
+            agent._set_turn_route("read the file notes.txt")
+            self.assertIsNone(getattr(agent._ROUTED, "allowed", None))
+            advertised = set(agent._available_tool_names())
+        self.assertIn("files", advertised)
+        self.assertGreater(len(advertised), len(self.route("x", ["web"])))
+
+    def test_a_disabled_copilot_cannot_be_retrieved_into_the_array(self):
+        # Exposure is not authorization, and a ranker cannot invent a row: the
+        # name is absent from the catalog while the runtime is down, so neither
+        # the allowlist nor the array may carry it.
+        with mock.patch.object(agent, "_copilot_available", return_value=False):
+            allowed = self.route("open the settings dialog and click Save",
+                                 [agent.copilot_tool.SCREEN_COPILOT_TOOL, "web"])
+        self.assertNotIn(agent.copilot_tool.SCREEN_COPILOT_TOOL, allowed)
+        self.assertNotIn(agent.copilot_tool.SCREEN_COPILOT_TOOL, self.array_names())
+        self.assertFalse(agent._tool_allowed(agent.copilot_tool.SCREEN_COPILOT_TOOL))
+
+    def test_losing_the_copilot_runtime_revokes_an_exposed_row(self):
+        # The reverse case: retrieval exposes the row while the runtime is up, and
+        # the runtime is torn down mid-turn. Exposure must not keep it callable.
+        with mock.patch.object(agent, "_copilot_available", return_value=True):
+            allowed = self.route("click Save in the settings dialog",
+                                 [agent.copilot_tool.SCREEN_COPILOT_TOOL])
+        self.assertIn(agent.copilot_tool.SCREEN_COPILOT_TOOL, allowed)
+        with mock.patch.object(agent, "_copilot_available", return_value=False):
+            self.assertFalse(
+                agent._tool_allowed(agent.copilot_tool.SCREEN_COPILOT_TOOL))
+
+
 class AgentRoutingConfigTests(unittest.TestCase):
     """The config seam that decides whether retrieval runs at all."""
 
@@ -279,6 +394,104 @@ class AgentRoutingConfigTests(unittest.TestCase):
     def test_no_ranker_means_no_pruning_from_the_agent_side(self):
         import agent
         self.assertIsNone(agent._tool_ranker([], mode="all"))
+
+
+class TurnRouteLogTests(unittest.TestCase):
+    """§5.2 step 4: the exposed set, the granted set, and whether a grant was needed.
+
+    This is the tuning data the roadmap says Phase 2 is built on, so it is pinned
+    at both ends: the router must record the decision, and the per-turn trace
+    already written by `run_agent_turn` must carry it. The trace is written in a
+    `finally` that clears the turn route first, so the ordering itself is under
+    test here -- a capture that reads `_ROUTED` after the clear would record an
+    empty route on every turn and still look green in isolation.
+    """
+
+    def setUp(self):
+        agent._clear_turn_route()
+        agent._clear_copilot_runtime()
+        self.addCleanup(agent._clear_turn_route)
+        self.addCleanup(agent._clear_copilot_runtime)
+        original_get = agent._cfg.get
+        agent._cfg.get = lambda key, default="": {
+            "TOOL_ROUTING_MODE": "retrieval", "TOOL_ROUTING_K": "12",
+        }.get(key, default)
+        self.addCleanup(setattr, agent._cfg, "get", original_get)
+        original_ranker = agent._tool_ranker
+        agent._tool_ranker = lambda tools, mode=None: (lambda text, k: ["web"])
+        self.addCleanup(setattr, agent, "_tool_ranker", original_ranker)
+
+    def _trace(self, **kwargs):
+        """Write one trace into a temp dir and read it back."""
+        import evals
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(evals, "TRACES_DIR", Path(tmp)):
+                evals.record_trace(user_request="q", tool_calls=[],
+                                   final_reply="a", duration_ms=1,
+                                   prompt_text="p", **kwargs)
+                files = list(Path(tmp).glob("*.json"))
+                self.assertEqual(len(files), 1, "expected exactly one trace file")
+                return json.loads(files[0].read_text(encoding="utf-8"))
+
+    def test_routing_records_the_exposed_set(self):
+        agent._set_turn_route("capture the screen")
+        self.assertEqual(set(agent._ROUTED.exposed),
+                         set(agent._ROUTED.allowed) - {"chat", "done"})
+
+    def test_a_grant_is_recorded_on_the_turn(self):
+        agent._set_turn_route("capture the screen")
+        ok, message = agent._grant_requested_tool("gmail")
+        self.assertTrue(ok, message)
+        self.assertEqual(list(agent._ROUTED.granted), ["gmail"])
+
+    def test_a_denied_grant_is_not_recorded(self):
+        # Recording a refusal as a grant would make the recovery rate read as
+        # success, which is the metric the <5% gate is measured on.
+        import copilot_tool
+        agent._set_turn_route("capture the screen")
+        ok, message = agent._grant_requested_tool(copilot_tool.SCREEN_COPILOT_TOOL)
+        self.assertFalse(ok, message)
+        self.assertEqual(list(agent._ROUTED.granted), [])
+
+    def test_the_trace_carries_the_route_decision(self):
+        trace = self._trace(exposed_tools=["files", "web"], granted_tools=["gmail"])
+        self.assertEqual(trace["exposed_tools"], ["files", "web"])
+        self.assertEqual(trace["granted_tools"], ["gmail"])
+        self.assertIs(trace["grant_needed"], True)
+
+    def test_a_turn_that_needed_no_grant_records_false(self):
+        trace = self._trace(exposed_tools=["files", "web"], granted_tools=["web"])
+        self.assertIs(trace["grant_needed"], False)
+
+    def test_an_unrouted_turn_records_unknown_not_false(self):
+        # Group turns skip routing. Recording that as "no grant needed" would
+        # silently fill the recovery metric with turns that never pruned anything.
+        trace = self._trace()
+        self.assertIsNone(trace["exposed_tools"])
+        self.assertIsNone(trace["grant_needed"])
+
+    def test_a_turn_reports_the_route_it_actually_used(self):
+        def turn(user_input, conversation_history, on_step=None, stop_event=None):
+            agent._set_turn_route(user_input)
+            agent._grant_requested_tool("gmail")
+            return ["Action: chat() -> Result: AI: done"]
+
+        import evals
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(agent, "_build_plan_prompt", return_value="p"), \
+                    mock.patch.object(agent, "_auto_route_complex_request",
+                                      return_value=None), \
+                    mock.patch.object(evals, "TRACES_DIR", Path(tmp)), \
+                    mock.patch.object(agent, "_run_agent_turn_impl",
+                                      side_effect=turn):
+                agent.run_agent_turn("capture the screen", [])
+            files = list(Path(tmp).glob("*.json"))
+            self.assertEqual(len(files), 1, "expected exactly one trace file")
+            trace = json.loads(files[0].read_text(encoding="utf-8"))
+        self.assertIn("files", trace["exposed_tools"])
+        self.assertIn("gmail", trace["granted_tools"])
+        self.assertNotIn("gmail", trace["exposed_tools"])
+        self.assertIs(trace["grant_needed"], True)
 
 
 if __name__ == "__main__":

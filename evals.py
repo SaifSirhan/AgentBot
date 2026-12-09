@@ -67,9 +67,19 @@ def record_trace(
     empty_reply: bool = False,
     source: str = "cli",
     commit: str = "",
+    exposed_tools: list = None,
+    granted_tools: list = None,
 ) -> str:
     tid = uuid.uuid4().hex[:8]
     ts = datetime.now().isoformat(timespec="seconds")
+    # Phase 2 tuning data: what routing showed the model, what a grant added
+    # back, and whether a grant was needed at all. A None exposure means the
+    # turn was never routed (group mode) -- that is not the same claim as
+    # "nothing had to be recovered", so it must not be collapsed to False.
+    exposed = list(exposed_tools) if exposed_tools is not None else None
+    granted = list(granted_tools) if granted_tools is not None else None
+    grant_needed = (None if exposed is None
+                    else bool(set(granted or ()) - set(exposed)))
     trace = {
         "id": tid,
         "timestamp": ts,
@@ -87,6 +97,9 @@ def record_trace(
         "est_tokens_in": _est_tokens(prompt_text),
         "est_tokens_out": _est_tokens(final_reply),
         "tokens_estimated": True,
+        "exposed_tools": exposed,
+        "granted_tools": granted,
+        "grant_needed": grant_needed,
         "user_feedback": None,
         "selection_correct": None,
         "execution_correct": None,

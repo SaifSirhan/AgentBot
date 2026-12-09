@@ -1528,6 +1528,13 @@ def _grant_requested_tool(name):
         _ROUTED.prompt = prompt + f"\n\n- {name}: {description}"
     if loop is not None:
         loop.tools[name] = spec
+    # Only a grant that reaches past this turn's exposure counts as recovery.
+    # The autonomous loop re-grants its whole exposed set every step, and
+    # recording that as a grant would report routing as failing on every task.
+    granted = getattr(_ROUTED, "granted", None)
+    exposed = getattr(_ROUTED, "exposed", None) or set()
+    if granted is not None and name not in granted and name not in exposed:
+        granted.append(name)
     return True, f"Tool '{name}' is now available for this turn."
 
 
@@ -1554,6 +1561,11 @@ def _set_turn_route(user_request):
     active = getattr(_ROUTED, "autonomous_loop", None)
     if active is None:
         _clear_turn_route()
+    # An empty grant list is itself the measurement: it is the denominator the
+    # "requests needing recovery <5%" gate counts against. Group turns are
+    # recorded too, with no exposed set, so they cannot inflate that ratio.
+    if getattr(_ROUTED, "granted", None) is None:
+        _ROUTED.granted = []
     if GROUP_MODE:
         return
     try:
@@ -1565,12 +1577,14 @@ def _set_turn_route(user_request):
         _ROUTED.route_error = f"Autonomous router failed closed: {type(exc).__name__}."
         print(f"[router] skipped: {exc}")
         return
+    exposed = {tool.name for tool in selected}
+    _ROUTED.exposed = exposed
     if active is not None:
         for tool in selected:
             _grant_requested_tool(tool.name)
         return
     _ROUTED.prompt = prompt
-    _ROUTED.allowed = {tool.name for tool in selected} | {"chat", "done"}
+    _ROUTED.allowed = exposed | {"chat", "done"}
 
 
 def _build_plan_prompt(user_request, context, correction=None, native=False):
@@ -9437,6 +9451,10 @@ def _run_agent_turn_with_trace(user_input, conversation_history, on_step=None,
             user_input, conversation_history, on_step=on_step,
             stop_event=stop_event)
     finally:
+        # Read before the clear: the route lives on the thread-local that
+        # _clear_turn_route() wipes, and the trace below is written after it.
+        route_exposed = getattr(_ROUTED, "exposed", None)
+        route_granted = getattr(_ROUTED, "granted", None)
         _clear_turn_route()
         _clear_stop_event()
     if _evals is not None:
@@ -9469,6 +9487,10 @@ def _run_agent_turn_with_trace(user_input, conversation_history, on_step=None,
                 empty_reply=not (final_reply and final_reply.strip()),
                 source="cli",
                 commit="",
+                exposed_tools=(None if route_exposed is None
+                               else sorted(route_exposed)),
+                granted_tools=(None if route_granted is None
+                               else sorted(route_granted)),
             )
         except Exception as e:
             print(f"[evals] trace failed: {e}")
