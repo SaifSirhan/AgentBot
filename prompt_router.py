@@ -337,14 +337,23 @@ def build_dynamic_prompt(
     reserve_tokens: int = 200,
     fallback_groups: Sequence[str] = DEFAULT_FALLBACK_GROUPS,
     tool_registry: ToolRegistry | None = None,
+    ranker: Callable[[str, int], Iterable[str]] | None = None,
+    granted: Iterable[str] = (),
+    k: int = RETRIEVAL_K,
+    mode: str = ROUTING_MODE,
+    max_rows: int = MAX_EXPOSED_ROWS,
 ) -> RoutedPrompt:
-    """Expose every available tool; routing only selects rule text.
+    """Assemble the turn's rules and the tools it may call, from one decision.
 
-    Keyword-based tool selection starved turns of tools the model could use,
-    and it then reported those capabilities as missing. The model decides
-    whether to call a tool by calling it or not, so the full catalog travels
-    on every turn. The budget guards against a runaway catalog; it never
-    hides tools to fit.
+    `selected` below is the only exposure decision in the module: the prompt text
+    and `RoutedPrompt.tools` are both read from it, so they cannot disagree. The
+    original revert happened because those two were derived separately, and a turn
+    that advertises a tool the array lacks (or vice versa) reports real
+    capabilities as missing.
+
+    With no ranker, or `mode="all"`, the whole catalog still travels: keyword-only
+    selection starved turns of tools before, so retrieval being unavailable is a
+    reason to expose everything, not a reason to guess.
     """
     budget = max_tokens - reserve_tokens
     if budget <= 0:
@@ -381,10 +390,13 @@ def build_dynamic_prompt(
     if not intents:
         active_groups = expand(set(active_groups) | set(fallback_groups))
 
-    selected = list(available_tools)
+    exposed = expose_tools(user_request, available_tools, granted=granted,
+                           ranker=ranker, k=k, mode=mode, max_rows=max_rows)
+    by_name = {tool.name: tool for tool in available_tools}
+    selected = [by_name[name] for name in exposed]
     registry_descriptions = {}
     if tool_registry is not None:
-        for tool in available_tools:
+        for tool in selected:
             description = tool_registry.describe(tool.name)
             if description is not None:
                 registry_descriptions[tool.name] = description

@@ -24,6 +24,13 @@ DEFAULTS = {
     # Semicolon-separated execute_python writable roots. Empty uses the
     # project, Downloads, Documents and Desktop directories.
     "PYTHON_SANDBOX_ROOTS": "",
+    # Per-turn tool exposure (capability roadmap Phase 2). "all" advertises the
+    # whole catalog; "retrieval" keeps the core floor, anything the request names
+    # outright, and TOOL_ROUTING_K vector matches. Left on "all" until the K sweep
+    # shows pruning costs no accuracy -- empty or unknown values mean "all".
+    "TOOL_ROUTING_MODE": "all",
+    # Rows retrieval may pull in. Empty uses prompt_router.RETRIEVAL_K.
+    "TOOL_ROUTING_K": "",
     # One client: deepseek-flash serves text, vision and search/fetch.
     "DEEPSEEK_API_KEY": "",
     "CRAWLBASE_KEY": "",

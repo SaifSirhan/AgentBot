@@ -172,5 +172,114 @@ class RealCatalogTests(unittest.TestCase):
         self.assertIn("media", exposed)
 
 
+def _count_tokens(text):
+    return len(text) // 4
+
+
+def _prompt_tool_names(prompt):
+    """Names the prompt text advertises, parsed from the Available tools section."""
+    marker = "Available tools:"
+    if marker not in prompt:
+        return []
+    names = []
+    for line in prompt.split(marker, 1)[1].splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if not line.startswith("- "):
+            break
+        names.append(line[2:].split(":", 1)[0].strip())
+    return names
+
+
+class WiringTests(unittest.TestCase):
+    """build_dynamic_prompt must route once and use that decision twice.
+
+    The original revert happened because the prompt text and the native tools
+    array were decided separately. These tests pin that they cannot drift.
+    """
+
+    def _route(self, request, ranker=None, **kwargs):
+        return prompt_router.build_dynamic_prompt(
+            request, CATALOG, count_tokens=_count_tokens, ranker=ranker, **kwargs)
+
+    def test_prompt_text_and_routed_tools_always_agree(self):
+        routed = self._route("turn the volume up and open a file",
+                             ranker=lambda q, k: ["screen", "kali_task"])
+        self.assertEqual(sorted(_prompt_tool_names(routed.system_prompt)),
+                         sorted(tool.name for tool in routed.tools))
+
+    def test_retrieval_actually_prunes_rows(self):
+        routed = self._route("remember a thing", ranker=lambda q, k: ["screen"])
+        self.assertLess(len(routed.tools), len(CATALOG))
+        self.assertIn("memory", [t.name for t in routed.tools])
+
+    def test_mode_all_is_unchanged_behaviour(self):
+        routed = self._route("anything", ranker=lambda q, k: ["screen"], mode="all")
+        self.assertEqual(sorted(t.name for t in routed.tools), sorted(NAMES))
+
+    def test_no_ranker_is_unchanged_behaviour(self):
+        routed = self._route("anything")
+        self.assertEqual(sorted(t.name for t in routed.tools), sorted(NAMES))
+
+    def test_a_ranker_cannot_advertise_an_unknown_tool(self):
+        # An invented name in either place would be a tool the model can call
+        # but the dispatcher has never heard of.
+        routed = self._route("anything",
+                             ranker=lambda q, k: ["not_a_tool", "screen"])
+        self.assertNotIn("not_a_tool", _prompt_tool_names(routed.system_prompt))
+        self.assertNotIn("not_a_tool", [t.name for t in routed.tools])
+
+    def test_granted_names_reach_both_sides(self):
+        routed = self._route("anything", granted=["kali_task"],
+                             ranker=lambda q, k: [])
+        self.assertIn("kali_task", _prompt_tool_names(routed.system_prompt))
+        self.assertIn("kali_task", [t.name for t in routed.tools])
+
+    def test_tools_array_respects_the_row_ceiling(self):
+        big = [_tool(f"tool_{i}", ()) for i in range(30)]
+        # k is raised past the ceiling on purpose: at the default k the tail
+        # would stop at 12 and this would assert the tail limit, not the ceiling.
+        routed = prompt_router.build_dynamic_prompt(
+            "shared", big, count_tokens=_count_tokens,
+            ranker=lambda q, k: [t.name for t in big], k=30, max_rows=20)
+        self.assertEqual(len(routed.tools), 20)
+
+    def test_boosted_row_survives_a_ranker_that_ignores_it(self):
+        routed = self._route("mute the volume", ranker=lambda q, k: ["kali_task"])
+        self.assertIn("media", [t.name for t in routed.tools])
+
+    def test_empty_exposure_uses_the_no_tools_wording(self):
+        routed = prompt_router.build_dynamic_prompt(
+            "anything", [], count_tokens=_count_tokens, ranker=lambda q, k: [])
+        self.assertIn("No relevant tools are exposed", routed.system_prompt)
+
+
+class AgentRoutingConfigTests(unittest.TestCase):
+    """The config seam that decides whether retrieval runs at all."""
+
+    def test_retrieval_is_off_until_the_sweep_sets_it(self):
+        import agent
+        # §5.1: "The sweep result, not a guess, still sets the default." Wiring
+        # the mechanism must not silently change a live turn.
+        self.assertEqual(agent._tool_routing_mode(), "all")
+
+    def test_an_unparseable_k_falls_back_to_the_default(self):
+        import agent
+        original = agent._cfg.get
+        try:
+            agent._cfg.get = lambda key, default="": {
+                "TOOL_ROUTING_MODE": "retrieval", "TOOL_ROUTING_K": "twelve",
+            }.get(key, default)
+            self.assertEqual(agent._tool_routing_k(), prompt_router.RETRIEVAL_K)
+            self.assertEqual(agent._tool_routing_mode(), "retrieval")
+        finally:
+            agent._cfg.get = original
+
+    def test_no_ranker_means_no_pruning_from_the_agent_side(self):
+        import agent
+        self.assertIsNone(agent._tool_ranker([], mode="all"))
+
+
 if __name__ == "__main__":
     unittest.main()

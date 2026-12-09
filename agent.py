@@ -1342,6 +1342,61 @@ def _classify_unmatched_intents(user_request):
     return groups
 
 
+_ROUTER_INDEXES = {}
+
+
+def _tool_routing_mode():
+    """`all` ships the whole catalog every turn; `retrieval` prunes it.
+
+    The default is `all` on purpose: §5.1 makes the K sweep, not a guess, the
+    thing that switches per-turn exposure on, so wiring the mechanism here must
+    not change what a live turn sees.
+    """
+    value = str(_cfg.get("TOOL_ROUTING_MODE", "all") or "all").strip().lower()
+    return value if value in ("all", "retrieval") else "all"
+
+
+def _tool_routing_k():
+    """How many rows retrieval may pull in, or the built-in default."""
+    try:
+        value = int(str(_cfg.get("TOOL_ROUTING_K", "") or "").strip())
+    except (TypeError, ValueError):
+        return prompt_router.RETRIEVAL_K
+    if not 0 < value <= prompt_router.MAX_EXPOSED_ROWS:
+        return prompt_router.RETRIEVAL_K
+    return value
+
+
+def _tool_ranker(tools, mode=None):
+    """Return a ranker over `tools`, or None when retrieval cannot run.
+
+    Built lazily and memoized by catalog hash: the embedder drags in torch, and
+    loading it at import time would slow every start for a path that is off by
+    default. Every failure returns None instead of raising, because a missing
+    index is a reason to expose everything -- not a reason to guess at a subset
+    and starve a turn of a tool it has.
+    """
+    if (mode or _tool_routing_mode()) != "retrieval":
+        return None
+    try:
+        import tool_embeddings
+        digest = tool_embeddings.catalog_hash(tools)
+    except Exception as exc:
+        print(f"[router] retrieval unavailable: {type(exc).__name__}")
+        return None
+    cached = _ROUTER_INDEXES.get(digest, "unset")
+    if cached == "unset":
+        try:
+            cached = tool_embeddings.get_index(tools)
+        except Exception as exc:
+            print(f"[router] tool index failed: {type(exc).__name__}")
+            cached = None
+        _ROUTER_INDEXES[digest] = cached
+    if cached is None:
+        return None
+    return lambda text, k: cached.top_k(text, k=k)
+
+
 def _route_prompt(user_request):
     tools = prompt_catalog.build_tools(frozenset(_available_tool_names()))
     if "security" not in prompt_router.matching_intents(user_request):
@@ -1349,6 +1404,7 @@ def _route_prompt(user_request):
             tool for tool in tools
             if tool.name not in prompt_catalog.SECURITY_TOOLS
         ]
+    mode = _tool_routing_mode()
     routed = prompt_router.build_dynamic_prompt(
         user_request,
         tools,
@@ -1358,6 +1414,9 @@ def _route_prompt(user_request):
         reserve_tokens=200,
         # Built later in this module; looked up when routing runs.
         tool_registry=TOOL_REGISTRY,
+        ranker=_tool_ranker(tools, mode=mode),
+        mode=mode,
+        k=_tool_routing_k(),
     )
     selected = list(routed.tools)
     prompt = routed.system_prompt.replace(
