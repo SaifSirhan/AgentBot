@@ -588,12 +588,18 @@ class FormattingCueTests(unittest.TestCase):
 
     `format_miss_rate` went 0.0119 -> 0.1786 between the `all` arm and the K=8
     arm (2 of 168 tool cases -> 30 of 168), and no headline metric of the suite
-    prints that. `evals._outcome` labels a case `unformatted` only when the
-    *whole* reply matches `^name(arg)$` for a known tool and the parsed action
-    fell back to chat — so on 28 of those 30 cases the model wrote a bare call
-    instead of the JSON object it was told to write. These tests score prompt
-    *shape*, not model behaviour, because the shape is what differs between the
-    two arms and it costs nothing to check.
+    prints that. `evals._looks_like_a_call` is what assigns the label, and it
+    fires on `^name(arg)$` *or* on a reply that starts with `<tool` -- so the
+    label does not by itself say which shape the model wrote. Reading the stored
+    replies of the shipped K=8 arm (item 109) settles it: 23 of 23 begin with
+    `<tool`, 0 match `^name(arg)$`, and the same is true of the 35 in the `all`
+    arm. These tests score prompt
+    *shape*, not model behaviour, because the shape costs nothing to check --
+    though the first thing checking it showed (item 109) is that the instruction
+    block is byte-identical between the two arms and only the catalog length
+    differs, so shape cannot carry the 35 -> 23 either. Item 110 fixed the 23 in
+    the parser instead, which is why this stays an expected failure rather than a
+    prompt-budget decision.
     """
 
     def _mode(self, mode, k="8", ranked=None):
@@ -664,6 +670,35 @@ class FormattingCueTests(unittest.TestCase):
                           r'\s*\(\s*["\']', prompt)
         self.assertEqual([], bare,
                          f"prompt demonstrates the syntax it forbids: {bare}")
+
+    @unittest.expectedFailure
+    def test_every_exposed_row_has_a_demonstrated_call_in_the_prompt(self):
+        # Spec §14 item 109 -- the offline half of the formatting hunt, and the
+        # leg that came back red. Reading the stored replies is what pointed
+        # here: all 23 unformatted replies of the shipped K=8 arm are fabricated
+        # `<tool ...>` envelopes carrying a *correct* cluster payload
+        # (`<tool call: info {"action": "weather", "input": "Kuala Lumpur"}`),
+        # and none is the bare `name(arg)` shape item 101 blamed. The model is
+        # inventing an envelope, and nothing in the prompt ever shows it the one
+        # the protocol asks for: across the 61 selection_v2 cases at the shipped
+        # default, 771 of 771 exposed rows have no literal
+        # {"tool": "<row>", "input": ...} example anywhere in the rendered text.
+        # Recording this as a hazard rather than fixing it blind, because the
+        # exemplar count is mode-invariant -- exactly two generic exemplars, the
+        # JSON_TOOL_CALL_INSTRUCTION placeholder and request_tool, appear at
+        # either mode -- so this hole cannot explain the 35 -> 23 that pruning
+        # produced, and no measured number says per-row examples would close it.
+        self._mode("retrieval", ranked=["web", "info", "screen"])
+        prompt, selected = agent._route_prompt(
+            "search the web for the race winner and describe the screen")
+        names = [tool.name for tool in selected]
+        self.assertGreater(len(names), 7,
+                           "the leg must exercise exposure, not just the floor")
+        undemonstrated = [name for name in names
+                          if f'"tool": "{name}"' not in prompt]
+        self.assertEqual([], undemonstrated,
+                         "rows the prompt advertises but never demonstrates: "
+                         f"{undemonstrated}")
 
 
 if __name__ == "__main__":

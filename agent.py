@@ -1769,6 +1769,56 @@ def ask_llm_direct(prompt, max_tokens=None, stop_event=None):
 # ---------------------------
 # PARSING + VALIDATION
 # ---------------------------
+# DeepSeek wraps a call in XML it was told not to emit: `<tool call: info
+# {"action": "weather"}>` was every one of the K=8 sweep's 23 formatting misses
+# (spec item 110). The payload inside is correct and the tool name is carried in
+# the tag, so only the envelope is invented. The line-anchored scan below already
+# recovers such a reply when a newline separates the object from the tag, which
+# is why 27 wrapped replies in the same run passed and 23 did not.
+_TOOL_CALL_OPEN_RE = re.compile(
+    r"\A\s*<\s*tool(?:\s+call)?\s*"
+    r"(?::\s*(?P<name>[a-z0-9_]+)\s*(?:\[(?P<bracket>[^\]]*)\])?)?\s*>?\s*",
+    re.IGNORECASE)
+_TOOL_CALL_CLOSE_RE = re.compile(
+    r"\s*>?\s*(?:<\s*/\s*tool(?:\s+call)?\s*>)?\s*\Z", re.IGNORECASE)
+
+
+def _unwrap_tool_call_envelope(text):
+    """The {tool, input} dict a whole-reply `<tool call>` envelope carries, or None.
+
+    Three payload spellings reach here from the stored replies: a complete
+    `{"tool": ...}` object, the cluster payload alone with the tool named in the
+    tag, and the `name[action]` shorthand with no payload. An object trailed by
+    prose is not an envelope, and a reply that merely mentions a call in a
+    sentence must stay chat -- the same rule `_TOOL_TAG_RE` applies to `<tool>`.
+    """
+    opener = _TOOL_CALL_OPEN_RE.match(text)
+    if opener is None:
+        return None
+    tail = _TOOL_CALL_CLOSE_RE.search(text, opener.end())
+    if tail is None:
+        return None
+    body = text[opener.end():tail.start()].strip()
+    name = opener.group('name')
+    if body.startswith("{"):
+        try:
+            value, consumed = json.JSONDecoder().raw_decode(body)
+        except json.JSONDecodeError:
+            return None
+        if body[consumed:].strip() or not isinstance(value, dict):
+            return None
+        if not ('tool' in value or 'action' in value):
+            return None
+        return {'tool': name, **value} if 'tool' not in value and name else value
+    if not name:
+        return None
+    bracket = opener.group('bracket')
+    payload = body.strip('"\'')
+    if bracket is not None:
+        return {'tool': name, 'input': {'action': bracket, 'input': payload}}
+    return {'tool': name, 'input': payload}
+
+
 def _extract_json_actions(text):
     """Extract all valid {tool, input} JSON objects from text (one per line or a list).
 
@@ -1795,6 +1845,13 @@ def _extract_json_actions(text):
     except json.JSONDecodeError:
         pass
 
+    # A fabricated `<tool call>` envelope is one call, not a batch, and its tag
+    # carries the tool the payload omits. A scanned line that names its own tool
+    # is the more complete record of the two, so the envelope only fills gaps --
+    # `<tool call: files read>` above a JSON line must not have that call
+    # replaced by the tag's loose words.
+    unwrapped = _unwrap_tool_call_envelope(text)
+
     # Fall back: scan line by line
     for line in text.split("\n"):
         line = line.strip()
@@ -1807,6 +1864,12 @@ def _extract_json_actions(text):
         except json.JSONDecodeError:
             continue
 
+    if not actions:
+        return [unwrapped] if unwrapped else []
+    name = unwrapped.get('tool') if unwrapped else None
+    if name:
+        for action in actions:
+            action.setdefault('tool', name)
     return actions
 
 

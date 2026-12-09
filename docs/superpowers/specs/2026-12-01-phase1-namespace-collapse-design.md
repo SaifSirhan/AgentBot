@@ -6408,6 +6408,117 @@ requesting a ruling — that came from a phrase grep and was wrong; roughly seve
       in the 12:30 sweep. Run alone it returns `rc=0` in 14.4s. The verdict is the module's own `OK`; the nonzero exit
       is a loop artifact worth its own investigation, not a Phase 2 gate.
 
+109. **The offline formatting hunt: the 23 misses are a parser hole, not a prompt hole — measured 2026-12-09, no
+    spend.** Four questions, all answerable from the stored replies plus offline prompt rendering. Every number below
+    comes from the three repeats of `2026-12-09T12-03-05_d8304079` (retrieval K=8, `30465d7`, `format_miss_rate`
+    0.13690 = 23/168) and its three siblings; `scratch/exemplar_count.py`, `scratch/counterfactual.py`,
+    `scratch/invariant_probe.py`, `scratch/parse_matrix.py`, `scratch/final_check.py`.
+
+    - **The routing reproduces offline.** Re-rendering all 61 `selection_v2` cases through `agent._route_prompt` at
+      `TOOL_ROUTING_MODE=retrieval`, `K=8` recurred the stored `exposed_tools` set for **61 of 61 cases**. The local
+      sentence-transformer index is deterministic and costs nothing, so the K=8 arm is now replayable without a
+      provider call. Mocked seams: `memory.get_user_model_block`, `memory.get_facts_block`, `get_mood_directive`,
+      `_skill_directive`. The live run sent a real user-model block, so rendered prompts are *close* to what the
+      model saw, not byte-identical.
+    - **What the 23 replies actually are.** All 23 begin with `<tool`. **Zero** match `^name(arg)$`. The families are
+      `<tool call: info {"action": "weather", "input": "Kuala Lumpur"}</tool call>`, the shorthand
+      `<tool call: desktop[list]`, and `<tool call>` + a full `{"tool": …}` object on the next line. Item 101's
+      reading — that `unformatted` meant the model wrote a bare call — was wrong, because `evals._looks_like_a_call`
+      also fires on `stripped.startswith("<tool")`. Corrected in the `FormattingCueTests` docstring.
+    - **The exemplar count did NOT drop.** Every rendered prompt carries exactly **2** literal
+      `{"tool": "<name>", "input": …}` exemplars and exactly **1** bare-call cue, at *either* mode; `all` and K=8
+      differ only in catalog rows (20 `input:` schema lines vs 7–14) and length (18.4k chars vs 10–15k). So the
+      pruning hypothesis is dead: nothing about retrieval removed the examples, and the 35 → 23 improvement cannot be
+      told through exemplar density.
+    - **The invariant is red everywhere, and that is the finding.** Read strongly — an exposed row must have a
+      demonstrated call, not merely a schema — the shipped prompt violates it on **771 of 771** exposed-row slots
+      across the 61 cases. No row is ever demonstrated; the two exemplars are the `"tool_name"` placeholder and
+      `request_tool`. Carried as `FormattingCueTests::test_every_exposed_row_has_a_demonstrated_call_in_the_prompt`,
+      `@unittest.expectedFailure`, so the module now reports `Ran 54 tests … OK (expected failures=2)`. Because the
+      gap is mode-invariant it is *not* the K=8 driver, and no measured number says per-row examples would close it,
+      so the renderer change item 109's brief anticipated was **not** made.
+    - **The real defect is in `_extract_json_actions` (agent.py:1799).** After the whole-text `json.loads` fails, the
+      fallback scans *line by line* and accepts a line only if it starts with `{` **and** the whole line decodes. So
+      the wrapper is harmless when the object sits alone on its line — 27 K=8 and 28 `all` replies that begin
+      `<tool call>` parse fine and pass — and fatal when it does not. `scratch/parse_matrix.py`:
+      `<tool call>\n{J}\n</tool call>` → parses; `<tool call>\n{J}</tool call>` → chat; `<tool call>{J}</tool call>`
+      → chat; `<tool call: system {J}` → chat. The model's choice of a newline is what decides pass or miss.
+    - **Prototype fix, measured against every stored reply, zero regressions.** Unwrap `<tool…>` framing, take the
+      leading object with `json.JSONDecoder().raw_decode`, and only when the existing parse yields no tool. Applied
+      offline to the same three arms with the real `evals._case_passed`:
+
+      | arm | stored `unformatted` | now parses | become hits | parse but still miss | passing replies altered |
+      |---|---|---|---|---|---|
+      | K=8 `30465d7` (shipped) | 23 | 23 | **18** | 5 | **0** |
+      | `all` `30465d7` | 35 | 35 | 17 | 18 | 0 |
+      | K=8 `929c5c3` | 34 | 33 | 23 | 10 | 0 |
+
+      For the shipped arm that is `format_miss` 23/168 → **0/168** and 105 → 123 passing replies of 183. Caveat: the
+      stored `raw` is truncated to `RAW_DETAIL_CHARS`, so one case that the run scored as passing recomputes as not
+      passing; the before/after pairs are consistent, the absolute taxonomy is not reproducible from the store.
+    - **What this says about the reword.** Per-repeat unformatted counts are 11/6/6 for the control and 9/14/11 for
+      K=8-with-reword; 23 vs 34 over 168 is ~1.6σ, so item 107's "the reword *cost* formatting at K=8" is **not**
+      statistically supported, while 35 → 1 in the `all` arm is. The reword is not needed for the parser fix (it
+      gains +18 unreworded and +23 reworded), which is the first time this line has a treatment that helps at every
+      exposure setting.
+    - **Not done.** No production code changed; no paid run; the parser fix exists only as a scratch prototype and
+      these tables. `test_autonomous_integration`'s `rc=139` stays parked. Whether the app should *accept* a
+      fabricated XML envelope rather than refuse it is a policy call for the user, not a measurement.
+
+110. **The policy call is made: accept the envelope, fix the parser — shipped 2026-12-09, no spend.** The user
+    decided item 109's open question ("Do NOT touch the prompt. Accept the XML wrapper. Fix the parser."), so this
+    step changes `agent.py` and its tests only. `TOOL_DESCRIPTIONS`, `TOOL_PROTOCOL*` and the router are untouched,
+    and no eval was paid for: the treatment is measured against the 1,463 replies already in the store.
+
+    - **Red first, on the captured replies.** `ToolCallEnvelopeTests` in `tests/test_parse_formats.py` carries the 20
+      distinct shapes among the shipped arm's 23 misses verbatim (three repeat), plus the four legs that bound the
+      fix: an envelope is a call only when it *is* the whole reply, an unknown name in the tag stays a parse failure,
+      `<tool_result>` rejection keeps priority, and a scanned object that names its own tool beats the tag. Before
+      the code changed the module reported `FAILED (failures=20)` — 19 fixtures resolving to `chat` plus the
+      unknown-name leg resolving to `chat` instead of an error. After: `Ran 17 tests … OK`.
+    - **The fix.** `_TOOL_CALL_OPEN_RE` / `_TOOL_CALL_CLOSE_RE` / `_unwrap_tool_call_envelope` (agent.py:1778-1820),
+      called from `_extract_json_actions` (agent.py:1822). The opener anchors at `\A` and the closer at `\Z`, which is
+      `_TOOL_TAG_RE`'s whole-reply doctrine carried to the new shape, so prose that quotes a call stays prose. The
+      tag may name the tool, bracket an action, or do neither, and the body may be a complete `{"tool": …}` object
+      (taken with `raw_decode`, so a glued `</tool call>` no longer defeats it), a bare payload object that the tag
+      supplies the name for, or a bare string.
+    - **Two orderings were measured and rejected.** Running the unwrap *before* the line scan changed 1 of the 158
+      wrapped replies that already resolved to a tool: `<tool call: files read>` above a JSON line lost its nested
+      `{"action": "read"}` to the tag's loose word. Firing it only when the scan returns nothing is the opposite
+      failure — it abandons 3 replies of the shape `<tool call: gmail[search]>` + `{"action": "search", …}`, where
+      the scan reads the payload and only the tag carries the tool. The shipped rule takes the envelope's name when
+      the scanned object omits one and leaves it alone otherwise, which is the only ordering under which the replay
+      shows both zero regressions and the full recovery.
+    - **Store replay, `scratch/replay_store.py`.** Every stored `selection_v2` reply (24 runs, 1,463 records) is
+      parsed twice: once with `_unwrap_tool_call_envelope` neutralised — byte-for-byte the pre-fix
+      `_extract_json_actions` — and once with it live. Both halves are scored with the real `evals._call_pair`,
+      `evals._case_passed` and `evals._outcome`, so the delta isolates the parser alone.
+
+      | arm (commit) | `unformatted` before → after | hits before → after | wrapped replies already passing | altered |
+      |---|---|---|---|---|
+      | retrieval K=8, no reword (`30465d7`, shipped) | 26 → **3** | 93 → **111** | 27 | **0** |
+      | `all`, no reword (`30465d7`) | 35 → **0** | 58 → 75 | 28 | 0 |
+      | K=8, reword + fail-open (`929c5c3`) | 34 → 1 | 77 → 100 | 11 | 0 |
+      | `all`, reword (`60f883e`) | 1 → 0 | 78 → 78 | 1 | 0 |
+      | all 24 runs pooled | 156 → 15 | 545 → 649 | 125 (158 resolved to a tool) | 0 |
+
+      For the shipped arm that is `format_miss_rate` 0.1548 → 0.0179 over the same 168 tool cases, and it reproduces
+      item 109's prototype prediction exactly: +18 hits, 5 of the recovered replies still miss because they chose the
+      wrong action, not because they were unreadable.
+    - **The 15 residual are not envelope shapes.** 11 are DSML leaks — a separate recovery path — whose stored `raw`
+      is cut at `RAW_DETAIL_CHARS`, so the replay cannot see their closing tag even though the live parser saw the
+      whole reply; 4 are genuinely unreadable: `<tool call>` with nothing in it (×2), an envelope fused onto a
+      fabricated `<system_warning>` block, and `<tool>desktop</tool>` followed by a separate `{"action": "focus"}`
+      line, which the whole-reply rule refuses on purpose.
+    - **Counting caveat, restated.** The recomputed pre-fix `unformatted` for the shipped arm is 26 where the run
+      recorded 23, because the store truncates `raw` and later commits widened `tool_registry.action_of`. Absolute
+      counts therefore read slightly high against the labels; the before/after pairs in the table are computed from
+      the same text with the same code, so the deltas hold.
+    - **Still open.** `FormattingCueTests::test_every_exposed_row_has_a_demonstrated_call_in_the_prompt` stays
+      `@unittest.expectedFailure` by decision — closing it costs prompt budget the parser fix makes unnecessary.
+      `test_autonomous_integration`'s `rc=139` teardown artifact stays parked. The reword question is now moot for
+      formatting: the parser recovers the envelope at every exposure setting.
+
 ## 15. Where this step's evidence lives
 
 Nothing needed to reproduce a number by hand: `scratch/baseline_4a7fa32.txt` +
