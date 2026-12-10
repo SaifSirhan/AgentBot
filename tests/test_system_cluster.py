@@ -41,19 +41,24 @@ from tool_registry import (
     effective_effect_class, effective_is_polling,
 )
 
-# The three members the verifier already treated as pure observations.
-READ_ACTIONS = ("status", "battery", "time")
+# The three members the verifier already treated as pure observations, plus the
+# stack listing, which reads process memory and touches nothing on the machine.
+READ_ACTIONS = ("status", "battery", "time", "undo_list")
 # Each one changes the machine or the user's senses, so none may batch beside a
 # read: a toast, a keypress, a lock, a shutdown.
 CONTROL_ACTIONS = ("volume", "undo_volume", "media", "notify", "beep", "open_app", "lock",
                    "sleep", "shutdown", "restart")
+# `undo` writes file bytes back, which is a mutation that must not ride along in a
+# parallel read batch, but it cannot power down the machine or reach the user's
+# senses, so it is classed below the members above.
+WRITE_ACTIONS = ("undo",)
 # The one member the turn loop passed as a polling name before the collapse.
 POLLING_ACTIONS = ("status",)
 # Handlers that receive the input text at all.
 TEXT_ACTIONS = ("volume", "media", "notify", "open_app", "shutdown", "restart")
 # Members whose input must not be empty, and the argument they need.
 REQUIRED_INPUT = ("volume", "media", "notify", "open_app")
-ALL_ACTIONS = READ_ACTIONS + CONTROL_ACTIONS
+ALL_ACTIONS = READ_ACTIONS + CONTROL_ACTIONS + WRITE_ACTIONS
 
 # Every retired name, and the action it must resolve to.
 RETIRED = {
@@ -78,6 +83,8 @@ HANDLERS = {
     "time": "current_time",
     "volume": "set_volume",
     "undo_volume": "undo_volume",
+    "undo": "undo_last",
+    "undo_list": "undo_list_tool",
     "media": "media_control",
     "notify": "notify",
     "beep": "beep",
@@ -111,7 +118,7 @@ def _words(text):
 
 
 class SystemRegistrationTests(unittest.TestCase):
-    def test_system_is_one_declaration_with_thirteen_actions(self):
+    def test_system_is_one_declaration_with_fifteen_actions(self):
         spec = _spec()
         self.assertIsNotNone(spec, "the system cluster is not registered")
         enum = spec.input_schema["properties"]["action"]["enum"]
@@ -130,6 +137,9 @@ class SystemRegistrationTests(unittest.TestCase):
         for action in READ_ACTIONS:
             self.assertEqual(
                 effective_effect_class(spec, _call(action)), "read_only", action)
+        for action in WRITE_ACTIONS:
+            self.assertEqual(
+                effective_effect_class(spec, _call(action)), "write", action)
         for action in CONTROL_ACTIONS:
             self.assertEqual(
                 effective_effect_class(spec, _call(action)),
@@ -193,8 +203,8 @@ class SystemBatchTests(unittest.TestCase):
         self.assertEqual(self.mode(_call("battery"), _call("status")),
                          BATCH_PARALLEL)
 
-    def test_each_control_action_refuses_parallel_batching(self):
-        for action in CONTROL_ACTIONS:
+    def test_each_mutating_action_refuses_parallel_batching(self):
+        for action in CONTROL_ACTIONS + WRITE_ACTIONS:
             with self.subTest(action=action):
                 self.assertEqual(self.mode(_call("status"), _call(action)),
                                  BATCH_SEQUENTIAL)
@@ -587,7 +597,7 @@ class SystemGuardTests(unittest.TestCase):
                             _identity("current_time", "x"))
 
     def test_the_step_line_carries_the_resolved_action(self):
-        # Item 14's contract, on the cluster: thirteen actions share one tool
+        # Item 14's contract, on the cluster: fifteen actions share one tool
         # name, so a line that printed only `system` cannot be read back. The
         # input is appended by the caller, after this head.
         self.assertEqual(
@@ -614,6 +624,14 @@ class SystemVerificationTests(unittest.TestCase):
         for action in ("shutdown", "sleep", "lock"):
             with self.subTest(action=action):
                 self.assertEqual(self.evidence(action), frozenset({"stop"}))
+
+    def test_undo_evidences_restoring_and_never_the_users_own_delete(self):
+        # Rolling a creation back is not proof the agent deleted what the goal
+        # asked for, and rolling a move back is not proof it moved anything, so
+        # `undo` borrows the volume slot's verbs rather than widening them.
+        self.assertEqual(self.evidence("undo"), frozenset({"restore", "edit"}))
+        # The listing changes nothing, so it may only evidence having looked.
+        self.assertEqual(self.evidence("undo_list"), frozenset({"read"}))
 
     def test_the_media_action_keeps_its_input_dependent_verdict(self):
         # `media_control` was a callable evidence entry: only `stop` proves a

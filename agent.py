@@ -68,6 +68,7 @@ import verification_adapter
 import capability_health
 from tool_outcome import ToolOutcome, render_tool_output
 from volume_undo import VolumeUndo
+import undo_stack
 
 # MODULE GUIDE
 # 1. Configuration, persistent state, and LLM provider failover
@@ -2428,7 +2429,7 @@ def find_and_open_folder(name):
 
 def make_folder(folder_name):
     try:
-        folder_path = os.path.join(get_downloads_path(), folder_name) if not os.path.isabs(folder_name) else folder_name
+        folder_path = _folder_target(folder_name)
         os.makedirs(folder_path, exist_ok=True)
         return f"Folder created: {folder_path}"
     except Exception as e:
@@ -2614,6 +2615,7 @@ def move_files(input_str):
 
     os.makedirs(dest, exist_ok=True)
     moved, failed = 0, []
+    pairs = []
     for src_path in matches:
         try:
             dest_path = os.path.join(dest, os.path.basename(src_path))
@@ -2624,9 +2626,19 @@ def move_files(input_str):
                     dest_path = os.path.join(dest, f"{base}_{i}{ext}")
                     i += 1
             _shutil.move(src_path, dest_path)
+            pairs.append((src_path, dest_path))
             moved += 1
         except Exception as e:
             failed.append(f"{os.path.basename(src_path)}: {e}")
+
+    if pairs:
+        # This is undo's only source for a move: the collision renaming above
+        # chose each destination, and no later re-listing can tell which arrival
+        # answers to which departure.
+        try:
+            undo_stack.UNDO.record(undo_stack.files_moved("files[move]", pairs))
+        except Exception:
+            pass
 
     result = f"Moved {moved} file(s) to {dest}."
     if failed:
@@ -2669,13 +2681,31 @@ def move_files_tool(input_str):
         return "Move was not approved; nothing moved."
     return move_files("|".join(clean) + "|confirm")
 
+
+def _write_target(filename, folder=None):
+    """Where `write_file` will put `filename`. One rule, shared with undo."""
+    if folder:
+        folder_path = os.path.join(get_downloads_path(), folder) if not os.path.isabs(folder) else folder
+        return os.path.join(folder_path, filename)
+    return os.path.join(get_downloads_path(), filename) if not os.path.isabs(filename) else filename
+
+
+def _folder_target(name):
+    """Where `make_folder` will put `name`. One rule, shared with undo."""
+    return os.path.join(get_downloads_path(), name) if not os.path.isabs(name) else name
+
+
+def _read_bytes(path):
+    try:
+        with open(path, "rb") as handle:
+            return handle.read()
+    except OSError:
+        return None
+
+
 def write_file(filename, content, folder=None):
     try:
-        if folder:
-            folder_path = os.path.join(get_downloads_path(), folder) if not os.path.isabs(folder) else folder
-            file_path = os.path.join(folder_path, filename)
-        else:
-            file_path = os.path.join(get_downloads_path(), filename) if not os.path.isabs(filename) else filename
+        file_path = _write_target(filename, folder)
         os.makedirs(os.path.dirname(file_path), exist_ok=True)
         with open(file_path, 'w', encoding='utf-8') as f:
             f.write(content)
@@ -3111,6 +3141,124 @@ def undo_volume():
     if not PYCAW_AVAILABLE:
         return ToolOutcome("failed", "pycaw not installed; volume undo is unavailable.")
     return VOLUME_UNDO.restore(_get_volume_device)
+
+
+# ---------------------------
+# UNDO STACK (roadmap 7.2)
+# ---------------------------
+# A capture is chosen by the resolved (tool, action) pair, never by the tool name:
+# `write_file` and files(action="write") are the same mutation, and a hook that
+# looked at `write_file` alone would go quiet the moment an alias was retired.
+# Each preparer reads what it needs *before* the action runs, then returns a
+# commit that compares the bytes actually on disk afterwards. Both halves are
+# allowed to fail -- an action that cannot be remembered is still performed.
+
+def _captured_text(inp):
+    """The argument text a cluster handler will receive for this input."""
+    return _cluster_input_text(inp if isinstance(inp, dict) else {"input": inp})
+
+
+def _stashable(path):
+    """False when holding this file would cost more memory than undo is worth."""
+    try:
+        return os.path.getsize(path) <= undo_stack.MAX_ENTRY_BYTES
+    except OSError:
+        return True
+
+
+def _stage_write(action, inp):
+    name = _captured_text(inp).partition("|")[0]
+    path = _write_target(name)
+    if not _stashable(path):
+        return None
+    before = _read_bytes(path)
+
+    def commit(result):
+        return undo_stack.written(action, path, before, _read_bytes(path))
+
+    return commit
+
+
+def _stage_patch(action, inp):
+    raw_path = _captured_text(inp).split(_PATCH_SEP, 1)[0].strip()
+    path = _resolve_existing_file(raw_path)
+    if path is None or not _stashable(path):
+        return None
+    before = _read_bytes(path)
+
+    def commit(result):
+        return undo_stack.written(action, path, before, _read_bytes(path))
+
+    return commit
+
+
+def _stage_mkdir(action, inp):
+    path = _folder_target(_captured_text(inp))
+    if os.path.isdir(path):
+        return None  # `make_folder` is idempotent; this call created nothing.
+
+    def commit(result):
+        return undo_stack.folder_created(action, path)
+
+    return commit
+
+
+def _stage_volume(action, inp):
+    def commit(result):
+        if isinstance(result, ToolOutcome) and result.state != "done":
+            # `volume_undo` reports a partial change as unverified and keeps no
+            # slot for it, so there would be nothing here to delegate to.
+            return None
+        return undo_stack.delegated(action, "volume/mute", undo_volume)
+
+    return commit
+
+
+UNDO_CAPTURES = {
+    ("files", "write"): _stage_write,
+    ("files", "patch"): _stage_patch,
+    ("files", "mkdir"): _stage_mkdir,
+    ("system", "volume"): _stage_volume,
+    # `files[move]` is absent: its inverse is recorded by `move_files` itself,
+    # which is the only place that learns each real destination (a name clash
+    # renames the arrival to `file_1.txt`). Re-listing folders from here could
+    # only guess which file went where, and a confident wrong guess is worse
+    # than no undo.
+}
+
+
+def _stage_undo(pair, inp):
+    prepare = UNDO_CAPTURES.get(pair)
+    if prepare is None:
+        return None
+    try:
+        return prepare("%s[%s]" % pair, inp)
+    except Exception:
+        return None
+
+
+def _commit_undo(commit, result):
+    if isinstance(result, ToolOutcome):
+        if result.state == "failed":
+            return
+    elif str(result).startswith("ERROR"):
+        return
+    try:
+        entry = commit(result)
+        if entry is not None:
+            undo_stack.UNDO.record(entry)
+    except Exception:
+        pass
+
+
+def undo_last():
+    """Undo the newest captured action. The attempt consumes it either way."""
+    return undo_stack.UNDO.apply_last()
+
+
+def undo_list_tool():
+    """Name the captures a call to undo would work through, newest first."""
+    return undo_stack.UNDO.describe()
 
 
 # ---------------------------
@@ -6507,7 +6655,7 @@ def files_tool(inp):
 SYSTEM_ACTIONS = {
     # action: (handler name, whether the handler takes the text, minimum input
     # length, what the input must hold). A fourth field compared with `files`:
-    # six of these twelve handlers take no argument, and calling one with text
+    # nine of these fifteen handlers take no argument, and calling one with text
     # would raise TypeError inside the turn. `shutdown` and `restart` take text
     # with a zero minimum because their refusal lives in the handler and reads
     # that argument: an optional-looking input still has to arrive.
@@ -6519,6 +6667,8 @@ SYSTEM_ACTIONS = {
     "sleep": ("sleep_pc", False, 0, ""),
     "volume": ("set_volume", True, 1, "'45', 'mute' or 'unmute'"),
     "undo_volume": ("undo_volume", False, 0, ""),
+    "undo": ("undo_last", False, 0, ""),
+    "undo_list": ("undo_list_tool", False, 0, ""),
     "media": ("media_control", True, 1, "'play', 'pause', 'next', 'prev', 'stop'"),
     "notify": ("notify", True, 1, "'title|message'"),
     "open_app": ("open_app", True, 1, "an app name"),
@@ -6535,6 +6685,10 @@ SYSTEM_ACTION_EFFECTS = {
     "time": "read_only",
     "volume": "system_control",
     "undo_volume": "system_control",
+    # `undo` writes file bytes back, so it is classed with the mutations rather
+    # than with the mixer it can also roll back; `undo_list` only reports.
+    "undo": "write",
+    "undo_list": "read_only",
     "media": "system_control",
     "notify": "system_control",
     "beep": "system_control",
@@ -8136,7 +8290,9 @@ def _build_tool_registry():
                 "Touch the machine with one action: status, battery, time = "
                 "read; volume = '45'/'mute', media = 'play'/'pause'/'next'/"
                 "'prev'/'stop', notify = 'title|message', beep, open_app = a "
-                "name; undo_volume restores only the last volume/mute change in this session; "
+                "name; undo reverses the last captured file write/patch/mkdir/move "
+                "or volume change in this session, undo_list names them, "
+                "undo_volume targets volume alone; "
                 "lock, sleep, shutdown, restart."),
             input_schema={
                 "type": "object",
@@ -8870,7 +9026,11 @@ def _execute_tool_impl(action):
         except InputValidationError:
             expected = json.dumps(spec.input_schema, sort_keys=True)
             return f"ERROR: Invalid input for {tool}. Expected {expected}."
-        return _live_tool_func(spec.func)(inp)
+        commit = _stage_undo(call_action(raw_tool, action), inp)
+        result = _live_tool_func(spec.func)(inp)
+        if commit is not None:
+            _commit_undo(commit, result)
+        return result
 
     from rag_tool import index_documents
 

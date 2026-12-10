@@ -242,6 +242,12 @@ class DispatcherOutcomeTests(unittest.TestCase):
             "save_mood": Mock(),
             "batch_execution_mode": tool_registry.batch_execution_mode,
             "BATCH_PARALLEL": tool_registry.BATCH_PARALLEL,
+            # This harness measures typed status through dispatch, and it never
+            # imports agent, so the roadmap 7.2 capture seam is stubbed rather
+            # than rebuilt here. The capture itself is pinned by pair and by
+            # alias in tests/test_undo_dispatch.py.
+            "_stage_undo": lambda pair, inp: None,
+            "_commit_undo": lambda commit, result: None,
         })
         constants = {"SYSTEM_ACTIONS", "SYSTEM_ACTION_EFFECTS",
                      "SYSTEM_POLLING_ACTIONS", "OBJECT_INPUT_MEMBERS"}

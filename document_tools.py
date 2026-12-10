@@ -7,11 +7,41 @@ import os, re, shutil
 from pathlib import Path
 from datetime import datetime
 
+# One full copy of the file is written per instruction, so without a ceiling a
+# long editing session leaves dozens of duplicates of a document the user opened
+# once. Three is enough to step back past a bad edit without hoarding the disk.
+KEEP_BACKUPS = 3
+
+
+def _prune_backups(path, keep=KEEP_BACKUPS):
+    """Delete this file's older backup copies, newest `keep` excepted.
+
+    The stamp is read from the name rather than from the clock so the ordering is
+    the one `_backup` wrote, and the pattern is anchored to it exactly: a
+    lookalike a person named themselves is not this function's to remove.
+    """
+    p = Path(path)
+    pattern = re.compile(re.escape(p.stem) + r"\.bak_(\d{8}_\d{6})"
+                         + re.escape(p.suffix) + r"$")
+    try:
+        names = os.listdir(p.parent)
+    except OSError:
+        return
+    copies = sorted((n for n in names if pattern.fullmatch(n)),
+                    key=lambda n: pattern.fullmatch(n).group(1))
+    for stale in copies[:-keep] if keep else copies:
+        try:
+            os.remove(p.parent / stale)
+        except OSError:
+            pass  # Still open in Word; the next edit of this file tries again.
+
+
 def _backup(path: str) -> str:
     """Create a timestamped backup before editing. Returns the backup path."""
     p = Path(path)
     bak = p.with_suffix(f".bak_{datetime.now().strftime('%Y%m%d_%H%M%S')}{p.suffix}")
     shutil.copy2(p, bak)
+    _prune_backups(p)
     return str(bak)
 
 

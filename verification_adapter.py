@@ -280,6 +280,11 @@ DOMAIN_ACTION_EVIDENCE = {
     # measured in the Phase 1 design spec, §14 item 15.
     ("system", "volume"): frozenset({"edit"}),
     ("system", "undo_volume"): frozenset({"restore", "edit"}),
+    # The stack undo carries the same two verbs as the volume slot it imitates,
+    # and deliberately not `move`, `create` or `delete`: rolling a move back is
+    # not evidence the move the goal asked for happened, and undoing a write that
+    # created a file must not vouch for a deletion the user wanted.
+    ("system", "undo"): frozenset({"restore", "edit"}),
     ("system", "notify"): frozenset({"send", "publish"}),
     ("system", "beep"): frozenset({"start"}),
     ("system", "open_app"): frozenset({"start"}),
