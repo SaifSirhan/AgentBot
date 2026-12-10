@@ -181,6 +181,48 @@ class BudgetCharLimitAfterCompaction(unittest.TestCase):
         self.assertEqual(plan.names, ("declared",))
 
 
+class BudgetRanksByTheProseItShips(unittest.TestCase):
+    """A row is judged by the description the plan will actually send for it."""
+
+    def test_a_fat_plan_drops_the_dearest_fat_row(self):
+        # `brief_dear` costs most once briefed, `fat_dear` costs most at length.
+        # This plan ships fat, so the row it must lose is `fat_dear`.
+        decls = [
+            _decl("core", 100, "core"),
+            _decl("fat_dear", 900, None, 10),
+            _decl("brief_dear", 500, None, 400),
+        ]
+        plan = budget(decls, Budget(max_tools=2, max_chars=5000))
+        self.assertEqual(plan.names, ("core", "brief_dear"))
+        self.assertEqual(plan.briefs, frozenset())
+        self.assertEqual(plan.chars, 600)
+
+    def test_a_briefed_plan_still_drops_by_brief_cost(self):
+        # Same rows, but only briefed prose fits, so the ranking that decides
+        # the survivor is the briefed one.
+        decls = [
+            _decl("core", 100, "core"),
+            _decl("fat_dear", 900, None, 10),
+            _decl("brief_dear", 500, None, 400),
+        ]
+        plan = budget(decls, Budget(max_tools=2, max_chars=120))
+        self.assertEqual(plan.names, ("core", "fat_dear"))
+        self.assertEqual(plan.briefs, frozenset({"fat_dear"}))
+        self.assertEqual(plan.chars, 110)
+
+    def test_briefs_still_buy_a_row_the_fat_plan_cannot_afford(self):
+        # The ranking fix must not cost the compaction-first property: briefed
+        # prose keeps three rows where fat prose keeps one.
+        decls = [
+            _decl("core", 100, "core"),
+            _decl("a", 400, None, 50),
+            _decl("b", 400, None, 50),
+        ]
+        plan = budget(decls, Budget(max_chars=250))
+        self.assertEqual(plan.names, ("core", "a", "b"))
+        self.assertEqual(plan.chars, 200)
+
+
 class PayloadConstruction(unittest.TestCase):
     """How a budget changes the array handed to the provider."""
 

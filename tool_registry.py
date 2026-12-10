@@ -9,8 +9,10 @@ from __future__ import annotations
 import json
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable
+
+from tool_briefs import BRIEFS
 
 EFFECT_CLASSES = frozenset({"read_only", "write", "system_control"})
 
@@ -604,6 +606,10 @@ class ToolRegistry:
             raise TypeError("registry only accepts ToolSpec instances")
         if spec.name in self._specs:
             raise ValueError(f"tool '{spec.name}' is already registered")
+        # A spec that declares its own brief keeps it; the generated table only
+        # fills the ones that never had one.
+        if spec.brief is None and BRIEFS.get(spec.name):
+            spec = replace(spec, brief=BRIEFS[spec.name])
         self._specs[spec.name] = spec
         return spec
 
@@ -738,19 +744,32 @@ def budget(decls, limits: Budget | None = None) -> BudgetPlan:
         return _plan(order, True)
 
     core = [name for name in order if priced[name].tier == "core"]
-    keep = [name for name in order if priced[name].tier != "core"]
-    while True:
-        # A tool-count limit alone does not earn a brief: short prose only buys
-        # something when characters are the scarce resource, so the survivors
-        # keep their full descriptions whenever that already fits.
-        for use_brief in (False, True):
+    extras = [name for name in order if priced[name].tier != "core"]
+
+    def _search(use_brief: bool) -> BudgetPlan | None:
+        # Each mode drops the row that is dearest in the prose it would send,
+        # so a plan that ships fat is never chosen by a brief's price. Losing
+        # the dearest optional row buys back the most room per tool dropped;
+        # ties go to the one that came first, so the choice is stable.
+        keep = list(extras)
+        while True:
             if _affords(core + keep, use_brief):
                 return _plan(core + keep, use_brief)
-        if not keep:
-            return _plan(core, True, fits=False)
-        # Losing the dearest optional row buys back the most room per tool
-        # dropped; ties go to the one that came first, so the choice is stable.
-        keep.remove(max(keep, key=lambda name: _wire_cost(priced[name], True)))
+            if not keep:
+                return None
+            keep.remove(max(keep, key=lambda name: _wire_cost(priced[name], use_brief)))
+
+    fat = _search(False)
+    briefed = _search(True)
+    # A brief is only worth taking when it buys a row the fat plan cannot
+    # afford; at the same row count the full description ships. A tool-count
+    # limit alone therefore never earns a brief, because short prose only buys
+    # something when characters are the scarce resource.
+    if fat is not None and (briefed is None or len(fat.names) >= len(briefed.names)):
+        return fat
+    if briefed is not None:
+        return briefed
+    return _plan(core, True, fits=False)
 
 
 def _batch_call(item: Any) -> tuple[Any, Any]:
