@@ -929,7 +929,9 @@ def _finish_read_root_scans(scans, *, stop_event=None, deadline=None):
             except subprocess.TimeoutExpired:
                 continue
         if process.returncode:
-            detail = stderr.strip()[:500]
+            # The tail, not the head: the line that names the failure is the last
+            # one a traceback prints, and a head slice cut it off mid-frame.
+            detail = stderr.strip()[-1000:]
             raise OSError(
                 f"Cannot audit Python sandbox read root {root}: {detail}")
         try:

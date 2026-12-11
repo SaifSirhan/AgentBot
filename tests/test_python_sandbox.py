@@ -1761,6 +1761,27 @@ class AccessControlTests(unittest.TestCase):
                     sid, [], [inner_key, outer_key], str(state_path), outer_key)
             self.assertEqual(list(scans.call_args[0][0]), [outer_key])
 
+    def test_a_failed_read_root_scan_reports_the_child_error(self):
+        # The audit child dies with a traceback whose last line names the failure,
+        # and this OSError is all an operator ever sees, so the tail must survive:
+        # a head slice kept the "File ..." frames and dropped the exception, which
+        # made a denied ACL read indistinguishable from any other scan failure.
+        trace = "".join(
+            f'  File "python_sandbox.py", line {800 + depth}, in _scan_read_root\n'
+            for depth in range(40))
+        trace += (r"PermissionError: [WinError 5] Access is denied:"
+                  r" 'C:\python311\Lib\site-packages\locked.egg'")
+
+        class DeadScan:
+            returncode = 1
+
+            def communicate(self, timeout=None):
+                return "", trace
+
+        with self.assertRaises(OSError) as caught:
+            python_sandbox._finish_read_root_scans([("c:/python311", DeadScan())])
+        self.assertIn("PermissionError", str(caught.exception))
+
     def test_read_root_configuration_remediates_direct_descendant_write_allow(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "root"
