@@ -6,7 +6,6 @@ import os
 import re
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
-from datetime import timedelta
 from types import MappingProxyType
 from urllib.parse import urlsplit
 
@@ -99,7 +98,7 @@ class MCPClient:
         return await self._request("call", name, arguments, stop_event=stop_event)
 
     async def _exchange(self, operation, name, arguments):
-        from mcp import ClientSession, StdioServerParameters
+        from mcp import ClientSession, StdioServerParameters, types
         from mcp.client.stdio import stdio_client
         from mcp.client.streamable_http import streamable_http_client
 
@@ -111,14 +110,14 @@ class MCPClient:
                     StdioServerParameters(command=config.command, args=list(config.args),
                                           env=config.environment()), errlog=stderr))
             else:
-                import httpx
-                http = await stack.enter_async_context(httpx.AsyncClient(
+                import httpx2
+                http = await stack.enter_async_context(httpx2.AsyncClient(
                     headers=config.http_headers(), timeout=config.timeout,
                     follow_redirects=False, trust_env=False))
                 streams = await stack.enter_async_context(
                     streamable_http_client(config.url, http_client=http))
             session = await stack.enter_async_context(ClientSession(
-                streams[0], streams[1], read_timeout_seconds=timedelta(seconds=config.timeout)))
+                streams[0], streams[1], read_timeout_seconds=config.timeout))
             await session.initialize()
             if operation == "call":
                 result = await session.call_tool(name, arguments=arguments)
@@ -127,11 +126,12 @@ class MCPClient:
             cursor = None
             seen = set()
             while True:
-                result = await session.list_tools(cursor=cursor)
+                params = types.PaginatedRequestParams(cursor=cursor) if cursor else None
+                result = await session.list_tools(params=params)
                 tools.extend(tool.model_dump(mode="json", by_alias=True) for tool in result.tools)
                 if len(tools) > 10000:
                     raise MCPUnavailable("MCP tool inventory exceeds the safety limit")
-                cursor = result.nextCursor
+                cursor = result.next_cursor
                 if not cursor:
                     return tools
                 if cursor in seen or len(seen) >= 100:

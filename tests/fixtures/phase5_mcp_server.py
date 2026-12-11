@@ -3,12 +3,10 @@ import os
 import sys
 from pathlib import Path
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 
-server = FastMCP("phase5-fixture", host="127.0.0.1",
-                 port=int(sys.argv[2]) if len(sys.argv) > 2 else 8000,
-                 stateless_http=True, json_response=True, log_level="ERROR")
+server = MCPServer("phase5-fixture", log_level="ERROR")
 
 
 @server.tool()
@@ -50,4 +48,10 @@ def crash() -> str:
 
 
 if __name__ == "__main__":
-    server.run(transport=sys.argv[1] if len(sys.argv) > 1 else "stdio")
+    transport = sys.argv[1] if len(sys.argv) > 1 else "stdio"
+    if transport == "stdio":
+        server.run(transport)
+    else:
+        server.run(transport, host="127.0.0.1",
+                   port=int(sys.argv[2]) if len(sys.argv) > 2 else 8000,
+                   stateless_http=True, json_response=True)

@@ -59,6 +59,38 @@ class ServerConfigTests(unittest.TestCase):
         self.assertNotIn("synthetic-secret", str(caught.exception))
 
 
+class SDKAbsenceTests(unittest.IsolatedAsyncioTestCase):
+    """The degraded path has to be proven in the environment that lacks the SDK.
+
+    Every transport leg below is gated on `find_spec("mcp")`, so in the app
+    interpreter they skip and the suite reports green without ever touching a
+    server. This leg runs everywhere and pins the contract that unconfigured
+    MCP reads as an unavailable capability, never an import crash.
+    """
+
+    def setUp(self):
+        self.module = importlib.import_module("mcp_client")
+
+    async def test_missing_sdk_degrades_to_unavailable(self):
+        config = self.module.ServerConfig(
+            "ghost", enabled=True, command=sys.executable, args=("-c", "pass"), timeout=5)
+        with patch.dict("sys.modules", {"mcp": None}):
+            with self.assertRaisesRegex(self.module.MCPUnavailable, "unavailable"):
+                await self.module.MCPClient(config).list_tools()
+
+    def test_client_imports_without_the_sdk(self):
+        # `mcp_host` imports the SDK nowhere at module scope, which is what lets
+        # `tests.test_mcp_metadata` exercise the host legs in the app
+        # interpreter with the SDK absent. Asserting it here keeps the reason for
+        # that suite's coverage explicit if a top-level import is ever added.
+        probe = ("import sys; sys.modules['mcp'] = None; "
+                 "import mcp_client, mcp_host; print('imported')")
+        done = subprocess.run([sys.executable, "-c", probe], capture_output=True,
+                              text=True, cwd=str(Path(__file__).resolve().parents[1]))
+        self.assertEqual(done.returncode, 0, done.stderr[-400:])
+        self.assertIn("imported", done.stdout)
+
+
 @unittest.skipUnless(importlib.util.find_spec("mcp"), "Run in the isolated Phase 5 MCP environment")
 class MCPTransportTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
