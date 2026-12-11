@@ -127,19 +127,19 @@ SAMPLE = {
 # distinct counts are now the same number (spec §14 item 63, closed).
 # Seven members leave the advertised line and one cluster enters it. The three
 # totals below are read live, so they also carry the later `images`,
-# `security_lab`, `info` and `skills` collapses: 137 valid names, 112 alias rows,
-# 23 advertised names.
+# `security_lab`, `info`, `skills` and `calendar` collapses: 138 valid names,
+# 112 alias rows, 24 advertised names.
 VALID_TOOLS_BEFORE = 132
-VALID_TOOLS_AFTER = 137
+VALID_TOOLS_AFTER = 138
 ALIASES_BEFORE = 82
 ALIASES_AFTER = 112
-STATIC_AFTER = 23
+STATIC_AFTER = 24
 # `agent.py` carried 24 ToolSpec declarations; four members had one and three did
 # not, so the collapse removes four and adds one. `images` and `security_lab` then
 # each added a cluster row of their own, `info` merged the two specs `weather`
-# and `news` carried into one and `skills` added a cluster row of its own, so the
-# live AST count is 23.
-DECLARATIONS_AFTER = 23
+# and `news` carried into one, `skills` added a cluster row of its own and the
+# Phase 6b `calendar` cluster added one more, so the live AST count is 24.
+DECLARATIONS_AFTER = 24
 
 
 def _call(action, text=None):

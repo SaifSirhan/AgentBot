@@ -96,9 +96,10 @@ DECLARATIONS_AFTER = 22
 # back down to 21 by trading four member specs for one cluster row, `images` took
 # it back to 22 by adding a cluster row of its own, `security_lab` added one more
 # and `info` merged the two specs `weather` and `news` carried into one cluster
-# row, then `skills` added a cluster row of its own to reach 23. The one-row delta
-# credited to gmail stays recorded in the pair above.
-DECLARATIONS_NOW = 23
+# row, then `skills` added a cluster row of its own to reach 23 and the Phase 6b
+# `calendar` cluster added one more to reach 24. The one-row delta credited to
+# gmail stays recorded in the pair above.
+DECLARATIONS_NOW = 24
 
 
 def _call(action, text=None):
@@ -862,9 +863,10 @@ class GmailPromptTests(unittest.TestCase):
         # to 39 the same way with its four members (42 - 4 + 1), and `security_lab`
         # to 36 the same way with its four (39 - 4 + 1), `info` to 32 the same
         # way with its five (36 - 5 + 1) and `skills` to 23 the same way with its
-        # ten (32 - 10 + 1).
+        # ten (32 - 10 + 1) and `calendar` to 24 by adding a row that retires
+        # nothing.
         names = [n.strip() for n in agent._PROMPT_TOOL_NAMES.split(",")]
-        self.assertEqual(len(names), 23)
+        self.assertEqual(len(names), 24)
         self.assertIn("gmail", names)
         for old in RETIRED:
             self.assertNotIn(old, names, old)

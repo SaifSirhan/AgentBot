@@ -302,6 +302,7 @@ APPROVAL_TITLES = {
     "system": "System action approval",
     "telegram": "Telegram action approval",
     "gmail": "Gmail action approval",
+    "calendar": "Calendar action approval",
 }
 
 

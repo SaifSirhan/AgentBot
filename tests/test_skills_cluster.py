@@ -158,6 +158,13 @@ KEYWORDS_BEFORE, KEYWORDS_AFTER = 24, 24
 # model that copies the act out of the cluster line should be able to find it.
 # The row is a value, so `KEYWORDS_AFTER` (row count) is unmoved by it.
 BUILT_KEYWORDS_AFTER = 28
+# The legs that read the tree, rather than this cluster's own delta, use the live
+# census below. The Phase 6b `calendar` cluster added one declaration, one valid
+# name, one advertised row and one row to each catalog table, and no alias row,
+# because it retires no spelling at all. The pair above stays the history
+# `test_the_chain_arithmetic_closes` reads.
+DECLARATIONS_NOW, VALID_TOOLS_NOW = 24, 138
+ADVERTISED_NOW, DESCRIPTIONS_NOW, KEYWORDS_NOW = 24, 25, 25
 
 # The pre-collapse read-only statement, recorded here because the live set no
 # longer holds it once the spec states the act.
@@ -210,8 +217,8 @@ class SkillsRegistryTests(unittest.TestCase):
     def test_the_collapse_adds_one_declaration(self):
         # The first cluster that is pure addition here: no member of `skills` ever
         # carried a `ToolSpec`, so nothing retires and one arrives.
-        self.assertEqual(len(_toolspec_sites()), DECLARATIONS_AFTER)
-        self.assertEqual(len(agent.TOOL_REGISTRY), DECLARATIONS_AFTER)
+        self.assertEqual(len(_toolspec_sites()), DECLARATIONS_NOW)
+        self.assertEqual(len(agent.TOOL_REGISTRY), DECLARATIONS_NOW)
 
     def test_no_member_is_registered_anymore(self):
         for old in RETIRED:
@@ -219,7 +226,7 @@ class SkillsRegistryTests(unittest.TestCase):
                 self.assertIsNone(agent.TOOL_REGISTRY.get(old))
 
     def test_the_collapse_adds_exactly_one_valid_name(self):
-        self.assertEqual(len(agent.VALID_TOOLS), VALID_TOOLS_AFTER)
+        self.assertEqual(len(agent.VALID_TOOLS), VALID_TOOLS_NOW)
         self.assertIn(CLUSTER, agent.VALID_TOOLS)
 
     def test_the_members_stay_valid_names(self):
@@ -234,7 +241,7 @@ class SkillsRegistryTests(unittest.TestCase):
         for old in RETIRED:
             with self.subTest(name=old):
                 self.assertNotIn(old, names)
-        self.assertEqual(len(names), ADVERTISED_AFTER)
+        self.assertEqual(len(names), ADVERTISED_NOW)
 
     def test_the_cluster_is_advertised(self):
         self.assertIn(CLUSTER,
@@ -872,14 +879,14 @@ class SkillsCatalogTests(unittest.TestCase):
                 continue
             with self.subTest(name=old):
                 self.assertNotIn(old, pc.DESCRIPTIONS)
-        self.assertEqual(len(pc.DESCRIPTIONS), DESCRIPTIONS_AFTER)
+        self.assertEqual(len(pc.DESCRIPTIONS), DESCRIPTIONS_NOW)
 
     def test_load_skill_keeps_its_description_row(self):
         self.assertIn("load_skill", pc.DESCRIPTIONS)
 
     def test_the_cluster_has_keyword_reach(self):
         self.assertIn(CLUSTER, pc.EXTRA_KEYWORDS)
-        self.assertEqual(len(pc.EXTRA_KEYWORDS), KEYWORDS_AFTER)
+        self.assertEqual(len(pc.EXTRA_KEYWORDS), KEYWORDS_NOW)
 
     def test_the_free_tokens_the_names_carried_are_all_replaced(self):
         # Each retired name got these from its own spelling; `build_tools` splits

@@ -88,8 +88,9 @@ SAMPLE = {
 # `input_control` traded four member specs for one cluster row, rose to 22 when
 # `images` added a cluster row of its own, rose again to 23 for `security_lab`,
 # fell back to 22 when `info` merged the two specs `weather` and `news` carried and
-# rose to 23 again when `skills` added a cluster row of its own.
-DECLARATIONS = 23
+# rose to 23 again when `skills` added a cluster row of its own, then to 24 when
+# the Phase 6b `calendar` cluster added one.
+DECLARATIONS = 24
 ALIASES_BEFORE = 67
 # The table keeps growing after this cluster lands: the `documents` collapse added
 # five rows, the `desktop` collapse three more, the `input_control` collapse seven,
@@ -103,8 +104,9 @@ ADVERTISED_BEFORE = 60
 # after `documents`, 48 after `desktop` took three names out and added one, 42
 # after `input_control` took seven out and added one, 39 after `images` took four
 # out and added one, 36 after `security_lab` did the same with its four, 32
-# after `info` did it with its five and 23 after `skills` did it with its ten.
-ADVERTISED_AFTER = 23
+# after `info` did it with its five, 23 after `skills` did it with its ten and 24
+# after `calendar` added a row without taking any spelling out.
+ADVERTISED_AFTER = 24
 
 # The keyword rows exactly as HEAD carried them, transcribed from
 # `git show HEAD:prompt_catalog.py`. The collapse must reproduce this union and
@@ -426,14 +428,16 @@ class MediaMusicappObjectTests(unittest.TestCase):
 
     def test_object_input_members_gained_exactly_one_pair(self):
         # `media` contributed one pair; the `documents` cluster contributed the
-        # locked Word edit, and gmail's three Phase 6 write acts contributed three
-        # more that have no retired spelling but the same structured argument. The
-        # whole set is pinned, so a member dropped by a later slice reads here.
+        # locked Word edit, gmail's three Phase 6 write acts contributed three
+        # more that have no retired spelling but the same structured argument, and
+        # `calendar` contributed the two Phase 6b write acts. The whole set is
+        # pinned, so a member dropped by a later slice reads here.
         self.assertEqual(set(agent.OBJECT_INPUT_MEMBERS),
                          {("memory", "remember"), ("media", "musicapp"),
                           ("documents", "edit_safe"),
                           ("gmail", "draft"), ("gmail", "send"),
-                          ("gmail", "reply")})
+                          ("gmail", "reply"),
+                          ("calendar", "create"), ("calendar", "update")})
 
     def test_a_string_input_for_the_musicapp_act_is_not_a_dict(self):
         # The handler answers with its own unknown-action error, so the cluster

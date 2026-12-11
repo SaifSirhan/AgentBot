@@ -112,10 +112,13 @@ KEYWORDS_BEFORE, KEYWORDS_AFTER = 25, 26
 # advertised names out net (ten members leave, one cluster row enters) and three
 # DESCRIPTIONS rows fewer, because four member rows became one cluster row while
 # EXTRA_KEYWORDS kept its length by trading the member row for the cluster row. The
-# *_AFTER pair above stays the history `test_the_chain_arithmetic_closes` reads.
-DECLARATIONS_NOW, ALIASES_NOW = 23, 112
-VALID_TOOLS_NOW, ADVERTISED_NOW = 137, 23
-DESCRIPTIONS_NOW, KEYWORDS_NOW = 24, 24
+# Phase 6b `calendar` cluster moved them once more: one declaration, one valid name,
+# one advertised row and one row in each catalog table added, and no alias row,
+# because it retires no spelling at all.
+# The *_AFTER pair above stays the history `test_the_chain_arithmetic_closes` reads.
+DECLARATIONS_NOW, ALIASES_NOW = 24, 112
+VALID_TOOLS_NOW, ADVERTISED_NOW = 138, 24
+DESCRIPTIONS_NOW, KEYWORDS_NOW = 25, 25
 # Also live: the `skills` collapse took the two spellings still listed there,
 # `watch_folder` and `stop_watching`, out with its other members, so the set now
 # holds the three members `test_the_chain_arithmetic_closes` never reads.

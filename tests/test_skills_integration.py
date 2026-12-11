@@ -52,7 +52,13 @@ root = Path(__file__).resolve().parent.parent
 # contract each needs spelled out, and the sentence that says a send or a reply
 # needs approval before it leaves the mailbox. "Read-only." leaves, which pays for
 # part of it.
-MANUAL_BASELINE_CHARS = 42_566   # measured 2026-12-12, skills/core_tools/SKILL.md
+# Phase 6b's calendar cluster nets +322 over that parent (42,888 measured 2026-12-12):
+# one new row, and unlike `gmail` it cannot be phrased as a list of verbs only. It
+# has to state the two rules a reader cannot guess -- a time with no offset is the
+# user's own zone rather than UTC, and a bare date means all-day -- because a model
+# that sends 09:00Z books the user a meeting six hours out and reports it done. The
+# approval sentence is the third line the row is not allowed to lose.
+MANUAL_BASELINE_CHARS = 42_888   # measured 2026-12-12, skills/core_tools/SKILL.md
 
 
 def write_skill(root, name, description, body):

@@ -599,6 +599,10 @@ COMMUNICATION
     the three writes take {"to","subject","body"} ("reply": {"uid","body"}). A send
     or reply shows you the exact text and needs your approval before it leaves; a
     draft is saved unsent.
+  calendar(action="list" | "search" | "create" | "update") — upcoming events
+    ("8" or "8|30" = count|days), a keyword, or an object: create {"summary",
+    "start",...}, update {"uid", only what changes}. A time with no offset is YOUR
+    zone, never UTC; a bare date is all-day. Both writes preview and need approval.
   skills[autocorrect] (input) — "add <word>", "remove <word>", or "list".
   images[reply_gif] — reply in the CURRENT chat with a GIF for an emotion
     ("celebration", "facepalm", "confused"). Use sparingly, only when text

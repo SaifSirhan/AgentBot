@@ -113,10 +113,11 @@ class TelegramRegistryTests(unittest.TestCase):
         # and to 23 when `security_lab` added one. Every rise after telegram is
         # proven in its own suite.
         # What stays true here is that telegram contributes exactly one
-        # declaration and no member rows. The live census is 23: the
-        # `info` collapse merged the two specs `weather` and `news` carried and
-        # the `skills` collapse added a cluster row of its own (spec §9.22).
-        self.assertEqual(len(agent.TOOL_REGISTRY), 23)
+        # declaration and no member rows. The live census is 24: the
+        # `info` collapse merged the two specs `weather` and `news` carried, the
+        # `skills` collapse added a cluster row of its own (spec §9.22) and the
+        # Phase 6b `calendar` cluster added one more.
+        self.assertEqual(len(agent.TOOL_REGISTRY), 24)
         self.assertEqual([name for name in agent.TOOL_REGISTRY.names
                           if "telegram" in name], ["telegram"])
 
@@ -726,9 +727,10 @@ class TelegramPromptTests(unittest.TestCase):
         # after `images` took four out and put one back (42 - 4 + 1), and 36 after
         # `security_lab` took its four out and put one back (39 - 4 + 1),
         # 32 after `info` took its five out and put one back (36 - 5 + 1) and 23
-        # after `skills` took its ten out and put one back (32 - 10 + 1).
+        # after `skills` took its ten out and put one back (32 - 10 + 1) and 24
+        # after `calendar` added a row that retires nothing.
         names = [n.strip() for n in agent._PROMPT_TOOL_NAMES.split(",")]
-        self.assertEqual(len(names), 23)
+        self.assertEqual(len(names), 24)
         self.assertIn("telegram", names)
         for old in RETIRED:
             self.assertNotIn(old, names, old)

@@ -127,13 +127,15 @@ ADVERTISED_AFTER = 39
 # declaration fewer, because only `weather` and `news` ever carried a spec. The
 # `skills` collapse moved them once more: ten alias rows and one valid name added,
 # ten advertised members out and one cluster back, and one declaration more,
-# because none of its ten members ever carried a spec.
+# because none of its ten members ever carried a spec. The Phase 6b `calendar`
+# cluster added a declaration, a valid name and an advertised row of its own,
+# because it retires no spelling at all.
 # The pair above stays as the history the chain-arithmetic leg checks; the totals
 # below are what the legs that read the tree now assert.
-DECLARATIONS_NOW = 23
+DECLARATIONS_NOW = 24
 ALIASES_NOW = 112
-VALID_TOOLS_NOW = 137
-ADVERTISED_NOW = 23
+VALID_TOOLS_NOW = 138
+ADVERTISED_NOW = 24
 
 
 def _call(action, text=None):

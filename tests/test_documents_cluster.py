@@ -92,9 +92,10 @@ DECLARATIONS_BEFORE = 22
 # the `desktop` cluster added one more, then `input_control` traded four member
 # specs for one cluster row to reach 21, `images` added a cluster row to reach 22,
 # `security_lab` added one more, `info` merged the two specs `weather` and
-# `news` carried into one cluster row and `skills` added a cluster row of its own,
-# so the AST count this suite reads is 23.
-DECLARATIONS_AFTER = 23
+# `news` carried into one cluster row, `skills` added a cluster row of its own to
+# reach 23 and the Phase 6b `calendar` cluster added one more, so the AST count this
+# suite reads is 24.
+DECLARATIONS_AFTER = 24
 ALIASES_BEFORE = 74
 # Read live, so it tracks the collapses after this one: 79 where `documents`
 # stopped, 82 once the three `desktop` names joined the table, 89 once the seven
@@ -114,8 +115,9 @@ STATIC_BEFORE = 54
 # 39 once `images` took its four members out and put one back (42 - 4 + 1), 36
 # once `security_lab` took its four members out and put one back (39 - 4 + 1),
 # 32 once `info` took its five members out and put one back (36 - 5 + 1) and 23
-# once `skills` took its ten members out and put one back (32 - 10 + 1).
-STATIC_AFTER = 23
+# once `skills` took its ten members out and put one back (32 - 10 + 1) and 24 once
+# `calendar` added a row without taking any spelling out.
+STATIC_AFTER = 24
 
 # The keyword rows exactly as `bb40d84`-and-later HEAD carried them, transcribed
 # from `git show c1bbfef:prompt_catalog.py`. The collapse must reproduce this
@@ -453,8 +455,9 @@ class DocumentsEditSafeObjectTests(unittest.TestCase):
     def test_object_input_members_gained_exactly_one_pair(self):
         self.assertIn(("documents", "edit_safe"), agent.OBJECT_INPUT_MEMBERS)
         # Three came from retired names; gmail's Phase 6 write acts added three
-        # that have no retired spelling but take the same structured argument.
-        self.assertEqual(len(agent.OBJECT_INPUT_MEMBERS), 6)
+        # that have no retired spelling but take the same structured argument, and
+        # `calendar`'s Phase 6b write acts added two more.
+        self.assertEqual(len(agent.OBJECT_INPUT_MEMBERS), 8)
 
     def test_a_string_input_for_the_edit_safe_act_is_not_a_dict(self):
         # `edit_docx_safe` parses a JSON string itself, so text must still reach

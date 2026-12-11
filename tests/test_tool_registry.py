@@ -336,6 +336,10 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         "memory",
         "telegram",
         "gmail",
+        # Phase 6b's `calendar` row is the first registration for anything: none of
+        # `calendar_list`-style names ever existed as a spec or an alias, so the row
+        # is pure addition to the advertised line and to this inventory.
+        "calendar",
         "screen_copilot",
         "sprite_control",
         "media",

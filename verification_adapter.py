@@ -343,6 +343,16 @@ DOMAIN_ACTION_EVIDENCE = {
     ("gmail", "draft"): frozenset({"create"}),
     ("gmail", "send"): frozenset({"send"}),
     ("gmail", "reply"): frozenset({"send"}),
+    # The `calendar` cluster (roadmap Phase 6b). The reads need their rows for the
+    # gmail reason: a write-classed cluster has no `tool_is_read_only` fallback, so
+    # an unevidenced "you have three events on Thursday" would prove nothing. The
+    # writes vouch for the verb the receipt actually uses -- both answer with a
+    # server event id, which is the only thing separating a booked event from a
+    # preview that said "Not created".
+    ("calendar", "list"): frozenset({READ_ACTION}),
+    ("calendar", "search"): frozenset({READ_ACTION}),
+    ("calendar", "create"): frozenset({"create"}),
+    ("calendar", "update"): frozenset({"edit"}),
     # The `media` cluster. Two rows, carried by identity from the flat table for
     # the only two members that had a verb at all. The other five need no row and
     # gain none: none of them was listed as read-only, so an "I queued it" or an
@@ -796,6 +806,32 @@ def _verified_delivery(_arguments, result):
                for name in ("id", "thread"))
 
 
+# Phase 6b: the calendar write must come back with the id Google assigned. A
+# preview says "Not created"/"Not changed", a refusal says ERROR, and both are
+# successful calls that returned text, which is exactly what the generic verifier
+# cannot tell apart from a booking.
+_CALENDAR_WRITE_RECEIPT = re.compile(
+    r'''^(?:Created|Updated) ".+" on .+ \(event id (?P<id>[^,)]+), '''
+    r'''calendar (?P<calendar>[^)]+)\)\.''')
+
+
+def _calendar_write_call(tool, tool_input=None):
+    """Whether one recorded call was asked to move the user's calendar."""
+    return call_action(tool, tool_input) in (("calendar", "create"),
+                                             ("calendar", "update"))
+
+
+def _verified_calendar_write(_arguments, result):
+    """Require the event id and calendar the server named, not the wrapper's news."""
+    if not _verified(_arguments, result):
+        return False
+    match = _CALENDAR_WRITE_RECEIPT.match(result.output.strip())
+    if not match:
+        return False
+    return all(match.group(name).strip().lower() != "none"
+               for name in ("id", "calendar"))
+
+
 def _tool_succeeded(tool, text, tool_input=None):
     if _edit_safe_call(tool, tool_input):
         try:
@@ -834,6 +870,8 @@ def build_engine(executions: Iterable[tuple[str, object, object]],
             verifier = _verified_docx
         elif _gmail_delivery_call(tool, tool_input):
             verifier = _verified_delivery
+        elif _calendar_write_call(tool, tool_input):
+            verifier = _verified_calendar_write
         elif tool == "execute_python" and python_actions:
             verifier = _verified_python
         else:

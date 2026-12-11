@@ -111,10 +111,13 @@ BUILT_KEYWORDS_AFTER = 21
 # added, one declaration more (none of its ten members carried a spec), nine
 # advertised names out net and three DESCRIPTIONS rows fewer, because four member
 # rows became one cluster row. EXTRA_KEYWORDS keeps its length by trading the
-# member row for the cluster row.
-DECLARATIONS_NOW, ALIASES_NOW = 23, 112
-VALID_TOOLS_NOW, ADVERTISED_NOW = 137, 23
-DESCRIPTIONS_NOW = 24
+# member row for the cluster row. The Phase 6b `calendar` cluster then added one
+# declaration, one valid name, one advertised row and one row to each catalog
+# table, because it retires no spelling at all.
+DECLARATIONS_NOW, ALIASES_NOW = 24, 112
+VALID_TOOLS_NOW, ADVERTISED_NOW = 138, 24
+DESCRIPTIONS_NOW = 25
+KEYWORDS_NOW = 25
 
 
 def _call(action, text=None):
@@ -675,7 +678,7 @@ class InfoCatalogTests(unittest.TestCase):
 
     def test_the_cluster_has_keyword_reach(self):
         self.assertIn(CLUSTER, pc.EXTRA_KEYWORDS)
-        self.assertEqual(len(pc.EXTRA_KEYWORDS), KEYWORDS_AFTER)
+        self.assertEqual(len(pc.EXTRA_KEYWORDS), KEYWORDS_NOW)
 
     def test_the_free_tokens_the_names_carried_are_all_replaced(self):
         carried = set(pc.EXTRA_KEYWORDS[CLUSTER])

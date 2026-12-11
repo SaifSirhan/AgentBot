@@ -70,8 +70,8 @@ import plugin_loader
 
 # Modules that cost real boot time and only some tools need. `pyautogui` pulls in
 # `cv2` and `mouseinfo` with it, so deferring the one name defers all three;
-# `gmail_tool` pulls in the google-api chain, `telegram_user` telethon and
-# aiohttp, and `yt_dlp` another half second.
+# `gmail_tool` and `calendar_tool` pull in the google-api chain, `telegram_user`
+# telethon and aiohttp, and `yt_dlp` another half second.
 # Read them through `_heavy`, never as a bare global: before the first call the
 # name is not bound, and module `__getattr__` below only intercepts attribute
 # access (`agent.pyautogui`), not a bare read inside this file — that NameErrors.
@@ -81,6 +81,7 @@ _HEAVY = {
     "pyautogui": "pyautogui",
     "ImageGrab": "PIL.ImageGrab",
     "gmail_tool": "gmail_tool",
+    "calendar_tool": "calendar_tool",
     "telegram_user": "telegram_user",
     "yt_dlp": "yt_dlp",
 }
@@ -4972,6 +4973,201 @@ def gmail_action_tool(inp):
 
 
 # ---------------------------
+# PHASE 6b: CALENDAR CLUSTER
+# ---------------------------
+# Two reads and two writes. The reads are ordinary, the writes are not: a booked
+# event is seen by other people (an invite mails every attendee) and an update moves
+# something the user may already be relying on, so both reuse the §7.3 contract the
+# gmail sends honour -- a tool call may not approve itself, the caller sees exactly
+# what would change first, and only an explicit human yes reaches the API.
+#
+# Timezones are the library's job, not the model's: `calendar_tool` resolves a bare
+# wall time to the user's own zone and pairs every stamp with its IANA key, so
+# "tomorrow 9" cannot become 09:00 UTC. The cluster does not re-parse, re-format or
+# default any time of its own; it forwards the strings whole.
+CALENDAR_WRITE_LIMIT = 3
+_CALENDAR_WRITES = {"count": 0}
+
+
+def reset_calendar_writes():
+    """Clear the per-turn calendar write counter."""
+    _CALENDAR_WRITES["count"] = 0
+
+
+def _calendar_execute_hint(action):
+    """The way to ask, appended to every preview, for the gmail reason: without it
+    the word the model reaches for next is the self-approval token this gate refuses.
+    """
+    return ('\nTo actually change the calendar, call calendar(action="%s", '
+            'input={..., "execute": true}); the user will be asked to approve first.'
+            % action)
+
+
+def _calendar_create_fields(data):
+    """A create's arguments, every one a string the library parses for itself."""
+    return {"summary": str(data.get("summary") or ""),
+            "start_text": str(data.get("start") or ""),
+            "end_text": str(data.get("end") or ""),
+            "location": str(data.get("location") or ""),
+            "description": str(data.get("description") or ""),
+            "notify": bool(data.get("notify"))}
+
+
+def _calendar_update_fields(data):
+    """An update's arguments. A field the call omits stays absent, so the library
+    can tell "not mentioned" from "changed to nothing" -- an empty `summary` string
+    would otherwise read as a request to rename the event to blank.
+    """
+    fields = {"uid": str(data.get("uid") or "")}
+    for name in ("summary", "location", "description"):
+        if data.get(name) is not None and str(data.get(name)).strip():
+            fields[name] = str(data[name])
+    for name, key in (("start", "start_text"), ("end", "end_text")):
+        if data.get(name) is not None and str(data.get(name)).strip():
+            fields[key] = str(data[name])
+    fields["notify"] = bool(data.get("notify"))
+    return fields
+
+
+def _calendar_change_text(data):
+    """One line naming what an update touches, for the approval dialog."""
+    named = [key for key in ("summary", "start", "end", "location", "description")
+             if str(data.get(key) or "").strip()]
+    return ", ".join(named) or "no field"
+
+
+def _calendar_create_now(fields, preview=False):
+    return _heavy("calendar_tool").create_event(preview=preview, **fields)
+
+
+def _calendar_update_now(fields, preview=False):
+    return _heavy("calendar_tool").update_event(preview=preview, **fields)
+
+
+def _calendar_outbound(action, data, fields, objective, plan, perform):
+    """Preview, ask, write. In that order, and only `execute` reaches `ask`."""
+    if "confirm" in {str(key).lower() for key in data}:
+        return ("ERROR: 'confirm' from a tool call is not user approval; nothing "
+                f"was written. To request it, call calendar(action=\"{action}\", "
+                'input={..., "execute": true}); the user will be asked to approve.')
+    if not data.get("execute"):
+        # No dialog and no budget spent: the preview is the call the model is
+        # supposed to make first, and it must stay cheap to repeat.
+        return perform(fields, preview=True) + _calendar_execute_hint(action)
+    if _CALENDAR_WRITES["count"] >= CALENDAR_WRITE_LIMIT:
+        # Checked before the dialog, so a turn that has spent its budget does not
+        # open one it will not act on.
+        return (f"ERROR: this turn already changed {CALENDAR_WRITE_LIMIT} calendar "
+                f"events. The cap is {CALENDAR_WRITE_LIMIT} per turn; a new turn "
+                f"starts a fresh budget.")
+    if not kali_bus.request_action_approval(objective, plan, kind="calendar"):
+        # A denial spends nothing, or three nos would lock out a fourth ask the user
+        # might have approved.
+        return f"The {action} was not approved; the calendar was not changed."
+    _CALENDAR_WRITES["count"] += 1
+    return perform(fields)
+
+
+def calendar_list(input_str):
+    """Upcoming events from an optional "count" or "count|days" text."""
+    text = str(input_str or "").strip()
+    if not text:
+        return _heavy("calendar_tool").list_events()
+    parts = [part.strip() for part in text.split("|") if part.strip()]
+    if len(parts) > 2 or not all(part.isdigit() for part in parts):
+        return ("ERROR: calendar list takes a count like '8', or a count and a day "
+                "window like '8|30'. Dates are not parsed here: the user's own zone "
+                "decides the window, so give a length in days.")
+    days = int(parts[1]) if len(parts) == 2 else 14
+    return _heavy("calendar_tool").list_events(int(parts[0]), days)
+
+
+def calendar_search(input_str):
+    """Upcoming events matching a keyword."""
+    return _heavy("calendar_tool").search_events(str(input_str or "").strip())
+
+
+def calendar_create(input_str):
+    """Book one event from a {summary, start, end, location, description} object."""
+    data = input_str if isinstance(input_str, dict) else {}
+    fields = _calendar_create_fields(data)
+    return _calendar_outbound(
+        "create", data, fields,
+        f'Create a calendar event "{fields["summary"] or "?"}" at '
+        f'{fields["start_text"] or "?"}',
+        [["create", fields["summary"], fields["start_text"]]],
+        _calendar_create_now)
+
+
+def calendar_update(input_str):
+    """Change one event by id, from a {uid, ...} object holding only new fields."""
+    data = input_str if isinstance(input_str, dict) else {}
+    fields = _calendar_update_fields(data)
+    return _calendar_outbound(
+        "update", data, fields,
+        f"Update calendar event {fields['uid'] or '?'} ({_calendar_change_text(data)})",
+        [["update", str(fields["uid"]), _calendar_change_text(data)]],
+        _calendar_update_now)
+
+
+CALENDAR_OBJECT_ACTS = frozenset({"create", "update"})
+
+CALENDAR_ACTIONS = {
+    # action: (handler name, whether the handler takes the argument, minimum input
+    # length, what the input must hold). Same shape as `gmail`. `list` has no floor
+    # because an empty argument is its documented default window; the writes carry
+    # 0 because the refusal the model needs names the missing field, which is the
+    # library's answer rather than a length rule.
+    "list": ("calendar_list", True, 0, 'an optional count like "8" or "8|30"'),
+    "search": ("calendar_search", True, 1, "a keyword to match against upcoming events"),
+    "create": ("calendar_create", True, 0,
+               '{"summary": "...", "start": "2026-12-20 09:00"} object'),
+    "update": ("calendar_update", True, 0,
+               '{"uid": "...", "start": "2026-12-20 10:00"} object'),
+}
+
+CALENDAR_ACTION_EFFECTS = {
+    # The reads observe, the writes mutate a store outside this machine. Both rows
+    # are load-bearing: without them `effective_effect_class` falls back to the
+    # declared worst, and an honest "what have I got on Thursday" would be batched
+    # and verified as if it had booked something.
+    "list": "read_only",
+    "search": "read_only",
+    "create": "write",
+    "update": "write",
+}
+
+
+def calendar_action_tool(inp):
+    """Read the calendar, book an event, or move one.
+
+    Input: {"action": one of the calendar actions, "input": the argument}. The
+    resolved action picks the handler, looked up by name at call time so a patched
+    `agent.calendar_list` still answers. The reads take text; the writes take their
+    object whole, because a time and a title carry no safe delimiter to spread them
+    beside `tool` -- the same reason `gmail`'s write acts do.
+    """
+    data = inp if isinstance(inp, dict) else {"input": inp}
+    action = str(data.get("action", "")).strip().lower()
+    if action not in CALENDAR_ACTIONS:
+        return ("ERROR: unknown calendar action %r. Use one of: %s."
+                % (action, ", ".join(sorted(CALENDAR_ACTIONS))))
+    handler_name, takes_text, min_length, hint = CALENDAR_ACTIONS[action]
+    if action in CALENDAR_OBJECT_ACTS:
+        argument = data.get("input")
+        if not isinstance(argument, dict):
+            return (f"ERROR: calendar '{action}' needs the {hint} as its input. "
+                    f'Example: {{"action": "' + action + '", "input": ' + hint + "}")
+    else:
+        argument = _cluster_input_text(data)
+        if len(str(argument).strip()) < min_length:
+            return (f"ERROR: calendar '{action}' needs {hint} in its input. "
+                    f'Example: {{"action": "' + action + '", "input": "' + hint + '"}')
+    handler = _live_tool_func(globals()[handler_name])
+    return handler(argument) if takes_text else handler()
+
+
+# ---------------------------
 # APP / WEBSITE TOOLS
 # ---------------------------
 def open_website(url):
@@ -6196,8 +6392,8 @@ VALID_TOOLS = {
     "skill_manage", "load_skill", "browse_web", "sprite_control",
     "musicapp_control",
     "kali_task", "kali_scope",
-    "screen", "files", "web", "tasks", "memory", "telegram", "gmail", "media",
-    "documents", "desktop", "images", "security_lab", "info", "skills",
+    "screen", "files", "web", "tasks", "memory", "telegram", "gmail", "calendar",
+    "media", "documents", "desktop", "images", "security_lab", "info", "skills",
 }
 
 
@@ -6703,7 +6899,11 @@ def _is_screen_read_call(action):
 OBJECT_INPUT_MEMBERS = frozenset({("memory", "remember"), ("media", "musicapp"),
                                   ("documents", "edit_safe"),
                                   ("gmail", "draft"), ("gmail", "send"),
-                                  ("gmail", "reply")})
+                                  ("gmail", "reply"),
+                                  # Phase 6b's two write acts, same shape for the
+                                  # same reason: an event's title and time hold
+                                  # characters no delimiter can spread safely.
+                                  ("calendar", "create"), ("calendar", "update")})
 
 
 def _domain_payload(raw_tool, action, inp):
@@ -8899,6 +9099,65 @@ def _build_tool_registry():
             action_effects=dict(GMAIL_ACTION_EFFECTS),
         ),
         ToolSpec(
+            name="calendar",
+            description=(
+                "Read and book your Google Calendar with one action: list shows "
+                "what is coming up (input may be a count like 8, or 8|30 for a "
+                "count and a day window), search finds upcoming events by keyword, "
+                "and create/update take an object -- {summary, start, end, location, "
+                "description} and {uid, plus only the fields to change}. A time "
+                "without an offset is the user's own zone, never UTC, and a bare "
+                "date is an all-day event. Neither write touches the calendar until "
+                "the user approves it: without \"execute\": true a create or update "
+                "only shows what would change. Input: {\"action\": one of those, "
+                "\"input\": the argument}."),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string",
+                               "enum": sorted(CALENDAR_ACTIONS)},
+                    # Text for the reads, object for the writes, exactly as `gmail`:
+                    # every field is optional because one `input` arm is shared by two
+                    # acts that need different ones, and each handler refuses the
+                    # field its own act is missing.
+                    "input": {
+                        "anyOf": [
+                            {"type": "string"},
+                            {
+                                "type": "object",
+                                "properties": {
+                                    "uid": {"type": "string"},
+                                    "summary": {"type": "string"},
+                                    # Strings, not date-times: the library resolves a
+                                    # bare wall time against the user's zone, which a
+                                    # schema-forced UTC stamp would defeat.
+                                    "start": {"type": "string"},
+                                    "end": {"type": "string"},
+                                    "location": {"type": "string"},
+                                    "description": {"type": "string"},
+                                    "notify": {"type": "boolean"},
+                                    # Not `confirm`: a tool call cannot approve itself
+                                    # (roadmap 7.3). `execute` asks, a human decides.
+                                    "execute": {"type": "boolean"},
+                                },
+                                "additionalProperties": False,
+                            },
+                        ],
+                    },
+                },
+                "required": ["action"],
+                "additionalProperties": False,
+            },
+            effect_class="write",
+            # The gmail number, for the gmail reason: an ordinary call is one round
+            # trip, but the first call on a narrow or missing token opens a browser
+            # and waits for a human to finish consenting, which 20 s would cut off.
+            # Not sized against a live calendar.
+            timeout=45,
+            func=calendar_action_tool,
+            action_effects=dict(CALENDAR_ACTION_EFFECTS),
+        ),
+        ToolSpec(
             name="media",
             description=(
                 "Play media with one action: search finds YouTube results and "
@@ -9166,8 +9425,8 @@ def _live_tool_func(func):
 OBJECT_INPUT_TOOLS = frozenset({
     "edit_docx_safe", "sprite_control", "musicapp_control", "kali_task",
     "screen_copilot", "screen", "files", "system", "web", "tasks", "memory",
-    "telegram", "delegate_task", "gmail", "media", "documents", "desktop",
-    "input_control", "images", "security_lab", "info", "skills",
+    "telegram", "delegate_task", "gmail", "calendar", "media", "documents",
+    "desktop", "input_control", "images", "security_lab", "info", "skills",
 })
 
 
@@ -10035,6 +10294,7 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
     guard_blocks = 0
     reset_python_failures()
     reset_gmail_sends()
+    reset_calendar_writes()
     _set_turn_route(user_input)
     _raise_if_stopped(stop_event)
     checkpoint = _latest_task_checkpoint(conversation_history)

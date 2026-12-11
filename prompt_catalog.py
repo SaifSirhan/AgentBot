@@ -135,6 +135,16 @@ DESCRIPTIONS = {
         "object (reply takes {uid, body}). A send or a reply first shows the "
         "text and needs the user's approval before anything leaves the mailbox; "
         "a draft saves it unsent."),
+    # Phase 6b. Same shape as `gmail`: the row is where a model that has not loaded
+    # the manual learns that a write previews first.
+    "calendar": (
+        "Read or book Google Calendar with one action: list shows what is coming "
+        "(input may be a count like 8, or 8|30 for a count and a day window), "
+        "search finds upcoming events by keyword, and create/update take an object "
+        "(create: {summary, start, end, location, description}; update: {uid, plus "
+        "only the fields to change}). A time with no offset means your own zone, "
+        "not UTC, and a bare date is all-day. A create or update shows the exact "
+        "change and needs your approval before the calendar moves."),
     "memory": (
         "Work on personal memory with one action: remember 'the fact' or "
         '{"fact": str, "source": "user"|"web"|"agent"}, forget \'the exact '
@@ -240,6 +250,14 @@ EXTRA_KEYWORDS = {
                  "group", "chat", "search", "grep", "export", "tell", "ping"),
     "gmail": ("gmail", "mail", "email", "inbox", "unread", "read", "search",
               "message", "subject", "sender", "send", "reply", "draft"),
+    # A new capability, not a collapse, so nothing is inherited: these are the words
+    # a person uses when they mean their schedule without naming the surface. The
+    # day words matter most -- "what have I got tomorrow" boosted no row at all
+    # before this cluster existed, and a request that names no tool has to be caught
+    # by the noun the user actually says. "book"/"invite" are shared with nothing
+    # here, and a shared word is not a conflict: hits are counted per row.
+    "calendar": ("calendar", "event", "schedule", "appointment", "meeting", "book",
+                 "reschedule", "agenda", "today", "tomorrow", "invite"),
     "memory": ("search", "documents", "notes", "files", "rag", "remember",
                "save", "memory", "fact", "forget", "delete", "list", "brains",
                "set", "name"),
