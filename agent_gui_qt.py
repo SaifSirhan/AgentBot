@@ -3208,7 +3208,7 @@ class ChatView(QScrollArea):
         try:
             reply = QMessageBox.question(
                 self,
-                "Kali lab approval",
+                kali_bus.format_approval_title(plan),
                 kali_bus.format_approval(plan),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,

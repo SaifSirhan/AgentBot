@@ -459,6 +459,25 @@ class KaliDialogTests(unittest.TestCase):
         self.assertEqual(first, [True])
         self.assertEqual(second, [True])
 
+    def test_the_dialog_title_names_the_surface_the_plan_came_from(self):
+        from PySide6.QtWidgets import QMessageBox
+        view = self._view()
+        self.addCleanup(view.deleteLater)
+        calls = self._stub_question(QMessageBox.StandardButton.No)
+        answers = []
+        view._show_kali_approval(
+            {"kind": "gmail",
+             "objective": 'Send a Gmail message to bob@example.com: "Quarterly"',
+             "steps": [{"argv": ["send", "bob@example.com", "Quarterly"]}]},
+            answers.append)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["title"], "Gmail action approval")
+        # The body keeps the non-Kali rendering, and the default stays No: a
+        # title that named the tool must not weaken the gate under it.
+        self.assertTrue(calls[0]["text"].startswith("Kestrel action approval"))
+        self.assertEqual(calls[0]["default"], QMessageBox.StandardButton.No)
+        self.assertEqual(answers, [False])
+
     def test_yes_approves_and_no_denies(self):
         view = self._view()
         self.addCleanup(view.deleteLater)

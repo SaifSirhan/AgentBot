@@ -501,5 +501,59 @@ class SecondConfirmationTests(unittest.TestCase):
         self.assertFalse(approved)
 
 
+class ApprovalTitleTests(unittest.TestCase):
+    """The dialog title names the surface the ask came from.
+
+    A Gmail send arriving under "Kali lab approval" frames an irreversible act
+    as a lab task, which is the wrong thing to be reading when the buttons in
+    front of you send real mail.
+    """
+
+    def test_a_kali_plan_keeps_the_lab_title(self):
+        self.assertEqual(
+            kali_bus.format_approval_title(
+                {"objective": "scan", "risk": "recon",
+                 "steps": [{"argv": ["nmap", "192.168.56.10"]}]}),
+            "Kali lab approval")
+
+    def test_each_known_kind_names_its_own_surface(self):
+        for kind, title in (("files", "File action approval"),
+                            ("system", "System action approval"),
+                            ("telegram", "Telegram action approval"),
+                            ("gmail", "Gmail action approval")):
+            with self.subTest(kind=kind):
+                self.assertEqual(
+                    kali_bus.format_approval_title({"kind": kind}), title)
+
+    def test_an_unknown_kind_is_never_echoed_into_the_title(self):
+        # `kind` is set by our own call sites rather than by the model, but a
+        # title here is a fixed string: nothing a plan carries reaches the
+        # window frame, so there is no field to bound and nothing to scrub.
+        for kind in ("whatsapp", "x" * 5000, "\x1b]0;owned\x07", ["gmail"], 7):
+            with self.subTest(kind=kind):
+                self.assertEqual(
+                    kali_bus.format_approval_title({"kind": kind}),
+                    "Kestrel action approval")
+
+    def test_the_title_agrees_with_the_body_branch(self):
+        # Both switch on the same truthiness, so no plan can be titled as a Kali
+        # task while its body renders the non-Kali one, or the reverse.
+        for plan in ({}, {"kind": ""}, {"kind": None}, {"kind": 0},
+                     {"kind": "gmail"}, {"kind": 7}):
+            with self.subTest(plan=plan):
+                is_kali = not plan.get("kind")
+                self.assertEqual(
+                    kali_bus.format_approval_title(plan) == "Kali lab approval",
+                    is_kali)
+                self.assertEqual(
+                    kali_bus.format_approval(plan).startswith("Kali lab task"),
+                    is_kali)
+
+    def test_odd_shapes_never_raise(self):
+        for plan in (None, [], "plan", 7, {"kind": {"a": 1}}):
+            with self.subTest(plan=plan):
+                self.assertIsInstance(kali_bus.format_approval_title(plan), str)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -289,3 +289,32 @@ def format_approval(plan) -> str:
     ])
     lines.extend(_numbered(steps, total))
     return "\n".join(lines)
+
+
+# The dialog title names the surface the ask came from. `kind` is set by our own
+# call sites, never by the model, and an unrecognised one is not echoed: every
+# title here is a fixed string, so no plan can put its own text in the window
+# frame and there is nothing to bound or scrub.
+KALI_APPROVAL_TITLE = "Kali lab approval"
+GENERIC_APPROVAL_TITLE = "Kestrel action approval"
+APPROVAL_TITLES = {
+    "files": "File action approval",
+    "system": "System action approval",
+    "telegram": "Telegram action approval",
+    "gmail": "Gmail action approval",
+}
+
+
+def format_approval_title(plan) -> str:
+    """The title for a plan's dialog. Never raises; never echoes an unknown kind.
+
+    Switches on the same truthiness `format_approval` does, so no plan can be
+    titled as a Kali task while its body renders the non-Kali one, or the
+    reverse.
+    """
+    if not isinstance(plan, dict):
+        return KALI_APPROVAL_TITLE
+    kind = plan.get("kind")
+    if not kind:
+        return KALI_APPROVAL_TITLE
+    return APPROVAL_TITLES.get(str(kind).strip().lower(), GENERIC_APPROVAL_TITLE)
