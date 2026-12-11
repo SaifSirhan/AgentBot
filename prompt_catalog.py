@@ -227,9 +227,17 @@ EXTRA_KEYWORDS = {
     "capability_health": ("health", "status", "capabilities", "capability",
                           "preflight", "diagnostic", "diagnostics",
                           "degraded", "unavailable"),
+    # The retired members' words plus two conversational verbs, which is a stated
+    # gain rather than parity: "message"/"send"/"text" already sit on `gmail` and
+    # `files` too, so a request that names a person instead of a surface -- "Tell JEE
+    # the kettle is on" -- boosted nothing, and the embedder's K=8 tail for that
+    # wording did not carry `telegram` either. The turn then had no row to message
+    # anybody with. Cost is one extra prompt row on a "tell me ..." turn: exposure
+    # peaks at 16 of the 20-row ceiling and `prompt_router` never hides a tool to fit
+    # a budget, so a boost cannot evict the row another request needs.
     "telegram": ("telegram", "message", "send", "notify", "text", "user",
                  "delete", "remove", "edit", "image", "photo", "picture",
-                 "group", "chat", "search", "grep", "export"),
+                 "group", "chat", "search", "grep", "export", "tell", "ping"),
     "gmail": ("gmail", "mail", "email", "inbox", "unread", "read", "search",
               "message", "subject", "sender", "send", "reply", "draft"),
     "memory": ("search", "documents", "notes", "files", "rag", "remember",

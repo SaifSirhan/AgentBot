@@ -236,6 +236,21 @@ class RealCatalogTests(unittest.TestCase):
                                              ranker=lambda q, k: ["info"])
         self.assertIn("system", exposed)
 
+    def test_a_tell_request_boosts_the_telegram_row(self):
+        # The manual telegram smoke lost its own cluster: "Tell JEE the kettle is
+        # on" scored zero keyword hits -- the row carried "message" and "text" but
+        # no conversational verb -- and the embedder's K=8 tail for that wording
+        # returned eight rows, none of them `telegram`, so the turn could not
+        # message anyone (`tests/gui_telegram_cluster_smoke.py` leg 3). Same gap
+        # `system` recorded for "cpu": the exact-word rule scored the answering row
+        # zero and left retrieval to recover what the boost should have forced in.
+        request = "Tell JEE the kettle is on"
+        hits = prompt_router.keyword_hits(request, self.tools)
+        self.assertEqual(hits.get("telegram"), 1)
+        exposed = prompt_router.expose_tools(request, self.tools, k=8,
+                                             ranker=lambda q, k: ["info", "tasks"])
+        self.assertIn("telegram", exposed)
+
 
 def _count_tokens(text):
     return len(text) // 4
