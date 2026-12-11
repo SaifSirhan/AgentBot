@@ -452,7 +452,9 @@ class DocumentsEditSafeObjectTests(unittest.TestCase):
 
     def test_object_input_members_gained_exactly_one_pair(self):
         self.assertIn(("documents", "edit_safe"), agent.OBJECT_INPUT_MEMBERS)
-        self.assertEqual(len(agent.OBJECT_INPUT_MEMBERS), 3)
+        # Three came from retired names; gmail's Phase 6 write acts added three
+        # that have no retired spelling but take the same structured argument.
+        self.assertEqual(len(agent.OBJECT_INPUT_MEMBERS), 6)
 
     def test_a_string_input_for_the_edit_safe_act_is_not_a_dict(self):
         # `edit_docx_safe` parses a JSON string itself, so text must still reach

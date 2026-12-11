@@ -4786,40 +4786,170 @@ def gmail_search(input_str):
     return _heavy("gmail_tool").search_emails(input_str.strip())
 
 
+# Phase 6: the outbound acts. A draft stays in the mailbox and is deletable, so it
+# writes without asking. A send or a reply cannot be taken back once Google has it,
+# so both use the same §7.3 contract the `files` move and the Telegram delete
+# already honour: a tool call may not approve itself, the caller sees the wire text
+# first, and only an explicit human yes dispatches.
+GMAIL_SEND_LIMIT = 3
+_GMAIL_SENDS = {"count": 0}
+
+
+def _gmail_execute_hint(action):
+    """The way to ask, appended to every preview.
+
+    Without it the model has learned only that nothing happened, and the word it
+    reaches for next is the self-approval token this gate refuses. It names the act
+    that was called: a reply preview that suggested `send` would teach the model to
+    write a new mail instead of answering the one it read.
+    """
+    return ('\nTo actually send it, call gmail(action="%s", input={..., '
+            '"execute": true}); the user will be asked to approve first.' % action)
+
+
+def reset_gmail_sends():
+    """Clear the per-turn gmail send counter."""
+    _GMAIL_SENDS["count"] = 0
+
+
+def _gmail_fields(data, *names):
+    """One call's arguments. `to`, `uid`, `cc` and `bcc` pass through as the library
+    accepts them (a string or a list); the text fields default to empty, so a missing
+    one meets the library's own refusal instead of a TypeError."""
+    raw = ("to", "uid", "cc", "bcc")
+    return {name: (data.get(name) if name in raw else str(data.get(name) or ""))
+            for name in names}
+
+
+def _gmail_message_fields(data):
+    fields = _gmail_fields(data, "to", "subject", "body")
+    for name in ("cc", "bcc"):
+        if data.get(name):
+            fields[name] = data[name]
+    return fields
+
+
+def _gmail_recipient_text(data):
+    """One line naming who this reaches, for the approval dialog."""
+    value = data.get("to") or data.get("uid") or "?"
+    if isinstance(value, (list, tuple)):
+        value = ", ".join(str(part) for part in value)
+    return str(value)
+
+
+def _gmail_send_now(fields, preview=False):
+    return _heavy("gmail_tool").send_email(preview=preview, **fields)
+
+
+def _gmail_reply_now(fields, preview=False):
+    return _heavy("gmail_tool").reply_to_email(preview=preview, **fields)
+
+
+def _gmail_outbound(action, data, fields, objective, plan, perform):
+    """Preview, ask, send. In that order, and only `execute` reaches `ask`."""
+    if "confirm" in {str(key).lower() for key in data}:
+        return ("ERROR: 'confirm' from a tool call is not user approval; nothing "
+                f"was sent. To request it, call gmail(action=\"{action}\", "
+                'input={..., "execute": true}); the user will be asked to approve.')
+    if not data.get("execute"):
+        # No dialog and no budget spent: a preview is what the model is supposed to
+        # call first, and it must stay cheap to repeat.
+        return perform(fields, preview=True) + _gmail_execute_hint(action)
+    if _GMAIL_SENDS["count"] >= GMAIL_SEND_LIMIT:
+        # Checked before the dialog, so a turn that has spent its budget does not
+        # open one it will not act on.
+        return (f"ERROR: this turn already sent {GMAIL_SEND_LIMIT} messages. The cap "
+                f"is {GMAIL_SEND_LIMIT} per turn; a new turn starts a fresh budget.")
+    if not kali_bus.request_action_approval(objective, plan, kind="gmail"):
+        # A denial spends nothing, or three nos would lock out a fourth ask the
+        # user might have approved.
+        return f"The {action} was not approved; nothing was sent."
+    _GMAIL_SENDS["count"] += 1
+    return perform(fields)
+
+
+def gmail_draft(input_str):
+    """Save a Gmail draft from a {to, subject, body, cc, bcc} object."""
+    data = input_str if isinstance(input_str, dict) else {}
+    return _heavy("gmail_tool").create_draft(**_gmail_message_fields(data))
+
+
+def gmail_send(input_str):
+    """Send an email from a {to, subject, body, cc, bcc} object. Irreversible."""
+    data = input_str if isinstance(input_str, dict) else {}
+    fields = _gmail_message_fields(data)
+    subject = fields["subject"][:60]
+    return _gmail_outbound(
+        "send", data, fields,
+        f"Send a Gmail message to {_gmail_recipient_text(data)}: \"{subject}\"",
+        [["send", _gmail_recipient_text(data), subject]],
+        _gmail_send_now)
+
+
+def gmail_reply(input_str):
+    """Reply to one Gmail message by id, from a {uid, body} object. Irreversible."""
+    data = input_str if isinstance(input_str, dict) else {}
+    fields = _gmail_fields(data, "uid", "body")
+    snippet = fields["body"].strip().replace("\n", " ")[:80]
+    return _gmail_outbound(
+        "reply", data, fields,
+        f"Reply on Gmail message {_gmail_recipient_text(data)}",
+        [["reply", str(fields["uid"]), snippet]],
+        _gmail_reply_now)
+
+
+GMAIL_OBJECT_ACTS = frozenset({"draft", "send", "reply"})
+
 GMAIL_ACTIONS = {
-    # action: (handler name, whether the handler takes the text, minimum input
+    # action: (handler name, whether the handler takes the argument, minimum input
     # length, what the input must hold). Same shape as `telegram`, with one
     # exception: `unread` has no floor because its handler documents a default of
     # 5 and clamps anything else. A minimum there would turn a tolerance into a
     # refusal, which a namespace collapse does not get to do.
     #
-    # None of the three names ever carried a schema, so there is no `minLength`
-    # to move here. The floors on `read` and `search` are the ones the handlers
-    # already enforced inside themselves, stated where the model can see them.
+    # None of the three reads ever carried a schema, so there is no `minLength` to
+    # move here. The floors on `read` and `search` are the ones the handlers already
+    # enforced inside themselves, stated where the model can see them.
     "unread": ("gmail_unread", True, 0, "an optional count from 1 to 20"),
     "read": ("gmail_read", True, 1, "a message id from an unread or search line"),
     "search": ("gmail_search", True, 1, "a keyword or Gmail search query"),
+    # Phase 6's three write acts take the whole contract as an object rather than a
+    # delimited string: a mail body may hold any character, so no separator is safe.
+    # Their floor is 0 because the refusal they need is the library's — a `send` with
+    # no recipient has to be told which field is missing, not be handed a length rule.
+    "draft": ("gmail_draft", True, 0,
+              '{"to": "...", "subject": "...", "body": "..."} object'),
+    "send": ("gmail_send", True, 0,
+             '{"to": "...", "subject": "...", "body": "..."} object'),
+    "reply": ("gmail_reply", True, 0, '{"uid": "...", "body": "..."} object'),
 }
 
 GMAIL_ACTION_EFFECTS = {
-    # Every act reads. The library authenticates with the `gmail.readonly` scope
-    # (gmail_tool.py:34) and issues only `messages().list` and `messages().get`,
-    # so unlike `telegram` there is no outward member raising the cluster's worst
-    # class: reading someone's mailbox is private but it mutates nothing.
+    # The three reads observe and the three writes mutate. `send` and `reply` leave
+    # the machine through Google; a draft lands in the mailbox and can be deleted
+    # there. Before Phase 6 the cluster declared no outward member at all, which is
+    # what let it be classed `read_only` as a whole. The rows are load-bearing now:
+    # without one, `effective_effect_class` falls back to the declared worst and an
+    # honest `unread` would be batched and verified as if it mailed something.
     "unread": "read_only",
     "read": "read_only",
     "search": "read_only",
+    "draft": "write",
+    "send": "write",
+    "reply": "write",
 }
 
 
 def gmail_action_tool(inp):
-    """Read Gmail: list unread mail, open one message, or search.
+    """Read Gmail, draft a message, or send one.
 
     Input: {"action": one of the gmail actions, "input": the argument}. Named
     `gmail_action_tool` rather than `gmail_tool` because this module binds the
     Gmail library under that name and the handlers call into it. The resolved
     action picks the handler, and the handler is looked up by name at call time,
-    so a patched `agent.gmail_search` still answers.
+    so a patched `agent.gmail_search` still answers. The reads take text; the three
+    writes take their object whole, because stringifying it would hand the library a
+    repr — the same reason `media`'s musicapp arm forwards one.
     """
     data = inp if isinstance(inp, dict) else {"input": inp}
     action = str(data.get("action", "")).strip().lower()
@@ -4827,10 +4957,16 @@ def gmail_action_tool(inp):
         return ("ERROR: unknown gmail action %r. Use one of: %s."
                 % (action, ", ".join(sorted(GMAIL_ACTIONS))))
     handler_name, takes_text, min_length, hint = GMAIL_ACTIONS[action]
-    argument = _cluster_input_text(data)
-    if len(str(argument).strip()) < min_length:
-        return (f"ERROR: gmail '{action}' needs {hint} in its input. "
-                f'Example: {{"action": "' + action + '", "input": "' + hint + '"}')
+    if action in GMAIL_OBJECT_ACTS:
+        argument = data.get("input")
+        if not isinstance(argument, dict):
+            return (f"ERROR: gmail '{action}' needs the {hint} as its input. "
+                    f'Example: {{"action": "' + action + '", "input": ' + hint + "}")
+    else:
+        argument = _cluster_input_text(data)
+        if len(str(argument).strip()) < min_length:
+            return (f"ERROR: gmail '{action}' needs {hint} in its input. "
+                    f'Example: {{"action": "' + action + '", "input": "' + hint + '"}')
     handler = _live_tool_func(globals()[handler_name])
     return handler(argument) if takes_text else handler()
 
@@ -6552,13 +6688,22 @@ def _is_screen_read_call(action):
 
 
 # The (cluster, action) members whose handler takes a structured object instead
-# of text. Three are: the memory provenance object, the MusicApp bridge call,
-# whose retired name carried {"action", "params"} as the whole input, and the
-# locked Word edit, whose retired name carried {"filepath", "action", "data"}.
+# of text. Three came from retired names: the memory provenance object, the
+# MusicApp bridge call, whose retired name carried {"action", "params"} as the
+# whole input, and the locked Word edit, whose retired name carried {"filepath",
+# "action", "data"}. Gmail's three Phase 6 write acts are the other kind: no
+# retired spelling, but the same arrival shape. A mail body holds any character,
+# so there is no delimiter to spread its fields beside `tool`, and the object the
+# model writes as a flat call's whole `input` has to travel under `input` rather
+# than be validated as envelope properties. Without a row here the flat spelling
+# reaches the cluster spread out, the schema refuses it, and `send` is reachable
+# only from a native turn — the `images` fault at agent.py:9144 in reverse.
 # Every other retired name reaching a cluster passed a string, so its flat call
 # needs no re-nesting.
 OBJECT_INPUT_MEMBERS = frozenset({("memory", "remember"), ("media", "musicapp"),
-                                  ("documents", "edit_safe")})
+                                  ("documents", "edit_safe"),
+                                  ("gmail", "draft"), ("gmail", "send"),
+                                  ("gmail", "reply")})
 
 
 def _domain_payload(raw_tool, action, inp):
@@ -8688,24 +8833,62 @@ def _build_tool_registry():
         ToolSpec(
             name="gmail",
             description=(
-                "Read your Gmail with one action: unread lists the newest "
-                "unread messages (input may be a count, 1-20, default 5), read "
-                "opens one message by its id, search runs a Gmail query. "
-                "Read-only: no act sends, replies, or drafts. Input: "
-                "{\"action\": one of those, \"input\": the argument}."),
+                "Read, draft or send your Gmail with one action: unread lists the "
+                "newest unread messages (input may be a count, 1-20, default 5), "
+                "read opens one message by its id, search runs a Gmail query, and "
+                "the three write acts take a {to, subject, body} object (reply takes "
+                "{uid, body}): draft saves an unsent message, send mails it and "
+                "reply answers one thread. Nothing leaves the machine unless the user "
+                "approves it: without \"execute\": true a send or reply only shows "
+                "the text that would go out. Input: {\"action\": one of those, "
+                "\"input\": the argument}."),
             input_schema={
                 "type": "object",
                 "properties": {
                     "action": {"type": "string",
                                "enum": sorted(GMAIL_ACTIONS)},
-                    # A string for all three. `unread` parses an int out of it
-                    # and keeps its own default, so no floor is declared here.
-                    "input": {"type": "string"},
+                    # Text for the three reads — `unread` parses an int out of it and
+                    # keeps its own default, so no floor is declared there. The object
+                    # arm is the write contract, with every field optional because one
+                    # `input` field is shared by three acts that need different ones;
+                    # each handler refuses the field its own act is missing.
+                    "input": {
+                        "anyOf": [
+                            {"type": "string"},
+                            {
+                                "type": "object",
+                                "properties": {
+                                    # The library accepts a string or a list for each
+                                    # recipient field, so the schema does not invent a
+                                    # narrower rule than the code it describes.
+                                    "to": {"anyOf": [
+                                        {"type": "string"},
+                                        {"type": "array",
+                                         "items": {"type": "string"}}]},
+                                    "cc": {"anyOf": [
+                                        {"type": "string"},
+                                        {"type": "array",
+                                         "items": {"type": "string"}}]},
+                                    "bcc": {"anyOf": [
+                                        {"type": "string"},
+                                        {"type": "array",
+                                         "items": {"type": "string"}}]},
+                                    "subject": {"type": "string"},
+                                    "body": {"type": "string"},
+                                    "uid": {"type": "string"},
+                                    # Not `confirm`: a tool call cannot approve itself
+                                    # (roadmap 7.3). `execute` asks, a human decides.
+                                    "execute": {"type": "boolean"},
+                                },
+                                "additionalProperties": False,
+                            },
+                        ],
+                    },
                 },
                 "required": ["action"],
                 "additionalProperties": False,
             },
-            effect_class="read_only",
+            effect_class="write",
             # Not the single round trip `weather` and `news` are sized for:
             # `check_unread` issues one list plus one get per message, up to
             # twenty (gmail_tool.py:113-131). The cluster carries the 45 s
@@ -9851,6 +10034,7 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
     )
     guard_blocks = 0
     reset_python_failures()
+    reset_gmail_sends()
     _set_turn_route(user_input)
     _raise_if_stopped(stop_event)
     checkpoint = _latest_task_checkpoint(conversation_history)

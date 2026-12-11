@@ -7,7 +7,7 @@ BRIEFS = {
     'documents': "Work on a document with one action: edit applies an instruction to a .docx, .xlsx, .pptx or .pdf using 'filepath|instruction', edit_safe makes one locked Word",
     'execute_python': 'Run Python in a fresh, network-blocked sandbox; writes only to approved roots.',
     'files': "Work on files with one action: find = list name matches, read = a path's text, write = create/overwrite 'filename|content', patch = 'path|||old|||new', move =",
-    'gmail': 'Read your Gmail with one action: unread lists the newest unread messages (input may be a count, 1-20, default 5), read opens one message by its id, search runs',
+    'gmail': 'Read, draft or send your Gmail with one action: unread lists the newest unread messages (input may be a count, 1-20, default 5), read opens one message by its',
     'images': "Work with pictures through one action: generate writes a prompt to Pollinations and saves the result to Downloads using 'prompt|filename.png' (the filename may",
     'info': 'Answer a fact about the world or the machine with one action: weather gives current conditions for a place, air_quality the AQI for a place, news headlines for',
     'input_control': "Move the mouse and keyboard with one action: click posts at 'x,y' (append '| Window title' to focus first), type writes into the focused window ('{enter}'",

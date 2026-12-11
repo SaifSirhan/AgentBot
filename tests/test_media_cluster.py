@@ -426,10 +426,14 @@ class MediaMusicappObjectTests(unittest.TestCase):
 
     def test_object_input_members_gained_exactly_one_pair(self):
         # `media` contributed one pair; the `documents` cluster contributed the
-        # locked Word edit, so the set grows to three without losing either.
+        # locked Word edit, and gmail's three Phase 6 write acts contributed three
+        # more that have no retired spelling but the same structured argument. The
+        # whole set is pinned, so a member dropped by a later slice reads here.
         self.assertEqual(set(agent.OBJECT_INPUT_MEMBERS),
                          {("memory", "remember"), ("media", "musicapp"),
-                          ("documents", "edit_safe")})
+                          ("documents", "edit_safe"),
+                          ("gmail", "draft"), ("gmail", "send"),
+                          ("gmail", "reply")})
 
     def test_a_string_input_for_the_musicapp_act_is_not_a_dict(self):
         # The handler answers with its own unknown-action error, so the cluster

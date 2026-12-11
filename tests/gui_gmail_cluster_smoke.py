@@ -1,8 +1,9 @@
-"""Manual GUI smoke for the `gmail` cluster (roadmap Phase 1 step 6, fifth cluster).
+"""Manual GUI smoke for the `gmail` cluster (roadmap Phase 1 step 6, fifth cluster;
+Phase 6 added the outbound legs).
 
-Runs eleven gmail-cluster requests through AgentWindow._start_agent_turn with the real
+Seventeen gmail-cluster requests run through AgentWindow._start_agent_turn with the real
 dispatcher, the real verification adapter, the real `gmail_tool` response parsing and the
-real OAuth token-loading path. Three things are stubbed, each for a stated reason:
+real OAuth token-loading path. Four things are stubbed, each for a stated reason:
 
 * `agent.get_valid_action` is scripted, as every cluster smoke scripts it. `agent.ask_llm_direct`
   is recorded and counted at zero, and the provider floor underneath the autonomous path is
@@ -11,20 +12,28 @@ real OAuth token-loading path. Three things are stubbed, each for a stated reaso
 * The boundaries that leave the machine. `gmail_tool.build` is the Gmail API client,
   `gmail_tool.Request` is the token refresh, and `gmail_tool.InstalledAppFlow` is the browser
   OAuth consent: the first is replaced by a fake service that answers like the real resource
-  (synthetic messages, real base64 payloads), the other two raise so an auth prompt or a refresh
-  request fails the smoke loudly instead of leaving the box. No credential of the user's is read:
+  (synthetic messages, real base64 payloads, a `send` that records the RFC 2822 text instead of
+  transmitting it), the other two raise so an auth prompt or a refresh request fails the smoke
+  loudly instead of leaving the box. No credential of the user's is read:
   `LOCALAPPDATA` points at a temporary directory before `agent` is imported, so `gmail_token.json`
   is written and read inside the throwaway store, never in `Kestrel\\AgentMemory`. The repo does
   carry a real `credentials.json`, which is exactly why the consent path needs a tripwire rather
   than an assumption.
-* Nothing else. `check_unread`, `read_email`, `search_emails`, `_header` and `_decode_body` run
-  for real, so the subject/sender/date formatting and the base64 body decode are exercised rather
-  than assumed.
+* `agent.kali_bus.request_action_approval`, the §7.3 desktop relay. An offscreen window cannot
+  answer a dialog, so the outbound legs script the answer and record the ask. Every one of them
+  asserts the ask happened, which is the stronger position: a relay that stopped asking would fail
+  the leg rather than silently approve it.
+* Nothing else. `check_unread`, `read_email`, `search_emails`, `send_email`, `create_draft`,
+  `reply_to_email`, `_compose`, `_message`, `_header` and `_decode_body` run for real, so the
+  subject/sender/date formatting, the base64 body decode and the threading headers are exercised
+  rather than assumed.
 
-What the legs cover is what this collapse could silently lose: an unlisted action running no
-handler, the three verbs keeping their own grammars (an optional count, a message id, a query),
-the retired spellings reaching the same handler with the same text, and the read evidence arriving
-through the alias hop rather than the name.
+What the legs cover is what this cluster could silently lose: an unlisted action running no
+handler, the three reads keeping their own grammars (an optional count, a message id, a query),
+the retired spellings reaching the same handler with the same text, the read evidence arriving
+through the alias hop rather than the name, and - since Phase 6 - that a `send` previews before it
+asks, asks before it leaves, refuses a `confirm` it was never given, stops at a `no`, and only then
+puts a message on the wire.
 
 One measurement is printed rather than asserted because the cluster introduces it instead of
 carrying it: the three reads now evidence a `read` they proved nothing of before the collapse. The
@@ -171,12 +180,46 @@ class ApiCalls:
     def __init__(self):
         self.list_args = []
         self.get_args = []
+        self.send_args = []
+        self.draft_args = []
 
     def users(self):
         return self
 
     def messages(self):
         return self
+
+    def drafts(self):
+        return self
+
+    def reset(self):
+        """Forget the recorded calls, so each leg asserts on its own turn.
+
+        An empty `send_args` has to mean "this leg sent nothing", not "nothing has
+        ever been sent" — the earlier legs in this file really do send.
+        """
+        self.list_args.clear()
+        self.get_args.clear()
+        self.send_args.clear()
+        self.draft_args.clear()
+
+    def send(self, **kwargs):
+        self.send_args.append(kwargs)
+
+        class _Send:
+            def execute(self_inner):
+                return {"id": "sent-1", "threadId": "thread-1"}
+
+        return _Send()
+
+    def create(self, **kwargs):
+        self.draft_args.append(kwargs)
+
+        class _Create:
+            def execute(self_inner):
+                return {"id": "draft-77", "message": {"id": "m-77"}}
+
+        return _Create()
 
     def list(self, **kwargs):
         self.list_args.append(kwargs)
@@ -281,11 +324,43 @@ with mock.patch.object(gmail_tool, "build", build), \
     def call(action, text=""):
         return {"tool": "gmail", "action": action, "input": text}
 
+    dialog = []
+
+    def ask(answer):
+        """Script the §7.3 relay for the legs inside it and record what it showed.
+
+        Patched rather than rendered: an offscreen window cannot answer a dialog,
+        and the smoke must not wait on one. Every outbound leg asserts the ask
+        happened, so a gate that quietly stopped asking fails here.
+        """
+        def _approve(objective, actions, kind="action", timeout=120):
+            dialog.append((kind, objective, actions))
+            return answer
+        return mock.patch.object(agent.kali_bus, "request_action_approval",
+                                 side_effect=_approve)
+
+    def wire(kwargs):
+        """The RFC 2822 text one outbound API call carried, decoded.
+
+        `gmail_tool._message` base64url-encodes it, so the assertion has to read the
+        message the way Google would rather than trusting the wrapper's own text. The
+        two endpoints wrap it differently: `messages().send` takes the message as the
+        whole body, `drafts().create` puts it in a `message` field.
+        """
+        body = kwargs["body"]
+        raw = (body["message"] if "message" in body else body)["raw"]
+        return base64.urlsafe_b64decode(raw + "===").decode("utf-8", "replace")
+
+    # One send contract reused by the outbound legs. No pipe, no newline tricks: the
+    # body is exactly what a mail body may contain.
+    MAIL = {"to": "bob@example.com", "subject": "Quarterly numbers",
+            "body": "Attached are the quarterly numbers."}
+
     # 1. Fail closed: an action the cluster does not know runs no handler, and the schema
-    #    it echoes back is what teaches the model which three are legal.
-    steps = drive("Read my Gmail calendar", call("frobnicate", "x"))
+    #    it echoes back is what teaches the model which six are legal.
+    steps = drive("Run a frobnicate on my Gmail", call("frobnicate", "x"))
     refused = assert_dispatched(steps, "gmail[frobnicate]", "Invalid input for gmail")
-    for verb in ('"unread"', '"read"', '"search"'):
+    for verb in ('"unread"', '"read"', '"search"', '"draft"', '"send"', '"reply"'):
         assert verb in refused, f"{verb} missing from the echoed enum: {refused[:500]}"
     assert not api.list_args and not api.get_args, "an unlisted action reached the API"
     assert not build.calls, "an unlisted action built an API client"
@@ -302,7 +377,7 @@ with mock.patch.object(gmail_tool, "build", build), \
     assert_accepted(steps, "gmail(unread)")
 
     # 3. `read` decodes the base64 body through the real payload walker.
-    steps = drive("Open that invoice", call("read", "18fd3c2a9b91c4d0"),
+    steps = drive("Open that invoice email", call("read", "18fd3c2a9b91c4d0"),
                   finish={"tool": "done", "input": "Done - 41 ringgit."})
     body = assert_dispatched(steps, "gmail[read]", "Total due: 41 ringgit")
     assert api.get_args[-1] == {"userId": "me", "id": "18fd3c2a9b91c4d0",
@@ -365,10 +440,124 @@ with mock.patch.object(gmail_tool, "build", build), \
         tool_registry.ALIASES["gmail_search"] = alias
     assert tool_registry.ALIASES["gmail_search"] is alias
 
-    # 9. The scope really is the read-only one the cluster's effect class claims.
-    assert gmail_tool.SCOPES == ["https://www.googleapis.com/auth/gmail.readonly"], gmail_tool.SCOPES
+    # 9. The scopes are the outbound pair, not the read-only one this cluster used to
+    #    claim: gmail.modify already covers reading, and send is what a send needs. The
+    #    synthetic token above records exactly these, so the consent tripwire stays cold.
+    assert gmail_tool.SCOPES == [
+        "https://www.googleapis.com/auth/gmail.modify",
+        "https://www.googleapis.com/auth/gmail.send",
+    ], gmail_tool.SCOPES
 
-    # 10. Printed, not asserted: the widening this collapse introduces. Pre-collapse the
+    # 10. `draft` is a write that stays on the mailbox, so §7.3 does not gate it: it
+    #     reaches the drafts API with the relay never opening and the send API cold.
+    dialog.clear()
+    api.reset()
+    steps = drive("Draft a Gmail message to bob about the quarterly numbers",
+                  call("draft", MAIL),
+                  finish={"tool": "done", "input": "Done - created a draft for bob."})
+    drafted = assert_dispatched(steps, "gmail[draft]", "Draft draft-77")
+    assert dialog == [], f"a draft opened the approval relay: {dialog}"
+    assert api.send_args == [], "a draft put a message on the wire"
+    assert api.draft_args[-1]["userId"] == "me", api.draft_args
+    assert "not sent and nothing reached the recipients" in drafted, drafted[:300]
+    assert "To: bob@example.com" in wire(api.draft_args[-1]), wire(api.draft_args[-1])[:200]
+    assert verification_adapter._actions_for("gmail", call("draft", MAIL)) == {"create"}
+    assert_accepted(steps, "gmail(draft)")
+
+    # 11. `send` without `execute` is a preview: cheap, repeatable, and it asks nobody.
+    dialog.clear()
+    api.reset()
+    steps = drive("Email bob the quarterly numbers on Gmail", call("send", MAIL))
+    previewed = assert_dispatched(steps, "gmail[send]", "Not sent")
+    assert dialog == [], f"a preview opened the relay: {dialog}"
+    assert api.send_args == [], "a preview reached the send API"
+    assert "bob@example.com" in previewed and "Quarterly numbers" in previewed, previewed[:300]
+    assert "execute" in previewed, f"the preview does not teach `execute`: {previewed[:300]}"
+
+    # 12. The relay is what stands between `execute` and the wire, and a `no` is
+    #     terminal: nothing is sent and no budget slot is spent.
+    dialog.clear()
+    api.reset()
+    with ask(False):
+        steps = drive("Send that Gmail to bob now",
+                      call("send", {**MAIL, "execute": True}))
+    refused = assert_dispatched(steps, "gmail[send]", "not approved")
+    assert len(dialog) == 1, dialog
+    assert dialog[0][0] == "gmail", f"the relay was asked as {dialog[0][0]!r}"
+    assert "bob@example.com" in dialog[0][1], dialog[0][1]
+    assert api.send_args == [], "a denied send reached the API"
+    assert refused.strip().endswith("nothing was sent."), refused
+
+    # 13. An approved send goes out for real: the same handler, the composed message,
+    #     and the engine accepting the claim the dialog made true.
+    dialog.clear()
+    api.reset()
+    with ask(True):
+        steps = drive("Send it to bob on Gmail",
+                      call("send", {**MAIL, "execute": True}),
+                      finish={"tool": "done", "input": "Done - emailed bob."})
+    sent = assert_dispatched(steps, "gmail[send]", "Sent to bob@example.com")
+    assert len(dialog) == 1, dialog
+    assert "Sent to bob@example.com (message id sent-1" in sent, sent[:300]
+    text = wire(api.send_args[-1])
+    assert "To: bob@example.com" in text, text[:200]
+    assert "Subject: Quarterly numbers" in text, text[:200]
+    assert "Attached are the quarterly numbers." in text, text[:300]
+    assert verification_adapter._actions_for(
+        "gmail", call("send", {**MAIL, "execute": True})) == {"send"}
+    assert_accepted(steps, "gmail(send)")
+
+    # 14. A call that tries to approve itself never reaches the gate. `confirm` is not
+    #     a declared field, so the schema refuses it before the handler, the dialog or
+    #     the wire are touched.
+    dialog.clear()
+    api.reset()
+    steps = drive("Send the Gmail to bob with confirm set",
+                  call("send", {**MAIL, "execute": True, "confirm": True}))
+    assert_dispatched(steps, "gmail[send]", "Invalid input for gmail")
+    assert dialog == [], f"a self-approving call reached the relay: {dialog}"
+    assert api.send_args == [], "a self-approving call reached the API"
+
+    # 15. A second send turn after a first one: the dialog opens again and the
+    #     follow-up reaches the wire. That the budget is spent per turn rather than
+    #     per process is proven in `tests/test_gmail_cluster.py`
+    #     ::test_the_cap_resets_at_the_turn_boundary, which exhausts three sends and
+    #     then resets; this leg cannot show it, because one send in the previous turn
+    #     leaves two slots either way.
+    dialog.clear()
+    api.reset()
+    with ask(True):
+        steps = drive("Email bob again on Gmail about the same numbers",
+                      call("send", {**MAIL, "body": "Following up on those numbers.",
+                                    "execute": True}),
+                      finish={"tool": "done", "input": "Done - followed up."})
+    assert_dispatched(steps, "gmail[send]", "Sent to bob@example.com")
+    assert len(api.send_args) == 1, f"this turn sent more than once: {api.send_args}"
+    assert "Following up on those numbers." in wire(api.send_args[-1]), api.send_args[-1]
+
+    # 16. `reply` needs the same yes, threads onto the original, and quotes it.
+    dialog.clear()
+    api.reset()
+    with ask(True):
+        steps = drive("Reply on Gmail to that invoice with the total",
+                      call("reply", {"uid": "18fd3c2a9b91c4d0",
+                                     "body": "The total is 41 ringgit.",
+                                     "execute": True}),
+                      finish={"tool": "done", "input": "Done - replied to billing."})
+    replied = assert_dispatched(steps, "gmail[reply]", "Replied to billing@orb.example")
+    assert len(dialog) == 1, dialog
+    assert "18fd3c2a9b91c4d0" in str(dialog[0][2]), dialog[0][2]
+    text = wire(api.send_args[-1])
+    assert "To: billing@orb.example" in text, text[:200]
+    assert "Subject: Re: Xray invoice for November" in text, text[:200]
+    assert "The total is 41 ringgit." in text, text[:300]
+    assert "--- original ---" in text, text[-400:]
+    assert "Replied to billing@orb.example" in replied, replied[:300]
+    assert verification_adapter._actions_for(
+        "gmail", call("reply", {"uid": "18fd3c2a9b91c4d0", "body": "x"})) == {"send"}
+    assert_accepted(steps, "gmail(reply)")
+
+    # 17. Printed, not asserted: the widening this collapse introduces. Pre-collapse the
     #     same honest read claim had no evidence row at all.
     print("\n    evidence now, cluster spelling:",
           verification_adapter._actions_for("gmail", call("unread", "5")))
@@ -381,8 +570,9 @@ assert not llm_calls, f"expected no planner calls, got {len(llm_calls)}"
 assert agent._call_deepseek_native is _no_transport, "the transport floor was lost"
 print("    blocked-claim autonomous fallbacks:", len(native_calls),
       "(all answered by the stub, none reaching a provider)")
-print("\nOK: 10 gmail-cluster legs, real handlers over a synthetic API, no OAuth flow, "
-      "no provider spend, no mail left this machine.")
+print("\nOK: 17 gmail-cluster legs, real handlers over a synthetic API, no OAuth flow, "
+      "no provider spend. The three outbound legs ran against a scripted approval relay, "
+      "so nothing left this machine even though the send path ran end to end.")
 print(f"    store: {STORE}")
 
 agent.ask_llm_direct = real_llm

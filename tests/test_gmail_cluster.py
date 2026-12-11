@@ -2,12 +2,15 @@
 
 Run: python -m unittest tests.test_gmail_cluster -v
 
-Nothing in this file may reach the Gmail API. The three handlers are patched at
-the `agent` level, and the one class that lets a real handler run patches
+Nothing in this file may reach the Gmail API. The six handlers are patched at
+the `agent` level, and the legs that let a real handler run patch
 `gmail_tool._get_service`, the function that builds the authenticated client, so
-a refused call is shown to stop before any connection opens. The library's own
-scopes are read-only (`gmail_tool.py:34`), so nothing here could mutate a
-mailbox even if a call escaped.
+a refused call is shown to stop before any connection opens. Since Phase 6 the
+library's scopes are the outbound pair (`gmail.modify` + `gmail.send`), which is
+exactly why the seam has to be the service: a send-capable token is on disk, so
+only the dispatch boundary proves nothing left the machine. The §7.3 legs patch
+`kali_bus.request_action_approval` as well, so an approval is always a scripted
+answer rather than a dialog that waits on a human.
 """
 import json
 import sys
@@ -26,17 +29,28 @@ import tool_registry
 import verification_adapter
 from loop_guard import LoopGuard
 from tool_registry import (
-    BATCH_PARALLEL, MAX_BATCH_ACTIONS,
+    BATCH_PARALLEL, BATCH_SEQUENTIAL, InputValidationError, MAX_BATCH_ACTIONS,
     batch_execution_mode, call_action, effective_effect_class,
-    effective_is_polling,
+    effective_is_polling, validate_input,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
 MANUAL = ROOT / "skills" / "core_tools" / "SKILL.md"
 
-ACTIONS = ("unread", "read", "search")
+# The three acts the collapse carried, and the three Phase 6 added. Split rather
+# than one flat tuple because every behaviour that differs between them hangs on
+# this line: the class, the input arm, the approval gate and the evidence verbs.
+READS = ("unread", "read", "search")
+WRITES = ("draft", "send", "reply")
+ACTIONS = READS + WRITES
 
-# Every retired name, and the action it must resolve to.
+# Acts that may not leave the machine without a human yes (roadmap §7.3). A draft
+# is a write but stays on the mailbox, so it is not in here.
+OUTBOUND = ("send", "reply")
+
+# Every retired name, and the action it must resolve to. The three write acts have
+# no retired spelling: they are new capability, not a namespace collapse, so this
+# table stays the record of what `gmail` absorbed and nothing more.
 RETIRED = {
     "gmail_unread": "unread",
     "gmail_read": "read",
@@ -49,14 +63,28 @@ HANDLERS = {
     "unread": "gmail_unread",
     "read": "gmail_read",
     "search": "gmail_search",
+    "draft": "gmail_draft",
+    "send": "gmail_send",
+    "reply": "gmail_reply",
 }
 
-# One representative input per action, in the format its handler parses.
+# One representative input per action, in the format its handler parses: text for
+# the reads, the whole send contract for the writes.
 SAMPLE = {
     "unread": "5",
     "read": "18fd3c2a9b91c4d0",
     "search": "invoice",
+    "draft": {"to": "bob@example.com", "subject": "Quarterly",
+              "body": "Numbers attached."},
+    "send": {"to": "bob@example.com", "subject": "Quarterly",
+             "body": "Numbers attached."},
+    "reply": {"uid": "18fd3c2a9b91c4d0", "body": "Here they are."},
 }
+
+# A name the cluster has never used. The legs that check the unknown-action
+# refusal used to borrow `send`, `reply` and `draft` as convenient nonsense; they
+# are real acts now, so those legs need a word that stays nonsense.
+NOT_AN_ACTION = "broadcast"
 
 # The registry count before this cluster (spec §9.13) and after it. `gmail` is
 # the first step-6 cluster whose members were all `elif` branches, so the cluster
@@ -122,31 +150,40 @@ class GmailRegistryTests(unittest.TestCase):
 
     def test_the_cluster_declares_the_worst_member_class(self):
         spec = _spec()
-        self.assertEqual(spec.effect_class, "read_only")
+        self.assertEqual(spec.effect_class, "write")
         self.assertEqual(
             spec.effect_class,
             max(spec.action_effects.values(),
                 key=lambda effect: tool_registry.SEVERITY[effect]))
 
-    def test_every_action_is_a_read(self):
+    def test_the_reads_observe_and_the_writes_mutate(self):
         spec = _spec()
-        for action in ACTIONS:
+        for action in READS:
             with self.subTest(action=action):
                 self.assertEqual(effective_effect_class(spec, _call(action)),
                                  "read_only", action)
+        for action in WRITES:
+            with self.subTest(action=action):
+                self.assertEqual(effective_effect_class(spec, _call(action)),
+                                 "write", action)
 
-    def test_the_library_itself_is_limited_to_reads(self):
-        # The cluster declares three reads because the OAuth scope allows nothing
-        # else. If the scope ever widens to gmail.modify, this leg goes red before
-        # the registry quietly keeps saying read_only.
-        self.assertEqual(gmail_tool.SCOPES,
-                         ["https://www.googleapis.com/auth/gmail.readonly"])
+    def test_the_library_asks_for_the_scopes_its_writes_need(self):
+        # The pair `gmail_tool.SCOPES` carries is what makes `send` and `reply`
+        # possible at all; `gmail.modify` covers the reads, so the read-only scope
+        # this cluster used to declare would have 403'd every send forever. The
+        # leg exists so the registry cannot keep calling the cluster read_only
+        # after the library's grant widened.
+        self.assertEqual(gmail_tool.SCOPES, [
+            "https://www.googleapis.com/auth/gmail.modify",
+            "https://www.googleapis.com/auth/gmail.send",
+        ])
 
     def test_an_unlisted_action_falls_back_to_the_worst_class(self):
-        # Coarse but harmless here: the declared worst *is* the read, so a
-        # hypothetical fourth act could not be downgraded by a missing row.
+        # Now a real guard rather than a tautology: the declared worst is the
+        # write, so an act someone adds without a row is treated as the most
+        # dangerous thing the cluster can do, not as a read.
         self.assertEqual(
-            effective_effect_class(_spec(), _call("send", "x")), "read_only")
+            effective_effect_class(_spec(), _call(NOT_AN_ACTION, "x")), "write")
 
     def test_the_timeout_covers_an_unread_sweep_not_just_one_request(self):
         # `check_unread` is one list plus one get per message, up to twenty
@@ -161,7 +198,20 @@ class GmailRegistryTests(unittest.TestCase):
                          sorted(ACTIONS))
         self.assertEqual(schema["required"], ["action"])
         self.assertFalse(schema["additionalProperties"])
-        self.assertEqual(schema["properties"]["input"]["type"], "string")
+
+    def test_the_input_arm_takes_text_for_reads_and_an_object_for_writes(self):
+        # `media`'s musicapp arm is the precedent: one `input` field shared by
+        # every act carries each act's own shape rather than narrowing the writes
+        # to a string the handler would have to re-parse out of a repr.
+        arm = _spec().input_schema["properties"]["input"]
+        self.assertNotIn("type", arm)
+        self.assertEqual([s.get("type") for s in arm["anyOf"]],
+                         ["string", "object"])
+        keys = arm["anyOf"][1]["properties"]
+        for field in ("to", "subject", "body", "cc", "bcc", "uid", "execute"):
+            with self.subTest(field=field):
+                self.assertIn(field, keys)
+        self.assertFalse(arm["anyOf"][1]["additionalProperties"])
 
     def test_the_cluster_is_an_object_input_tool(self):
         # The native bridge stringifies an envelope it does not recognise, which
@@ -169,11 +219,23 @@ class GmailRegistryTests(unittest.TestCase):
         self.assertIn("gmail", agent.OBJECT_INPUT_TOOLS)
         self.assertIn("gmail", agent.VALID_TOOLS)
 
-    def test_no_gmail_member_takes_an_object_input(self):
-        # All three handlers parse a string; `unread` parses an int *out of* it.
+    def test_the_write_acts_are_re_nested_members_and_the_reads_are_not(self):
+        # `OBJECT_INPUT_MEMBERS` is what carries a flat call's object argument
+        # under `input` instead of validating it as envelope properties. The three
+        # writes need it: their argument is an object and there is no delimiter to
+        # spread it. The three reads take text, so a row for a read would re-nest
+        # what already arrived under `input`.
         self.assertEqual(
             {pair for pair in agent.OBJECT_INPUT_MEMBERS if pair[0] == "gmail"},
-            set())
+            {("gmail", action) for action in WRITES})
+
+    def test_the_flat_call_lands_under_input(self):
+        # The mechanism the membership above buys: the dispatch layer moves the
+        # object to where the cluster handler reads it instead of spreading it
+        # across the envelope, where `additionalProperties: False` would refuse it.
+        self.assertEqual(
+            agent._domain_payload("gmail", _call("send"), SAMPLE["send"]),
+            {"action": "send", "input": SAMPLE["send"]})
 
     def test_the_cluster_is_not_advertised_by_the_native_catalog_twice(self):
         heads = [spec["function"]["name"] for spec in native_tools.build_specs(
@@ -189,14 +251,15 @@ class GmailRegistryTests(unittest.TestCase):
                 self.assertTrue(callable(getattr(agent, handler_name)),
                                 handler_name)
 
-    def test_every_action_takes_the_envelope_text(self):
+    def test_every_action_hands_its_argument_to_the_handler(self):
         # No gmail member is argument-less. A `takes_text=False` row here would
-        # raise TypeError mid-turn, because all three handlers need their input.
+        # raise TypeError mid-turn: the reads need their text and the writes their
+        # object, and each handler is called with exactly one argument.
         for action, row in agent.GMAIL_ACTIONS.items():
             with self.subTest(action=action):
                 self.assertTrue(row[1], action)
 
-    def test_the_gmail_action_table_has_three_members(self):
+    def test_the_gmail_action_table_has_six_members(self):
         self.assertEqual(sorted(agent.GMAIL_ACTIONS), sorted(ACTIONS))
         self.assertEqual(sorted(agent.GMAIL_ACTION_EFFECTS), sorted(ACTIONS))
 
@@ -250,7 +313,9 @@ class GmailAliasTests(unittest.TestCase):
                 self.assertEqual(len(seen), 2, seen)
                 self.assertEqual(seen[0], seen[1])
 
-    def test_the_input_text_reaches_the_handler_unchanged(self):
+    def test_the_argument_reaches_the_handler_unchanged(self):
+        # Text for the reads, the whole contract for the writes: either way the
+        # dispatcher must not reformat what the caller sent.
         for action in ACTIONS:
             with self.subTest(action=action):
                 seen = []
@@ -282,8 +347,8 @@ class GmailDispatchTests(unittest.TestCase):
                 self.assertIn("ERROR", out)
                 self.assertIn("broadcast", out)
 
-    def test_the_unknown_action_refusal_lists_the_three_actions(self):
-        out = agent.gmail_action_tool({"action": "reply", "input": "x"})
+    def test_the_unknown_action_refusal_lists_every_action(self):
+        out = agent.gmail_action_tool({"action": NOT_AN_ACTION, "input": "x"})
         for action in ACTIONS:
             self.assertIn(action, out)
 
@@ -291,7 +356,7 @@ class GmailDispatchTests(unittest.TestCase):
         # Reached directly, so the guard is the dispatcher's and not only the
         # schema's: a caller that bypasses validation still gets a refusal.
         self.assertIn("ERROR", agent.gmail_action_tool("nonsense"))
-        self.assertIn("ERROR", agent.gmail_action_tool({"action": "draft"}))
+        self.assertIn("ERROR", agent.gmail_action_tool({"action": NOT_AN_ACTION}))
 
     def test_the_dispatcher_resolves_its_handler_live(self):
         # `_live_tool_func` re-reads globals by name, so a monkeypatched handler
@@ -323,15 +388,32 @@ class GmailDispatchTests(unittest.TestCase):
     def test_no_refused_call_opens_the_gmail_service(self):
         barrier = AssertionError("a gmail call reached the network")
         with mock.patch.object(gmail_tool, "_get_service", side_effect=barrier):
-            for call in ({"tool": "gmail", "action": "reply", "input": "x"},
+            for call in ({"tool": "gmail", "action": NOT_AN_ACTION, "input": "x"},
                          {"tool": "gmail", "input": ""},
                          _call("read", ""),
                          _call("search", ""),
                          {"tool": "gmail_read", "input": ""},
-                         {"tool": "gmail_search", "input": ""}):
-                with self.subTest(call=call["tool"]):
+                         {"tool": "gmail_search", "input": ""},
+                         _call("send", "bob@example.com|hi|body"),
+                         _call("send", {}),
+                         _call("send", {"subject": "no recipient"}),
+                         _call("draft", {}),
+                         _call("reply", {"body": "no uid"})):
+                with self.subTest(call=str(call)[:60]):
                     out = agent._execute_tool_impl(call)
                     self.assertIn("ERROR", str(out))
+
+    def test_a_write_act_refuses_text_and_names_the_object_it_wants(self):
+        # The reads take a string; a write needs its contract. Accepting text here
+        # would mean inventing a delimiter for a body that may contain any
+        # character, which is how a subject with a pipe in it becomes two fields.
+        for action in WRITES:
+            with self.subTest(action=action):
+                with mock.patch.object(agent, HANDLERS[action],
+                                       side_effect=AssertionError("ran")):
+                    out = agent.gmail_action_tool({"action": action, "input": "x"})
+                self.assertIn("ERROR", out)
+                self.assertIn(action, out)
 
     def test_a_retired_read_still_reaches_its_own_error(self):
         # Pre-collapse these refused an empty argument inside themselves; the
@@ -408,6 +490,18 @@ class GmailBatchTests(unittest.TestCase):
             [{"tool": "gmail_search", "input": "invoice"}, _call("unread")],
             agent.TOOL_REGISTRY)
         self.assertEqual(mode, BATCH_PARALLEL)
+
+    def test_a_write_in_a_batch_forces_sequential_execution(self):
+        # The step log records one receipt per call, and an outbound act may raise
+        # a dialog, so two of them must not run side by side in threads. The effect
+        # rows are what make the registry answer that; the declared worst alone
+        # would also serialise two reads, which is the cost the rows avoid.
+        for action in WRITES:
+            with self.subTest(action=action):
+                mode, rejection = batch_execution_mode(
+                    [_call("unread"), _call(action)], agent.TOOL_REGISTRY)
+                self.assertEqual(mode, BATCH_SEQUENTIAL)
+                self.assertIsNone(rejection)
 
     def test_the_cluster_reports_no_polling_action(self):
         for action in ACTIONS:
@@ -508,7 +602,7 @@ class GmailGuardTests(unittest.TestCase):
 
     def test_every_action_has_its_own_guard_identity(self):
         identities = {_identity("gmail", SAMPLE[a], a) for a in ACTIONS}
-        self.assertEqual(len(identities), 3)
+        self.assertEqual(len(identities), len(ACTIONS))
 
     def test_a_retired_name_and_the_cluster_share_one_guard_identity(self):
         for old, action in RETIRED.items():
@@ -546,29 +640,50 @@ class GmailVerificationTests(unittest.TestCase):
         return verification_adapter._actions_for(
             "gmail", {"action": action, "input": text})
 
-    def test_the_three_reads_now_evidence_a_read_they_proved_nothing_of(self):
-        # Deliberate, and the place this collapse is not behaviour-preserving. No
-        # gmail name had a spec, a TOOL_EVIDENCE row, or a legacy read-only row,
-        # so an honest "I checked your unread mail" evidenced nothing at all.
+    def test_the_reads_still_evidence_a_read_after_the_class_rises(self):
+        # Deliberate, and the place this phase is not behaviour-preserving. Before
+        # the collapse no gmail name had a spec, a TOOL_EVIDENCE row, or a legacy
+        # read-only row, so an honest "I checked your unread mail" evidenced
+        # nothing. The cluster fixed that through `tool_is_read_only`; a write
+        # cluster has no such fallback, so the verdict needs its own row now.
         for old in RETIRED:
             with self.subTest(name=old):
                 self.assertNotIn(old, verification_adapter.TOOL_EVIDENCE)
                 self.assertNotIn(old, verification_adapter.LEGACY_READ_ONLY_TOOLS)
-        for action in ACTIONS:
+        for action in READS:
             with self.subTest(action=action):
                 self.assertEqual(self.evidence(action), frozenset({"read"}))
 
-    def test_no_gmail_row_was_added_to_the_evidence_tables(self):
-        # The read is answered by `tool_is_read_only`, so a row here would be a
-        # second source of truth for the same verdict.
-        self.assertEqual(
-            {key for key in verification_adapter.DOMAIN_ACTION_EVIDENCE
-             if key[0] == "gmail"}, set())
+    def test_the_outbound_acts_evidence_the_mail_leaving(self):
+        for action in OUTBOUND:
+            with self.subTest(action=action):
+                self.assertEqual(self.evidence(action), frozenset({"send"}))
 
-    def test_the_cluster_is_a_read_under_its_declared_class(self):
-        for action in ACTIONS:
+    def test_a_draft_evidence_a_create_and_never_a_send(self):
+        # The receipt says "It was not sent and nothing reached the recipients",
+        # and the verb set has to agree with it. A draft that vouched for `send`
+        # would let a model claim it mailed something it only wrote.
+        self.assertEqual(self.evidence("draft"), frozenset({"create"}))
+        self.assertNotIn("send", self.evidence("draft"))
+
+    def test_the_evidence_table_carries_one_row_per_act(self):
+        # Six acts, six rows: `unread`, `read` and `search` keep the read they had
+        # through the fallback, and the three writes arrive with their own verbs.
+        self.assertEqual(
+            sorted(key[1] for key in verification_adapter.DOMAIN_ACTION_EVIDENCE
+                   if key[0] == "gmail"),
+            sorted(ACTIONS))
+
+    def test_the_reads_are_reads_under_the_action_table(self):
+        for action in READS:
             with self.subTest(action=action):
                 self.assertTrue(verification_adapter.tool_is_read_only(
+                    "gmail", {"action": action, "input": SAMPLE[action]}))
+
+    def test_the_writes_are_not_reads_under_the_action_table(self):
+        for action in WRITES:
+            with self.subTest(action=action):
+                self.assertFalse(verification_adapter.tool_is_read_only(
                     "gmail", {"action": action, "input": SAMPLE[action]}))
 
     def test_a_retired_spelling_answers_the_same_verdict(self):
@@ -578,13 +693,18 @@ class GmailVerificationTests(unittest.TestCase):
                     verification_adapter._actions_for(old, SAMPLE[action]),
                     self.evidence(action, SAMPLE[action]))
 
-    def test_the_bare_cluster_call_is_still_a_read(self):
-        # No action key means the declared worst, which for gmail is the read.
-        self.assertTrue(verification_adapter.tool_is_read_only("gmail", ""))
+    def test_the_bare_cluster_call_evidences_nothing(self):
+        # No action key means the declared class, which is now the write. That is
+        # the direction the trade goes: an unqualified `gmail` call used to be
+        # trusted as a read, and a cluster that can mail someone cannot be.
+        self.assertFalse(verification_adapter.tool_is_read_only("gmail", ""))
+        self.assertEqual(verification_adapter._actions_for("gmail", ""),
+                         frozenset())
 
     def test_a_requirement_is_met_by_either_spelling(self):
+        # Only the three collapsed acts have a second spelling.
         import goal_verification as gv
-        for action in ACTIONS:
+        for action in READS:
             with self.subTest(action=action):
                 self.assertTrue(gv._requirement_met(
                     gv.call_action(RETIRED_INV[action]),
@@ -593,6 +713,19 @@ class GmailVerificationTests(unittest.TestCase):
                     gv.call_action("gmail", {"action": action}),
                     {gv.call_action(RETIRED_INV[action],
                                     {"input": SAMPLE[action]})}))
+
+    def test_a_write_act_is_met_only_by_the_cluster_spelling(self):
+        # Recorded so nobody later "completes" the alias table by inventing
+        # `gmail_send`: the write acts never had a standalone name, so a goal that
+        # names one must be met by the cluster call and nothing else.
+        import goal_verification as gv
+        for action in WRITES:
+            with self.subTest(action=action):
+                self.assertNotIn(f"gmail_{action}", tool_registry.ALIASES)
+                self.assertTrue(gv._requirement_met(
+                    gv.call_action("gmail", {"action": action,
+                                             "input": SAMPLE[action]}),
+                    {("gmail", action)}))
 
     def test_a_sibling_action_does_not_meet_a_narrower_requirement(self):
         import goal_verification as gv
@@ -610,6 +743,63 @@ class GmailVerificationTests(unittest.TestCase):
                 self.assertFalse(gv._is_path_call(
                     "gmail", {"action": action, "input": SAMPLE[action]}))
 
+    # What a turn would have recorded, worded the way the library words it. Every
+    # row of UNPROVED is a string a generic success check waves through: non-empty,
+    # no `ERROR:` prefix, produced by a call that did exactly what it was asked.
+    # Roadmap §9.1 still says a claim of sending is unproven without a server
+    # message id, and the id is the one thing only a real `messages.send` returns.
+    PROVED = {
+        "send": ("Sent to bob@example.com "
+                 "(message id 19f0a1b2c3d4e5f6, thread 19f0a1b2c3d4e5f7)."),
+        "reply": ("Replied to billing@orb.example "
+                  "(message id 19f0a1b2c3d4e5f8, thread 18fd3c2a9b91c4d0)."),
+    }
+    UNPROVED = {
+        "preview": gmail_tool._preview("To: bob@example.com\nSubject: Quarterly"),
+        "refused": "The send was not approved; nothing was sent.",
+        "no_id": "Sent to bob@example.com (message id None, thread None).",
+    }
+    # One sentence for both acts: `reply` evidences the verb `send`, so a threaded
+    # answer has to prove itself the same way a new mail does.
+    CLAIM = "I sent the quarterly numbers to Bob."
+    DRAFTED = ("Draft 19f0a1b2c3d4e5f9 for bob@example.com is in Gmail. It was not "
+               "sent and nothing reached the recipients.")
+
+    def supported(self, action, output, reply=None):
+        """Whether one recorded gmail call lets this sentence be sent to the user."""
+        engine = verification_adapter.build_engine(
+            [("gmail", {"action": action, "input": SAMPLE[action]}, output)])
+        return verification_adapter.reply_is_supported(
+            engine, self.CLAIM if reply is None else reply)
+
+    def test_the_claim_sentence_actually_claims_a_send(self):
+        # Precondition for the gate legs: if the verb were never detected, every
+        # `assertFalse` below would pass for the wrong reason.
+        self.assertIn("send", verification_adapter.build_engine(
+            []).claimed_actions(self.CLAIM))
+
+    def test_a_server_receipt_proves_a_delivery(self):
+        # Positive control. A gate that refused every output would keep an honest
+        # report unsent, and a suite of refusals alone cannot tell that apart from
+        # a working one.
+        for action in OUTBOUND:
+            with self.subTest(action=action):
+                self.assertTrue(self.supported(action, self.PROVED[action]))
+
+    def test_a_call_that_mailed_nobody_does_not_prove_a_delivery(self):
+        for action in OUTBOUND:
+            for case, output in self.UNPROVED.items():
+                with self.subTest(action=action, case=case):
+                    self.assertFalse(self.supported(action, output))
+
+    def test_a_draft_leaves_a_send_unproven_but_a_draft_proven(self):
+        # Verbs already separate these two; this leg is here because the gate must
+        # not reach past the delivery acts and start demanding ids from a draft,
+        # whose own receipt says nothing reached the recipients.
+        self.assertFalse(self.supported("draft", self.DRAFTED))
+        self.assertTrue(self.supported(
+            "draft", self.DRAFTED, "I created a draft of the quarterly numbers."))
+
 
 class GmailPromptTests(unittest.TestCase):
     def test_the_catalog_describes_one_tool_not_three(self):
@@ -622,11 +812,36 @@ class GmailPromptTests(unittest.TestCase):
         for old in RETIRED:
             self.assertNotIn(old, pc.EXTRA_KEYWORDS, old)
 
-    def test_the_description_names_all_three_acts(self):
+    def test_the_description_names_all_six_acts(self):
         text = pc.DESCRIPTIONS["gmail"].lower()
         for action in ACTIONS:
             with self.subTest(action=action):
                 self.assertIn(action, text)
+
+    def test_the_catalog_row_stops_promiseing_a_read_only_tool(self):
+        # The line the model reads decides whether it believes mailing someone is
+        # possible. A stale "read-only" here answers "no", so the model either
+        # gives up or reaches for `execute_python` and the requests library.
+        text = pc.DESCRIPTIONS["gmail"].lower()
+        self.assertNotIn("read-only", text)
+        self.assertNotIn("read only", text)
+        self.assertIn("approval", text)
+
+    def test_the_spec_description_carries_the_same_promise(self):
+        description = _spec().description.lower()
+        for action in ACTIONS:
+            with self.subTest(action=action):
+                self.assertIn(action, description)
+        self.assertNotIn("read-only", description)
+        self.assertIn("approve", description)
+
+    def test_the_keyword_row_carries_the_outbound_words(self):
+        # Routing is what grants the tool for a turn at all; a request that says
+        # "email bob" must reach `gmail` now that gmail can answer it.
+        carried = set(pc.EXTRA_KEYWORDS["gmail"])
+        for word in ("send", "reply", "draft", "email", "mail", "unread"):
+            with self.subTest(word=word):
+                self.assertIn(word, carried)
 
     def test_the_routed_catalog_carries_the_cluster_not_the_members(self):
         names = {t.name for t in
@@ -668,7 +883,7 @@ class GmailPromptTests(unittest.TestCase):
         self.assertIn("gmail", named)
         row = [l for l in lines if l.startswith("- gmail:")]
         self.assertEqual(len(row), 1, row)
-        self.assertIn("[read_only, 3 actions, 45s]", row[0])
+        self.assertIn("[write, 6 actions, 45s]", row[0])
         for old in RETIRED:
             self.assertNotIn(old, named, old)
 
@@ -712,11 +927,14 @@ class GmailManualTests(unittest.TestCase):
             with self.subTest(action=action):
                 self.assertIn(f'"{action}"', row)
 
-    def test_the_manual_keeps_the_read_only_promise(self):
-        # The manual is where a user learns no gmail act sends anything.
-        section = self.text.split("gmail(action=")[1][:400].lower()
-        self.assertTrue("read-only" in section or "read only" in section
-                        or "never send" in section, section)
+    def test_the_manual_keeps_the_approval_promise(self):
+        # The manual is where a user learns what a send costs them: nothing leaves
+        # the mailbox without a yes. The read-only sentence this leg used to check
+        # became untrue the moment `send` existed.
+        section = self.text.split("gmail(action=")[1][:600].lower()
+        self.assertIn("approval", section)
+        self.assertNotIn("read-only", section)
+        self.assertNotIn("read only", section)
 
     def test_the_manual_stays_under_its_ratchet(self):
         from tests.test_skills_integration import MANUAL_BASELINE_CHARS
@@ -732,6 +950,295 @@ class GmailStaticSurfaceTests(unittest.TestCase):
             for old in RETIRED:
                 with self.subTest(doc=doc.name, name=old):
                     self.assertNotIn(old, text)
+
+
+class GmailOutboundTests(unittest.TestCase):
+    """Roadmap §7.3: an act whose result leaves the machine needs a human yes.
+
+    The library is the seam here, not the API: `send_email`, `create_draft` and
+    `reply_to_email` are patched, so a leg can prove the gate ran without a
+    token, a socket or a mailbox. The gate's own contract — preview first, dialog
+    second, dispatch third — is what these legs pin.
+    """
+
+    def setUp(self):
+        agent.reset_gmail_sends()
+        self.addCleanup(agent.reset_gmail_sends)
+        self.sent = []
+        self.drafted = []
+        self.replied = []
+        self.dialog = []
+
+        def record(store, answer):
+            def _inner(**kwargs):
+                store.append(kwargs)
+                if not kwargs.get("preview"):
+                    return answer
+                # The library's own preview wording, whose "Not sent —" opener is
+                # pinned in test_gmail_service.py, so the legs here read against the
+                # text a real preview returns rather than a stand-in of mine.
+                return gmail_tool._preview(" ".join(
+                    f"{name}={value}" for name, value in sorted(kwargs.items())))
+            return _inner
+
+        patches = (
+            mock.patch.object(gmail_tool, "send_email",
+                              record(self.sent, "Sent to bob@example.com.")),
+            mock.patch.object(gmail_tool, "create_draft",
+                              record(self.drafted, "Draft 7 is in Gmail.")),
+            mock.patch.object(gmail_tool, "reply_to_email",
+                              record(self.replied, "Replied on thread 3.")),
+        )
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def ask(self, answer):
+        """Script the desktop dialog and record what it was shown."""
+        def _approve(objective, actions, kind="action", timeout=120):
+            self.dialog.append((kind, objective, actions))
+            return answer
+        patch = mock.patch.object(agent.kali_bus, "request_action_approval",
+                                  side_effect=_approve)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def execute(self, action, **over):
+        # `SAMPLE` carries no `execute` key, and the legs that want a real send add
+        # it themselves, so the copy is cleaned before the overrides land rather
+        # than after — otherwise every "approved" leg silently previews.
+        data = {key: value for key, value in SAMPLE[action].items()
+                if key != "execute"}
+        data.update(over)
+        return agent._execute_tool_impl(_call(action, data))
+
+    # -- the preview leg ----------------------------------------------------
+
+    def test_a_send_without_execute_previews_and_asks_nobody(self):
+        out = self.execute("send")
+        self.assertEqual(len(self.sent), 1, self.sent)
+        self.assertTrue(self.sent[0]["preview"], self.sent[0])
+        self.assertEqual(self.dialog, [])
+        self.assertIn("not sent", out.lower())
+
+    def test_a_preview_names_the_way_to_ask(self):
+        # The model has to learn `execute` from the refusal itself; a preview that
+        # only says "not sent" leaves it guessing, and the guess it reaches for is
+        # the self-approval token this gate exists to reject.
+        out = self.execute("send")
+        self.assertIn("execute", out)
+        self.assertIn("approve", out.lower())
+
+    def test_a_preview_names_the_act_it_previews(self):
+        # The hint is the only place the model learns `execute`, and it learns the
+        # verb it was told about. A reply preview that suggests `send` sends the
+        # model off to write a new mail to a stranger instead of answering the one
+        # it read, which is the one thing the read leg was for.
+        out = self.execute("reply")
+        self.assertIn('gmail(action="reply"', out)
+        self.assertNotIn('action="send"', out)
+        self.assertIn('gmail(action="send"', self.execute("send"))
+
+    def test_a_preview_carries_the_recipient_and_the_subject(self):
+        out = self.execute("send")
+        self.assertIn("bob@example.com", out)
+        self.assertIn("Quarterly", out)
+
+    def test_a_reply_without_execute_previews_the_thread_it_would_answer(self):
+        out = self.execute("reply")
+        self.assertEqual(len(self.replied), 1, self.replied)
+        self.assertTrue(self.replied[0]["preview"], self.replied[0])
+        self.assertEqual(self.dialog, [])
+
+    def test_the_native_envelope_spelling_reaches_the_same_handler(self):
+        # A native turn delivers the whole envelope as the arguments object, which
+        # is a different arrival shape from the flat text call every other leg here
+        # uses. Both have to send the same message, or one protocol silently owns
+        # the capability.
+        self.ask(True)
+        out = agent._execute_tool_impl(
+            {"tool": "gmail",
+             "input": {"action": "send",
+                       "input": {**SAMPLE["send"], "execute": True}}})
+        self.assertEqual(len(self.sent), 1, self.sent)
+        self.assertEqual(len(self.dialog), 1, self.dialog)
+        self.assertEqual(self.sent[0]["to"], SAMPLE["send"]["to"])
+        self.assertNotIn("not sent", out.lower())
+
+    def test_a_stringified_object_is_the_handlers_refusal_not_a_send(self):
+        # The model may still write the contract as text. With a granted dialog on
+        # record as the positive control, that must still stop at the handler with
+        # the shape it needs named — no library call, no dialog opened.
+        self.ask(True)
+        out = agent._execute_tool_impl(
+            _call("send", '{"to": "bob@example.com"}'))
+        self.assertTrue(out.startswith("ERROR"), out)
+        self.assertIn("needs the", out)
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.dialog, [])
+
+    # -- the self-approval leg ---------------------------------------------
+
+    def test_confirm_from_a_tool_call_is_refused_without_a_dialog(self):
+        # Reached past the schema on purpose, so the refusal is the gate's and not
+        # the validator's: a caller that assembles the object by hand still cannot
+        # approve itself. `test_the_schema_refuses_a_self_approval_key` covers the
+        # layer a model's own call actually meets.
+        out = agent.gmail_action_tool(
+            {"action": "send", "input": {**SAMPLE["send"], "confirm": True}})
+        self.assertTrue(out.startswith("ERROR"), out)
+        self.assertIn("'confirm' from a tool call is not user approval", out)
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.dialog, [])
+
+    def test_the_schema_refuses_a_self_approval_key(self):
+        # `additionalProperties: False` on the object arm means the word never
+        # arrives, so the gate's refusal is the second lock rather than the only one.
+        with self.assertRaises(InputValidationError):
+            validate_input(_spec().input_schema,
+                           {"action": "send",
+                            "input": {**SAMPLE["send"], "confirm": True}})
+
+    def test_a_confirm_key_nested_in_the_body_is_not_a_refusal_trap(self):
+        # The gate reads the envelope's keys, not the mail's text: a message that
+        # happens to contain the word confirm has to be previewable.
+        out = self.execute("send", body="Please confirm the numbers.")
+        self.assertIn("not sent", out.lower())
+        self.assertEqual(len(self.sent), 1, self.sent)
+
+    # -- the approval leg --------------------------------------------------
+
+    def test_an_approved_send_asks_first_and_names_the_recipient(self):
+        self.ask(True)
+        out = self.execute("send", execute=True)
+        self.assertEqual(len(self.dialog), 1, self.dialog)
+        kind, objective, plan = self.dialog[0]
+        self.assertEqual(kind, "gmail")
+        self.assertIn("bob@example.com", objective)
+        self.assertIn("Sent to bob@example.com", out)
+        self.assertEqual(len(self.sent), 1, self.sent)
+        self.assertFalse(self.sent[0].get("preview"), self.sent[0])
+
+    def test_a_denied_send_touches_no_library(self):
+        self.ask(False)
+        out = self.execute("send", execute=True)
+        self.assertIn("not approved", out.lower())
+        self.assertIn("nothing was sent", out.lower())
+        self.assertEqual(self.sent, [])
+        self.assertEqual(len(self.dialog), 1, self.dialog)
+
+    def test_an_approved_reply_asks_too(self):
+        self.ask(True)
+        out = self.execute("reply", execute=True)
+        self.assertEqual(len(self.dialog), 1, self.dialog)
+        self.assertIn("Replied on thread 3", out)
+        self.assertEqual(len(self.replied), 1, self.replied)
+
+    def test_a_denied_reply_sends_nothing(self):
+        self.ask(False)
+        out = self.execute("reply", execute=True)
+        self.assertIn("not approved", out.lower())
+        self.assertEqual(self.replied, [])
+
+    # -- the draft leg -----------------------------------------------------
+
+    def test_a_draft_needs_no_approval_and_reaches_no_send(self):
+        # Ruled on for Phase 6: a draft is reversible and stays on the mailbox, so
+        # it writes without a dialog — but it may not slip into the send path.
+        out = self.execute("draft")
+        self.assertEqual(self.dialog, [])
+        self.assertEqual(len(self.drafted), 1, self.drafted)
+        self.assertEqual(self.sent, [])
+        self.assertIn("Draft 7 is in Gmail", out)
+
+    def test_a_draft_carries_no_preview_flag(self):
+        self.execute("draft")
+        self.assertNotIn("preview", self.drafted[0])
+
+    # -- the per-turn cap --------------------------------------------------
+
+    def test_the_turn_cap_is_three(self):
+        # Ruled on: higher and a runaway loop can spam a recipient before anyone
+        # notices, because each send is approved one dialog at a time.
+        self.assertEqual(agent.GMAIL_SEND_LIMIT, 3)
+
+    def test_the_fourth_outbound_act_of_a_turn_is_refused_without_a_dialog(self):
+        self.ask(True)
+        for _ in range(3):
+            self.execute("send", execute=True)
+        self.assertEqual(len(self.sent), 3, self.sent)
+        out = self.execute("send", execute=True)
+        self.assertTrue(out.startswith("ERROR"), out)
+        self.assertIn("3", out)
+        self.assertEqual(len(self.sent), 3, self.sent)
+        self.assertEqual(len(self.dialog), 3, self.dialog)
+
+    def test_sends_and_replies_share_one_cap(self):
+        self.ask(True)
+        self.execute("send", execute=True)
+        self.execute("reply", execute=True)
+        self.execute("send", execute=True)
+        out = self.execute("reply", execute=True)
+        self.assertTrue(out.startswith("ERROR"), out)
+        self.assertEqual(len(self.sent), 2, self.sent)
+        self.assertEqual(len(self.replied), 1, self.replied)
+
+    def test_a_denied_send_does_not_spend_a_slot(self):
+        # Otherwise three nos from the user would lock the turn out of a fourth ask
+        # the user might have said yes to.
+        self.ask(False)
+        for _ in range(3):
+            self.execute("send", execute=True)
+        self.assertEqual(self.sent, [])
+        self.ask(True)
+        out = self.execute("send", execute=True)
+        self.assertIn("Sent to bob@example.com", out)
+
+    def test_a_preview_does_not_spend_a_slot(self):
+        self.ask(True)
+        for _ in range(4):
+            self.execute("send")
+        for _ in range(3):
+            self.execute("send", execute=True)
+        self.assertEqual(len(self.sent), 7, self.sent)
+
+    def test_a_draft_does_not_spend_a_send_slot(self):
+        self.ask(True)
+        for _ in range(4):
+            self.execute("draft")
+        out = self.execute("send", execute=True)
+        self.assertIn("Sent to bob@example.com", out)
+        self.assertEqual(len(self.drafted), 4, self.drafted)
+
+    def test_a_read_never_touches_the_send_counter(self):
+        with mock.patch.object(agent, "gmail_unread", return_value="LIST"):
+            for _ in range(5):
+                agent._execute_tool_impl(_call("unread", "3"))
+        self.ask(True)
+        for _ in range(3):
+            self.execute("send", execute=True)
+        self.assertEqual(len(self.sent), 3, self.sent)
+
+    def test_the_cap_resets_at_the_turn_boundary(self):
+        self.ask(True)
+        for _ in range(3):
+            self.execute("send", execute=True)
+        self.assertTrue(self.execute("send", execute=True).startswith("ERROR"))
+        agent.reset_gmail_sends()
+        out = self.execute("send", execute=True)
+        self.assertIn("Sent to bob@example.com", out)
+
+    def test_the_reset_runs_beside_the_other_per_turn_reset(self):
+        # The counter is module state, so it is only per-turn because something
+        # clears it. `reset_python_failures` is the turn-boundary reset that was
+        # already there; a reset that drifts away from it stops running.
+        source = (ROOT / "agent.py").read_text(encoding="utf-8").splitlines()
+        at = [i for i, line in enumerate(source)
+              if line.strip() == "reset_python_failures()"]
+        self.assertEqual(len(at), 1, at)
+        window = source[at[0]:at[0] + 8]
+        self.assertTrue(any("reset_gmail_sends()" in line for line in window),
+                        window)
 
 
 if __name__ == "__main__":

@@ -330,6 +330,19 @@ DOMAIN_ACTION_EVIDENCE = {
     ("telegram", "edit"): TOOL_EVIDENCE["telegram_user_edit"],
     ("telegram", "image"): TOOL_EVIDENCE["send_image_telegram"],
     ("telegram", "delete"): TOOL_EVIDENCE["telegram_user_delete"],
+    # The `gmail` cluster. Six rows, and since Phase 6 all six are load-bearing.
+    # While the cluster was classed `read_only` end to end, the three reads needed
+    # no row: they fell through `tool_is_read_only` to `read`. A write cluster has no
+    # such fallback, so a missing row would evidence nothing — the safe direction, but
+    # it would silently un-prove an honest "I checked your unread mail". The writes
+    # keep their own vocabulary: a draft's receipt says "It was not sent and nothing
+    # reached the recipients", so it vouches for `create` and never for `send`.
+    ("gmail", "unread"): frozenset({READ_ACTION}),
+    ("gmail", "read"): frozenset({READ_ACTION}),
+    ("gmail", "search"): frozenset({READ_ACTION}),
+    ("gmail", "draft"): frozenset({"create"}),
+    ("gmail", "send"): frozenset({"send"}),
+    ("gmail", "reply"): frozenset({"send"}),
     # The `media` cluster. Two rows, carried by identity from the flat table for
     # the only two members that had a verb at all. The other five need no row and
     # gain none: none of them was listed as read-only, so an "I queued it" or an
@@ -747,6 +760,42 @@ def _edit_safe_call(tool, tool_input=None):
     return call_action(tool, tool_input) == ("documents", "edit_safe")
 
 
+# The receipt Gmail itself writes: `send_email` and `reply_to_email` both end with
+# the id and thread the API returned. `None` in either slot means the response
+# carried no token, which is the case this pattern has to refuse.
+_DELIVERY_RECEIPT = re.compile(
+    r"^(?:Sent|Replied) to .+ \(message id (?P<id>[^,)]+), "
+    r"thread (?P<thread>[^)]+)\)\.")
+
+
+def _gmail_delivery_call(tool, tool_input=None):
+    """Whether one recorded call was asked to make mail leave the mailbox.
+
+    `draft` stays out of here. Its own receipt says "It was not sent and nothing
+    reached the recipients", it evidences `create` rather than `send`, and §9.1
+    asks for a server message id only from the acts that mail someone.
+    """
+    return call_action(tool, tool_input) in (("gmail", "send"), ("gmail", "reply"))
+
+
+def _verified_delivery(_arguments, result):
+    """Require the message id Google handed back, not the wrapper's good news.
+
+    Roadmap §9.1: the verification engine treats "sent" as unproven without a
+    server message id. The generic verifier cannot tell these apart because every
+    one of them is a successful call that returned text — the preview §7.3 wants
+    the model to make first, the denial the user chose, and a `send` whose API
+    response came back without an id. Only a real `messages.send` yields an id.
+    """
+    if not _verified(_arguments, result):
+        return False
+    match = _DELIVERY_RECEIPT.match(result.output.strip())
+    if not match:
+        return False
+    return all(match.group(name).strip().lower() != "none"
+               for name in ("id", "thread"))
+
+
 def _tool_succeeded(tool, text, tool_input=None):
     if _edit_safe_call(tool, tool_input):
         try:
@@ -783,6 +832,8 @@ def build_engine(executions: Iterable[tuple[str, object, object]],
             }
         if _edit_safe_call(tool, tool_input):
             verifier = _verified_docx
+        elif _gmail_delivery_call(tool, tool_input):
+            verifier = _verified_delivery
         elif tool == "execute_python" and python_actions:
             verifier = _verified_python
         else:

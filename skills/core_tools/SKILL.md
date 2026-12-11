@@ -594,8 +594,11 @@ COMMUNICATION
     exported group chat; raw timestamped lines. Format: "keyword", "|year" or
     "|YYYY-MM". Never paraphrase — copy the line. Before quoting a message or
     date, run it FIRST. No match means say "I can't find that exact quote".
-  gmail(action="unread" | "read" | "search") — list unread (count 1-20,
-    default 5), open a message id, or run a Gmail query. Read-only.
+  gmail(action="unread" | "read" | "search" | "draft" | "send" | "reply") —
+    list unread (count 1-20, default 5), open a message id, or run a Gmail query;
+    the three writes take {"to","subject","body"} ("reply": {"uid","body"}). A send
+    or reply shows you the exact text and needs your approval before it leaves; a
+    draft is saved unsent.
   skills[autocorrect] (input) — "add <word>", "remove <word>", or "list".
   images[reply_gif] — reply in the CURRENT chat with a GIF for an emotion
     ("celebration", "facepalm", "confused"). Use sparingly, only when text

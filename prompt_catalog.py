@@ -129,9 +129,12 @@ DESCRIPTIONS = {
         "delete 'Contact|text' (previews; '|execute' asks for approval), "
         "search or grep the exported group chat."),
     "gmail": (
-        "Read Gmail with one action: unread lists unread mail (input may be a "
-        "count 1-20), read opens one message by its id, search runs a Gmail "
-        "query. Read-only — nothing here sends or drafts."),
+        "Read, draft or send Gmail with one action: unread lists unread mail "
+        "(input may be a count 1-20), read opens one message by its id, search "
+        "runs a Gmail query, and draft/send/reply take a {to, subject, body} "
+        "object (reply takes {uid, body}). A send or a reply first shows the "
+        "text and needs the user's approval before anything leaves the mailbox; "
+        "a draft saves it unsent."),
     "memory": (
         "Work on personal memory with one action: remember 'the fact' or "
         '{"fact": str, "source": "user"|"web"|"agent"}, forget \'the exact '
@@ -228,7 +231,7 @@ EXTRA_KEYWORDS = {
                  "delete", "remove", "edit", "image", "photo", "picture",
                  "group", "chat", "search", "grep", "export"),
     "gmail": ("gmail", "mail", "email", "inbox", "unread", "read", "search",
-              "message", "subject", "sender"),
+              "message", "subject", "sender", "send", "reply", "draft"),
     "memory": ("search", "documents", "notes", "files", "rag", "remember",
                "save", "memory", "fact", "forget", "delete", "list", "brains",
                "set", "name"),

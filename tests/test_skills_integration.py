@@ -47,7 +47,12 @@ root = Path(__file__).resolve().parent.parent
 # uses, because six of the ten take nothing, one thing, or a three-field string.
 # Two `action` words also become `verb` inside `publish` and `manage`, where the
 # field name now collides with the envelope's own `action` key.
-MANUAL_BASELINE_CHARS = 42_367   # measured 2026-12-07, skills/core_tools/SKILL.md
+# Phase 6's gmail writes net +199 over that parent (42,566 measured 2026-12-12):
+# the row gains three acts, the `{"to","subject","body"}` / `{"uid","body"}`
+# contract each needs spelled out, and the sentence that says a send or a reply
+# needs approval before it leaves the mailbox. "Read-only." leaves, which pays for
+# part of it.
+MANUAL_BASELINE_CHARS = 42_566   # measured 2026-12-12, skills/core_tools/SKILL.md
 
 
 def write_skill(root, name, description, body):
