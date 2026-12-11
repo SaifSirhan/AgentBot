@@ -68,5 +68,9 @@ google-api-python-client   # Gmail
 google-auth-oauthlib       # Gmail auth
 instagrapi           # Instagram DMs (gateway.py)
 
+# --- External tool servers ---
+mcp>=2,<3            # mcp_client.py imports it inside _exchange; without it a
+                     # configured server reports ModuleNotFoundError and cannot run
+
 # --- Packaging (build only, not needed to run) ---
 pyinstaller

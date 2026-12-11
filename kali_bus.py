@@ -303,6 +303,9 @@ APPROVAL_TITLES = {
     "telegram": "Telegram action approval",
     "gmail": "Gmail action approval",
     "calendar": "Calendar action approval",
+    # Phase 5b: the row says the ask came from outside, because the arguments
+    # below it are a third party's tool and the name is theirs too.
+    "mcp": "External tool approval",
 }
 
 

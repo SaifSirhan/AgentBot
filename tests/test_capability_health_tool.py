@@ -126,7 +126,9 @@ class NativeCapabilityHealthToolTests(unittest.TestCase):
         self.assertIn("Capability health: DEGRADED", result)
         self.assertIn("Provider is cooling down.", result)
         self.assertIn("Wait, then refresh.", result)
-        collect.assert_called_once_with(agent_module=agent)
+        # An app with no `mcp_servers` row contributes no service checks, so the
+        # seam is still visible in the call the tool makes.
+        collect.assert_called_once_with(agent_module=agent, service_checks=[])
 
     def test_real_dispatch_does_not_mutate_mood_or_write_files(self):
         report = capability_health.build_report([], checked_at="fixed")

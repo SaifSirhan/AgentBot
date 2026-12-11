@@ -233,8 +233,10 @@ class ScreenToolFileTests(unittest.TestCase):
         self.assertEqual(spec.polling_actions, self.POLLING)
 
     def test_the_screen_row_still_shares_the_catalog_place(self):
+        # No `mcp` row here: that one enters the registry only when a turn is
+        # granted an external tool, so an unconfigured app keeps this inventory.
         self.assertEqual(list(self.agent.TOOL_REGISTRY.names), [
-            "capability_health", "delegate_task", "desktop", "documents",
+            "calendar", "capability_health", "delegate_task", "desktop", "documents",
             "execute_python", "files", "gmail", "images", "info", "input_control",
             "kali_scope", "kali_task", "media", "memory", "screen",
             "screen_copilot", "security_lab", "skills", "sprite_control", "system",

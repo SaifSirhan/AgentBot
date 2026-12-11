@@ -613,6 +613,23 @@ class ToolRegistry:
         self._specs[spec.name] = spec
         return spec
 
+    def replace(self, spec: ToolSpec) -> ToolSpec:
+        """Swap a live name for a new definition of the same tool.
+
+        `register` refuses a name it already holds, which is right for a native
+        collision and wrong for re-discovery: an external declaration that changed
+        mid-session has to update the row the model is looking at, not strand the
+        turn on the stale one.
+        """
+        if not isinstance(spec, ToolSpec):
+            raise TypeError("registry only accepts ToolSpec instances")
+        if spec.name not in self._specs:
+            raise ValueError(f"tool '{spec.name}' is not registered")
+        if spec.brief is None and BRIEFS.get(spec.name):
+            spec = replace(spec, brief=BRIEFS[spec.name])
+        self._specs[spec.name] = spec
+        return spec
+
     def get(self, name: str) -> ToolSpec | None:
         return self._specs.get(name)
 
