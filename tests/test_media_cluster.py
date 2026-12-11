@@ -8,7 +8,6 @@ patches the handler at the `agent` level. The handlers are never called for real
 a collapse is a routing change, and the only evidence it needs is which handler
 the envelope reaches with what argument.
 """
-import ast
 import json
 import sys
 import unittest
@@ -18,6 +17,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import agent
+from tests import _tool_census as _census
 import native_tools
 import prompt_catalog as pc
 import tool_registry
@@ -31,7 +31,6 @@ from tool_registry import (
 
 ROOT = Path(__file__).resolve().parents[1]
 MANUAL = ROOT / "skills" / "core_tools" / "SKILL.md"
-AGENT_PY = ROOT / "agent.py"
 
 ACTIONS = ("search", "links", "play", "queue", "close", "stream", "musicapp")
 
@@ -146,15 +145,8 @@ def _identity(tool, text, action=None):
 
 
 def _toolspec_sites():
-    """Count `ToolSpec(` call sites by AST, not by recall or by registry len."""
-    tree = ast.parse(AGENT_PY.read_text(encoding="utf-8"))
-    count = 0
-    for node in ast.walk(tree):
-        if (isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Name)
-                and node.func.id == "ToolSpec"):
-            count += 1
-    return count
+    """Count tool declarations by AST, in agent.py and in tools/."""
+    return len(_census.sites())
 
 
 class MediaRegistryTests(unittest.TestCase):

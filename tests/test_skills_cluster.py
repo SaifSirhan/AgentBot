@@ -35,7 +35,6 @@ is the double-listing the `read_pixel` and `describe_image` rulings rejected.
 """
 from __future__ import annotations
 
-import ast
 import json
 import sys
 import unittest
@@ -50,6 +49,7 @@ CATALOG_PY = ROOT / "prompt_catalog.py"
 MANUAL = ROOT / "skills" / "core_tools" / "SKILL.md"
 
 import agent
+from tests import _tool_census as _census
 import native_tools
 import prompt_catalog as pc
 import tool_registry
@@ -185,11 +185,8 @@ def _spec():
 
 
 def _toolspec_sites():
-    tree = ast.parse(AGENT_PY.read_text(encoding="utf-8"))
-    return [node.lineno for node in ast.walk(tree)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "ToolSpec"]
+    """Tool declarations by AST, in agent.py and in tools/."""
+    return _census.sites()
 
 
 def _live_counts():

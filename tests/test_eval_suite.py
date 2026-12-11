@@ -153,7 +153,15 @@ class SelectionSuiteV2Tests(unittest.TestCase):
         # the collapse. `symbols`, `repo_map` and `open_folder` stay ungraded, as
         # the three retired names they replaced were ungraded too.
         pairs = self._pairs(self.cases)
-        for action in agent.SCREEN_ACTIONS:
+        # Read the actions off the registered spec, not a module constant: after
+        # Phase 5a the declaration lives in tools/screen.py and the schema is what
+        # the model actually sees.
+        screen = agent.TOOL_REGISTRY.get("screen")
+        self.assertIsNotNone(screen)
+        declared = ((screen.input_schema.get("properties") or {})
+                    .get("action") or {}).get("enum") or []
+        self.assertEqual(len(declared), len(set(declared)))
+        for action in declared:
             self.assertIn(("screen", action), pairs, action)
         for action in ("find", "read", "artifact", "write", "patch", "mkdir",
                        "move"):

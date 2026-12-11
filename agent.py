@@ -19,16 +19,13 @@ from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar, copy_context
 from bs4 import BeautifulSoup
 from pathlib import Path
-from PIL import ImageGrab
 from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
 from webdriver_manager.chrome import ChromeDriverManager
-import pyautogui
 import watcher
-import gmail_tool
 import scheduler
 import task_ledger
 import memory
@@ -58,7 +55,7 @@ import copilot_tool
 import security_tools
 import air_quality as air_quality_tool
 import threading as _threading
-import telegram_user
+import importlib
 import autonomous_loop as autonomous_engine
 from loop_guard import GuardVerdict, LoopGuard
 import prompt_catalog
@@ -69,6 +66,63 @@ import capability_health
 from tool_outcome import ToolOutcome, render_tool_output
 from volume_undo import VolumeUndo
 import undo_stack
+import plugin_loader
+
+# Modules that cost real boot time and only some tools need. `pyautogui` pulls in
+# `cv2` and `mouseinfo` with it, so deferring the one name defers all three;
+# `gmail_tool` pulls in the google-api chain, `telegram_user` telethon and
+# aiohttp, and `yt_dlp` another half second.
+# Read them through `_heavy`, never as a bare global: before the first call the
+# name is not bound, and module `__getattr__` below only intercepts attribute
+# access (`agent.pyautogui`), not a bare read inside this file — that NameErrors.
+# Going through `_heavy` is also what lets a test patch the attribute rather than
+# the import and still be honored.
+_HEAVY = {
+    "pyautogui": "pyautogui",
+    "ImageGrab": "PIL.ImageGrab",
+    "gmail_tool": "gmail_tool",
+    "telegram_user": "telegram_user",
+    "yt_dlp": "yt_dlp",
+}
+
+
+def _heavy(name):
+    """The `name` module, imported the first time a call asks for it."""
+    loaded = globals().get(name)
+    if loaded is not None:
+        return loaded
+    module = importlib.import_module(_HEAVY[name])
+    globals()[name] = module
+    return module
+
+
+def _yt_dlp_available():
+    """Whether `import yt_dlp` works, decided the first time a caller asks.
+
+    `audit_tools._probe_stream_media` reads `YTDLP_AVAILABLE` and calls a False
+    "yt-dlp is not importable", so it keeps meaning "the import ran", not "a spec
+    was found". The answer is bound as the module constant it replaces, which is
+    the name a test patches, so a bound value always wins over re-probing.
+    """
+    bound = globals().get("YTDLP_AVAILABLE")
+    if bound is not None:
+        return bound
+    try:
+        importlib.import_module("yt_dlp")
+        value = True
+    except ImportError:
+        value = False
+    globals()["YTDLP_AVAILABLE"] = value
+    return value
+
+
+def __getattr__(name):
+    if name in _HEAVY:
+        return _heavy(name)
+    if name == "YTDLP_AVAILABLE":
+        return _yt_dlp_available()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 # MODULE GUIDE
 # 1. Configuration, persistent state, and LLM provider failover
@@ -163,12 +217,6 @@ try:
     WINOTIFY_AVAILABLE = True
 except ImportError:
     WINOTIFY_AVAILABLE = False
-
-try:
-    import yt_dlp
-    YTDLP_AVAILABLE = True
-except ImportError:
-    YTDLP_AVAILABLE = False
 
 
 # ---------------------------
@@ -3275,7 +3323,7 @@ def media_control(action):
             "stop": "stop",
         }
         key = keys.get(a, a)
-        pyautogui.press(key)
+        _heavy("pyautogui").press(key)
         return f"Media: {a}."
     except Exception as e:
         return f"ERROR: {e}"
@@ -3384,13 +3432,13 @@ def stream_media(query_or_url):
     query = (query_or_url or "").strip()
     if not query:
         return "ERROR: stream_media needs a URL or a search query."
-    if not YTDLP_AVAILABLE:
+    if not _yt_dlp_available():
         return "ERROR: yt-dlp is not installed (pip install yt-dlp)."
 
     is_url = bool(re.match(r"^https?://", query, re.I))
     target = query if is_url else f"ytsearch1:{query}"
     try:
-        with yt_dlp.YoutubeDL({
+        with _heavy("yt_dlp").YoutubeDL({
             "quiet": True,
             "no_warnings": True,
             "noplaylist": True,
@@ -3586,7 +3634,7 @@ def restart_pc(input_str):
 # ---------------------------
 def save_screenshot():
     try:
-        img = ImageGrab.grab()
+        img = _heavy("ImageGrab").grab()
         ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         path = os.path.join(get_downloads_path(), f"screenshot_{ts}.png")
         img.save(path)
@@ -3718,7 +3766,7 @@ def close_window(title):
                 win.restore()
             win.activate()
             time.sleep(0.3)
-            pyautogui.hotkey('alt', 'f4')
+            _heavy("pyautogui").hotkey('alt', 'f4')
         return f"Closed window: {title}"
     except Exception as e:
         return f"ERROR: {e}"
@@ -4723,19 +4771,19 @@ def gmail_unread(input_str):
         n = max(1, min(20, n))
     except ValueError:
         n = 5
-    return gmail_tool.check_unread(n)
+    return _heavy("gmail_tool").check_unread(n)
 
 
 def gmail_read(input_str):
     if not input_str.strip():
         return "ERROR: gmail_read needs a UID."
-    return gmail_tool.read_email(input_str.strip())
+    return _heavy("gmail_tool").read_email(input_str.strip())
 
 
 def gmail_search(input_str):
     if not input_str.strip():
         return "ERROR: gmail_search needs a keyword."
-    return gmail_tool.search_emails(input_str.strip())
+    return _heavy("gmail_tool").search_emails(input_str.strip())
 
 
 GMAIL_ACTIONS = {
@@ -4768,7 +4816,7 @@ def gmail_action_tool(inp):
     """Read Gmail: list unread mail, open one message, or search.
 
     Input: {"action": one of the gmail actions, "input": the argument}. Named
-    `gmail_action_tool` rather than `gmail_tool` because this module imports the
+    `gmail_action_tool` rather than `gmail_tool` because this module binds the
     Gmail library under that name and the handlers call into it. The resolved
     action picks the handler, and the handler is looked up by name at call time,
     so a patched `agent.gmail_search` still answers.
@@ -5664,7 +5712,7 @@ def telegram_user_send(input_str):
     if refusal:
         return refusal
     try:
-        return telegram_user.send_telegram_tool(input_str)
+        return _heavy("telegram_user").send_telegram_tool(input_str)
     except Exception as e:
         return f"ERROR: telegram_user_send failed: {e}"
 
@@ -5720,7 +5768,7 @@ def send_image_telegram(input_str):
     if refusal:
         return refusal
     try:
-        return telegram_user.send_file_tool(input_str)
+        return _heavy("telegram_user").send_file_tool(input_str)
     except Exception as e:
         return f"ERROR: send_image_telegram failed: {e}"
 
@@ -6489,60 +6537,13 @@ def analyze_screenshot(input_str=""):
     return _capture_and_describe(title, question or None)
 
 
-# The `screen` cluster (roadmap Phase 1 step 2): one declaration whose six
-# actions still run the handlers their retired names used. The tuple is
-# (handler name, passes the caller's text, minimum text length), so the schema
-# and the dispatcher cannot drift from each other.
-SCREEN_ACTIONS = {
-    "read": ("read_screen", False, 0),
-    "describe": ("describe_screen", False, 0),
-    "save": ("save_screenshot", False, 0),
-    "analyze": ("analyze_screenshot", True, 0),
-    "screenshot": ("screenshot_background", True, 0),
-    "dump_tree": ("uia_dump_tree", True, 1),
-}
-
-SCREEN_ACTION_EFFECTS = {
-    "read": "read_only",
-    "describe": "read_only",
-    "dump_tree": "read_only",
-    "save": "write",
-    # Both captures hide the Kestrel GUI, write a PNG and restore it, so neither
-    # is an observation: `read` and `dump_tree` may batch in parallel, a capture
-    # may not batch beside anything.
-    "analyze": "system_control",
-    "screenshot": "system_control",
-}
-
-SCREEN_POLLING_ACTIONS = frozenset({"screenshot", "dump_tree"})
-
-
+# Shared by every cluster dispatcher below. The `screen` cluster's own table and
+# dispatcher moved to tools/screen.py (roadmap Phase 5a); its handlers stayed here.
 def _cluster_input_text(data):
     inner = data.get("input")
     if inner is None or isinstance(inner, str):
         return inner or ""
     return str(inner)
-
-
-def screen_tool(inp):
-    """Read, describe, capture, save, screenshot, or dump the screen.
-
-    Input: {"action": one of the screen actions, "input": optional text}. The
-    resolved action picks the handler and its own validation, which is why
-    `save` still writes a file and `dump_tree` still needs a window.
-    """
-    data = inp if isinstance(inp, dict) else {"input": inp}
-    action = str(data.get("action", "")).strip().lower()
-    if action not in SCREEN_ACTIONS:
-        return ("ERROR: unknown screen action %r. Use one of: %s."
-                % (action, ", ".join(sorted(SCREEN_ACTIONS))))
-    handler_name, takes_text, min_length = SCREEN_ACTIONS[action]
-    text = _cluster_input_text(data)
-    if takes_text and len(text.strip()) < min_length:
-        return (f"ERROR: screen '{action}' needs a window in its input. "
-                f'Example: {{"action": "' + action + '", "input": "Notepad"}}')
-    handler = _live_tool_func(globals()[handler_name])
-    return handler(text) if takes_text else handler()
 
 
 def _is_screen_read_call(action):
@@ -8444,28 +8445,6 @@ def _build_tool_registry():
             action_effects=dict(IMAGES_ACTION_EFFECTS),
         ),
         ToolSpec(
-            name="screen",
-            description=(
-                "See the desktop: read/describe = text, analyze = vision "
-                "answer, screenshot = app capture (GUI hidden), save = PNG, "
-                "dump_tree = a window's UIA elements."),
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "action": {"type": "string",
-                               "enum": sorted(SCREEN_ACTIONS)},
-                    "input": {"type": "string"},
-                },
-                "required": ["action"],
-                "additionalProperties": False,
-            },
-            effect_class="system_control",
-            timeout=90,
-            func=screen_tool,
-            action_effects=dict(SCREEN_ACTION_EFFECTS),
-            polling_actions=SCREEN_POLLING_ACTIONS,
-        ),
-        ToolSpec(
             name="screen_copilot",
             description=(
                 "Operate one eligible desktop window with an approved adaptive "
@@ -8977,6 +8956,10 @@ def _build_tool_registry():
     )
     for spec in specs:
         registry.register(spec)
+    # tools/*.py is the other half of the catalog (roadmap Phase 5a). Discovery
+    # never raises: a broken tool file is logged and skipped, so the app still
+    # boots with the remaining tools registered.
+    plugin_loader.discover(registry, host=globals())
     return registry
 
 

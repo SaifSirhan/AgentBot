@@ -38,6 +38,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import agent
+from tests import _tool_census as _census
 import native_tools
 import prompt_catalog as pc
 import telegram_bridge
@@ -151,12 +152,8 @@ def _spec():
 
 
 def _toolspec_sites():
-    """Count `ToolSpec(` call sites by AST, not by recall or registry len."""
-    tree = ast.parse(AGENT_PY.read_text(encoding="utf-8"))
-    return [node.lineno for node in ast.walk(tree)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "ToolSpec"]
+    """Tool declarations by AST, in agent.py and in tools/."""
+    return _census.sites()
 
 
 class ImagesRegistryTests(unittest.TestCase):

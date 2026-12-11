@@ -267,10 +267,25 @@ except ImportError:
     KEYBDINPUT = None
     PYWINAUTO_AVAILABLE = False
 
-try:
-    import pyautogui
-except ImportError:
-    pyautogui = None
+pyautogui = None
+
+
+def _pyautogui():
+    """The input module, loaded the first time a click needs it.
+
+    Importing pyautogui pulls cv2 and mouseinfo with it, which is boot time paid
+    by sessions that never issue physical input. `os_control` sets DPI awareness
+    at its own import, so a module-scope import here also beat it by accident.
+    The name stays a module attribute so a test can patch it.
+    """
+    global pyautogui
+    if pyautogui is None:
+        try:
+            import pyautogui as module
+        except ImportError:
+            return None
+        pyautogui = module
+    return pyautogui
 
 
 def clean_label(value: object, limit: int) -> str:
@@ -1165,9 +1180,10 @@ class PyWinAutoUIAAdapter:
             raise TargetDrift("The approved target is not the foreground window")
         current_target = self._revalidate_foreground_target(expected.target)
         self._check_stop(should_stop)
-        if pyautogui is None:
+        module = _pyautogui()
+        if module is None:
             raise VisionError("Physical input is unavailable")
-        pyautogui.click(
+        module.click(
             current_target.bounds.left + point.x,
             current_target.bounds.top + point.y,
         )

@@ -14,18 +14,25 @@ Requires:
 - Tesseract-OCR itself, installed SEPARATELY - pytesseract is just a thin
   wrapper around the real tesseract.exe, it doesn't include it. Get the
   Windows installer from: https://github.com/UB-Mannheim/tesseract/wiki
-  If it's not automatically found on PATH after installing, uncomment and
-  set TESSERACT_CMD below to wherever the installer put it (commonly
+  If it's not automatically found on PATH after installing, adjust
+  TESSERACT_CMD below to wherever the installer put it (commonly
   C:\\Program Files\\Tesseract-OCR\\tesseract.exe).
 """
 
-import pytesseract
-from PIL import ImageGrab
-
-# Uncomment and adjust if pytesseract can't find tesseract.exe on its own:
-pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+# Applied when the OCR modules load rather than at import: importing pytesseract
+# imports pandas with it, which is most of a second of boot time for a tool a turn
+# may never call. Adjust here if tesseract.exe isn't found on its own.
+TESSERACT_CMD = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
 
 MAX_SCREEN_CHARS = 4000  # cap how much OCR'd text goes into a single prompt
+
+
+def _ocr():
+    """Return (pytesseract, ImageGrab), imported the first time a call wants them."""
+    import pytesseract
+    from PIL import ImageGrab
+    pytesseract.pytesseract.tesseract_cmd = TESSERACT_CMD
+    return pytesseract, ImageGrab
 
 
 def capture_and_read_screen():
@@ -34,6 +41,12 @@ def capture_and_read_screen():
     extracted text (capped in length), or an ERROR string explaining what
     went wrong - most commonly, Tesseract not being installed/found.
     """
+    try:
+        pytesseract, ImageGrab = _ocr()
+    except ImportError as e:
+        return (f"ERROR: OCR isn't available: {e}. Install it with "
+                "pip install pytesseract Pillow")
+
     try:
         screenshot = ImageGrab.grab()
     except Exception as e:
@@ -44,9 +57,8 @@ def capture_and_read_screen():
     except pytesseract.TesseractNotFoundError:
         return ("ERROR: Tesseract-OCR isn't installed or isn't on PATH. "
                 "Install it from https://github.com/UB-Mannheim/tesseract/wiki "
-                "- if it's still not found afterward, set "
-                "pytesseract.pytesseract.tesseract_cmd in screen.py to its "
-                "install path.")
+                "- if it's still not found afterward, set TESSERACT_CMD in "
+                "screen.py to its install path.")
     except Exception as e:
         return f"ERROR: OCR failed: {e}"
 
