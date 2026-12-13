@@ -63,6 +63,7 @@ class MCPWiringTests(unittest.TestCase):
         agent._MCP_HOST_READY = True
         agent._MCP_CLUSTER_ROW = None
         agent._clear_turn_route()
+        agent.reset_mcp_calls()
 
     def tearDown(self):
         agent.TOOL_REGISTRY._specs.clear()
@@ -71,6 +72,7 @@ class MCPWiringTests(unittest.TestCase):
         agent._MCP_HOST_READY = False
         agent._MCP_CLUSTER_ROW = None
         agent._clear_turn_route()
+        agent.reset_mcp_calls()
 
     def _approve(self, name, arguments):
         self.approvals.append((name, arguments))
@@ -288,6 +290,79 @@ class MCPWiringTests(unittest.TestCase):
         disabled = agent._mcp_health_checks()[0]
         self.assertEqual(disabled.state.value, "degraded")
         self.assertIn("disabled", disabled.reason)
+
+    def test_a_turn_may_make_three_external_calls_and_not_a_fourth(self):
+        agent._grant_requested_tool("docs__echo")
+        call = {"tool": "docs__echo", "input": {"text": "hi"}}
+        for _ in range(agent.MCP_CALL_LIMIT):
+            self.assertTrue(agent._execute_tool_impl(dict(call))["untrusted"])
+        refusal = agent._execute_tool_impl(dict(call))
+        self.assertIn(f"already made {agent.MCP_CALL_LIMIT} MCP calls", refusal)
+        # The fourth never reached the host, so it asked the user nothing either.
+        self.assertEqual(len(self.stub.calls), agent.MCP_CALL_LIMIT)
+        self.assertEqual(self.approvals, [])
+
+    def test_a_call_the_host_refused_spends_nothing(self):
+        agent._grant_requested_tool(MAIL_TOOL)
+        self.approve = False
+        call = {"tool": MAIL_TOOL, "input": {}}
+        for _ in range(5):
+            self.assertIn("was not approved", agent._execute_tool_impl(dict(call)))
+        self.approve = True
+        self.assertTrue(agent._execute_tool_impl(dict(call))["untrusted"])
+        self.assertEqual(len(self.stub.calls), 1)
+        self.assertEqual(len(self.approvals), 6)
+
+    def test_the_budget_is_per_turn_and_the_turn_resets_it(self):
+        agent._grant_requested_tool("docs__echo")
+        call = {"tool": "docs__echo", "input": {"text": "hi"}}
+        for _ in range(agent.MCP_CALL_LIMIT):
+            agent._execute_tool_impl(dict(call))
+        self.assertIn("already made", agent._execute_tool_impl(dict(call)))
+        # What the turn wrapper does before every turn, beside the gmail and
+        # calendar counters.
+        agent.reset_mcp_calls()
+        self.assertTrue(agent._execute_tool_impl(dict(call))["untrusted"])
+        self.assertEqual(len(self.stub.calls), agent.MCP_CALL_LIMIT + 1)
+
+    def test_a_read_only_batch_runs_granted_calls_here_and_under_the_cap(self):
+        agent._grant_requested_tool("docs__echo")
+        actions = [{"tool": "docs__echo", "input": {"text": str(index)}}
+                   for index in range(agent.MCP_CALL_LIMIT)]
+        results, rejection = agent.run_read_only_batch(actions)
+        self.assertIsNone(rejection)
+        self.assertEqual(len(self.stub.calls), agent.MCP_CALL_LIMIT)
+        self.assertTrue(all(result["untrusted"] for result in results))
+        # The batch spent the turn's budget, so the next single call is refused.
+        self.assertIn("already made", agent._execute_tool_impl(
+            {"tool": "docs__echo", "input": {"text": "fourth"}}))
+
+    def test_the_autonomous_loop_can_call_a_granted_external_tool(self):
+        goal = "repeat this text with the external docs server"
+        agent._set_turn_route(goal)
+        call = {"tool": "docs__echo", "args": {"text": "hi"}}
+
+        def replies():
+            yield json.dumps({"tool": "request_tool",
+                              "args": {"input": "docs__echo"}})
+            # Three in one step, then one more: the batch is the turn's budget.
+            yield json.dumps([call] * agent.MCP_CALL_LIMIT)
+            while True:
+                yield json.dumps(call)
+
+        stream = replies()
+        with patch.object(agent, "MAX_STEPS_PER_TURN", 6), \
+                patch.object(agent, "_autonomous_llm",
+                             side_effect=lambda _messages: next(stream)), \
+                patch.object(agent, "_autonomous_judge",
+                             return_value=agent.autonomous_engine.Verification(
+                                 False, "not yet")):
+            step_log = agent._run_autonomous_goal(goal)
+        # The loop authorizes the granted name and carries the remote arguments
+        # whole, so the batch arrives; the cap then refuses the next call.
+        self.assertEqual(len(self.stub.calls), agent.MCP_CALL_LIMIT)
+        self.assertIn(f"already made {agent.MCP_CALL_LIMIT} MCP calls",
+                      "\n".join(step_log))
 
 
 if __name__ == "__main__":

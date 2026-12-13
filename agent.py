@@ -41,6 +41,7 @@ from tool_registry import (
     InputValidationError,
     MAX_BATCH_ACTIONS,
     BATCH_PARALLEL,
+    BATCH_SEQUENTIAL,
     ToolRegistry,
     ToolSpec,
     batch_execution_mode,
@@ -1705,6 +1706,57 @@ def _turn_object_input():
     and a remote read of nothing still looks like a completed tool call.
     """
     return set(OBJECT_INPUT_TOOLS) | set(_mcp_granted())
+
+
+# The same per-turn shape the gmail and calendar caps use, and the same number as
+# `MAX_BATCH_ACTIONS`: three external calls in one turn is what a human can read
+# approval dialogs for. The counter is taken under a lock because a read-only
+# batch runs its actions concurrently, so check-then-charge from three threads
+# could otherwise let a fourth call past a budget the other three were still
+# spending.
+MCP_CALL_LIMIT = 3
+_MCP_CALLS = {"count": 0}
+_MCP_CALLS_LOCK = _threading.Lock()
+
+
+def reset_mcp_calls():
+    """Clear the per-turn MCP call counter."""
+    with _MCP_CALLS_LOCK:
+        _MCP_CALLS["count"] = 0
+
+
+def _mcp_reserve(name):
+    """`(reserved, refusal)` for one dispatch of `name`.
+
+    Not an external tool call -- the `mcp` cluster reads the catalog rather than
+    calling a remote tool, and a native name is not the host's business -- gives
+    `(False, None)` and the caller does nothing. Otherwise the turn's next call is
+    taken here, before the host is reached, so a spent budget opens no approval
+    dialog and launches no server.
+    """
+    if name == "mcp" or name not in _mcp_granted():
+        return False, None
+    with _MCP_CALLS_LOCK:
+        if _MCP_CALLS["count"] >= MCP_CALL_LIMIT:
+            return False, (f"ERROR: this turn already made {MCP_CALL_LIMIT} MCP "
+                           f"calls. The cap is {MCP_CALL_LIMIT} per turn; a new "
+                           "turn starts a fresh budget.")
+        _MCP_CALLS["count"] += 1
+    return True, None
+
+
+def _mcp_settle(result):
+    """Give a reservation back when the host refused before reaching a server.
+
+    A real dispatch answers with the host's `untrusted` envelope; every refusal --
+    not granted, not approved, invalid arguments, disabled server, context changed
+    -- is text and costs nothing, which is the rule the gmail and calendar caps
+    follow for an approval the user denied.
+    """
+    if isinstance(result, dict) and result.get("untrusted") is True:
+        return
+    with _MCP_CALLS_LOCK:
+        _MCP_CALLS["count"] = max(0, _MCP_CALLS["count"] - 1)
 
 
 # Reverted to the call-shaped cue on measurement, not on preference: the JSON
@@ -9832,7 +9884,12 @@ def _execute_tool_impl(action):
             expected = json.dumps(spec.input_schema, sort_keys=True)
             return f"ERROR: Invalid input for {tool}. Expected {expected}."
         commit = _stage_undo(call_action(raw_tool, action), inp)
+        reserved, refusal = _mcp_reserve(tool)
+        if refusal is not None:
+            return refusal
         result = _live_tool_func(spec.func)(inp)
+        if reserved:
+            _mcp_settle(result)
         if commit is not None:
             _commit_undo(commit, result)
         return result
@@ -9887,6 +9944,12 @@ def run_read_only_batch(actions):
     mode, rejection = batch_execution_mode(actions, TOOL_REGISTRY)
     if rejection:
         return [], rejection
+    if any(str(action.get("tool")) in _mcp_granted() for action in actions):
+        # The grant lives on the turn's thread-local state and `copy_context` does
+        # not carry it into a worker, so a parallel batch would reach the host with
+        # no grants and every external call would be refused. Running them here is
+        # the same order, one at a time.
+        mode = BATCH_SEQUENTIAL
     results = []
     if mode == BATCH_PARALLEL:
         with ThreadPoolExecutor(max_workers=3) as pool:
@@ -10327,6 +10390,22 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
                     except InputValidationError:
                         return False
                     return True
+                if tool == "mcp" or tool in _mcp_granted():
+                    # A granted external name is not in VALID_TOOLS, and a remote
+                    # tool's arguments are its own schema's fields rather than the
+                    # generic single-key shape below, so neither branch would ever
+                    # say yes to one: the loop refused a tool the turn had just
+                    # been granted.
+                    if not _tool_allowed(tool):
+                        return False
+                    granted_spec = TOOL_REGISTRY.get(tool)
+                    if granted_spec is None:
+                        return False
+                    try:
+                        granted_spec.validate(args)
+                    except InputValidationError:
+                        return False
+                    return True
                 spec = TOOL_REGISTRY.get(tool)
                 if spec is not None and spec.action_effects:
                     # A cluster is addressed by its action, so the generic
@@ -10355,10 +10434,13 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
                         False, f"Tool '{tool}' is not in this turn's allowlist. "
                         "Output request_tool with its name first.")
                 spec = TOOL_REGISTRY.get(tool)
-                if tool == copilot_tool.SCREEN_COPILOT_TOOL or (
-                        spec is not None and spec.action_effects):
+                if (tool == copilot_tool.SCREEN_COPILOT_TOOL
+                        or tool in _mcp_granted()
+                        or (spec is not None and spec.action_effects)):
                     # The whole object travels: a cluster without its action key
-                    # is a call whose handler cannot be resolved.
+                    # is a call whose handler cannot be resolved, and an external
+                    # tool's arguments are its own schema's fields, so folding
+                    # them into `input` would hand the server nothing.
                     action = {"tool": tool, "input": dict(args)}
                 else:
                     action = {"tool": tool, "input": args.get("input", "")}
@@ -10389,6 +10471,10 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
                 # system_status is AgentBot's get_status equivalent, and the
                 # cluster's spelling is what the guard compares against.
                 polling_tools=(("system", "status"),),
+                # A granted external name lives on this thread's turn state, which
+                # a worker does not inherit, so a batch carrying one runs here.
+                batch_is_sequential=lambda items: any(
+                    str(item.get("tool")) in _mcp_granted() for item in items),
             )
             _ROUTED.autonomous_loop = loop
             result = loop.run(
@@ -10676,6 +10762,7 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
     reset_python_failures()
     reset_gmail_sends()
     reset_calendar_writes()
+    reset_mcp_calls()
     _set_turn_route(user_input)
     _raise_if_stopped(stop_event)
     checkpoint = _latest_task_checkpoint(conversation_history)

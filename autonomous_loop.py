@@ -20,6 +20,7 @@ from loop_guard import GuardVerdict, LoopGuard
 from verification_adapter import split_python_receipt
 from tool_registry import (
     BATCH_PARALLEL,
+    BATCH_SEQUENTIAL,
     MAX_BATCH_ACTIONS,
     batch_execution_mode,
     call_action,
@@ -201,6 +202,7 @@ class AutonomousLoop:
         delegation_probe_tools: Collection[str] = (
             "screenshot_background", "analyze_screenshot"),
         delegation_success_markers: Collection[str] = DELEGATION_SUCCESS_MARKERS,
+        batch_is_sequential: Callable[[list[dict[str, Any]]], bool] | None = None,
     ):
         if type(max_steps) is not int or not 1 <= max_steps <= 30:
             raise ValueError(
@@ -246,6 +248,9 @@ class AutonomousLoop:
         self.delegation_success_markers = markers
         self.wall_clock_timeout = float(wall_clock_timeout)
         self.tool_registry = tool_registry
+        # A caller whose per-turn state does not survive a worker thread says so
+        # here, and a batch that trips it runs in order on this thread instead.
+        self.batch_is_sequential = batch_is_sequential
         self.loop_guard = LoopGuard(
             registry=tool_registry,
             polling_tools=self._probe_actions | polling,
@@ -666,6 +671,10 @@ class AutonomousLoop:
                 if rejection:
                     observe(rejection)
                     continue
+                if (batch_mode == BATCH_PARALLEL
+                        and self.batch_is_sequential is not None
+                        and self.batch_is_sequential(batch)):
+                    batch_mode = BATCH_SEQUENTIAL
 
             for item in actions:
                 try:
