@@ -8,6 +8,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -366,7 +367,77 @@ class PromptInjectionTests(LessonTestBase):
                         f"{len(stremio)} chars (~{len(stremio) / 4:.0f} tokens)")
 
 
-class LessonsTimerTests(unittest.TestCase):
+class TraceWindowTests(unittest.TestCase):
+    """The 2026-12-13 ruling: a borrowed brain reads the window, not the archive."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        patcher = mock.patch.object(
+            config, "load_config",
+            return_value={**config.DEFAULTS, "AGENT_MEMORY_DIR": self.tmp.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.dir = Path(config.memory_path("evals", "traces"))
+        self.dir.mkdir(parents=True)
+
+    def _trace(self, tid, timestamp):
+        payload = {
+            "id": tid, "timestamp": timestamp, "parse_ok": True,
+            "user_request": "do the thing", "final_reply": "done",
+            "tool_calls": [],
+        }
+        (self.dir / f"2026-12-12T09-00-00_{tid}.json").write_text(
+            json.dumps(payload), encoding="utf-8")
+        return payload
+
+    def test_age_comes_from_the_trace_not_the_filesystem(self):
+        # label_trace rewrites the file when feedback lands, so mtime says "today"
+        # about a stale trace. The window must trust the recorded timestamp.
+        old = datetime.now() - timedelta(days=10)
+        self._trace("aaaa", old.isoformat(timespec="seconds"))
+        fresh = self._trace(
+            "bbbb", datetime.now().isoformat(timespec="seconds"))
+
+        picked = em.read_successful_traces(max_age_seconds=48 * 3600)
+
+        self.assertEqual([row["id"] for row in picked], ["bbbb"])
+
+    def test_the_window_caps_how_much_it_rereads(self):
+        for index in range(5):
+            stamp = datetime.now() - timedelta(days=index)
+            self._trace(f"c{index}", stamp.isoformat(timespec="seconds"))
+
+        self.assertEqual(len(em.read_successful_traces(limit=2)), 2)
+        self.assertEqual(len(em.read_successful_traces(
+            limit=50, max_age_seconds=2 * 24 * 3600 + 3600)), 3)
+
+    def test_no_default_window_means_the_old_behaviour(self):
+        stamp = (datetime.now() - timedelta(days=400)).isoformat(timespec="seconds")
+        self._trace("dddd", stamp)
+
+        self.assertEqual(len(em.read_successful_traces()), 1)
+
+    def test_extract_passes_the_traces_it_was_given(self):
+        seen = []
+
+        def fake_llm(prompt, **kwargs):
+            seen.append(prompt)
+            return "[]"
+
+        em.extract_lessons(call_llm=fake_llm, traces=[])
+        self.assertEqual(seen, [], "an empty window must not reach the provider")
+
+        outcome = em.extract_lessons(call_llm=fake_llm, traces=[
+            {"user_request": "x", "tool_calls": [], "final_reply": "y"}])
+        self.assertEqual(len(seen), 1)
+        self.assertIn("TRACE 1", seen[0])
+        self.assertTrue(outcome.startswith("No new lessons"))
+
+
+class NightlyBootSeamTests(unittest.TestCase):
+    """Phase 12 GUI half: the cycle owns distillation, the window only knocks."""
+
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QApplication
@@ -395,37 +466,103 @@ class LessonsTimerTests(unittest.TestCase):
         self.assertTrue(Path(config.memory_path("conversation.json")
                           ).is_relative_to(Path(temporary.name)))
         self.addCleanup(self.window.deleteLater)
+        import nightly
+        self.nightly = nightly
 
-    def test_timer_interval_is_24_hours(self):
-        self.assertEqual(self.g.LESSONS_INTERVAL_MS, 24 * 60 * 60 * 1000)
+    def test_the_gui_no_longer_owns_distillation(self):
+        # Ruled 2026-12-13: the headless cycle is the single owner of the 24h cooldown.
+        # A second owner would race it and under-report what a night actually did.
+        for name in ("start_lessons_timer", "_run_experiential_learning",
+                     "start_panel_timers", "_lessons_timer"):
+            self.assertFalse(hasattr(self.window, name), name)
+        for name in ("LESSONS_INTERVAL_MS", "LESSONS_STARTUP_DELAY_MS"):
+            self.assertFalse(hasattr(self.g, name), name)
 
-        self.window.start_lessons_timer()
-        timer = self.window._lessons_timer
-        self.addCleanup(timer.stop)
-        self.assertEqual(timer.interval(), self.g.LESSONS_INTERVAL_MS)
-        self.assertTrue(timer.isActive())
+    def test_boot_owns_the_row_and_surfaces_without_running_a_cycle(self):
+        line = "Nightly cron: ok | +1 lessons"
+        with mock.patch.object(self.nightly, "ensure_job",
+                               return_value="scheduled") as job, \
+             mock.patch.object(self.nightly, "due_catchup", return_value=False), \
+             mock.patch.object(self.nightly, "morning_line", return_value=line), \
+             mock.patch.object(self.window, "_start_nightly_cycle") as cycle, \
+             mock.patch.object(self.g, "SystemMessage",
+                               side_effect=lambda text: text) as made, \
+             mock.patch.object(self.window.chat, "add_message") as add:
+            self.window.start_nightly_boot()
 
-    def test_worker_skips_when_not_due(self):
-        with mock.patch.object(em, "should_extract",
-                               return_value=False) as due, \
-             mock.patch.object(em, "extract_lessons") as extract:
-            self.window._run_experiential_learning()
+        job.assert_called_once()
+        cycle.assert_not_called()
+        # The seam speaks to the chat through a SystemMessage, never a turn.
+        self.assertEqual(add.call_args[0][0], made.call_args[0][0])
+        self.assertIn("[nightly]", made.call_args[0][0])
+        self.assertIn("+1 lessons", made.call_args[0][0])
 
-        due.assert_called_once_with()
-        extract.assert_not_called()
+    def test_boot_catches_up_instead_of_reading_out_a_stale_morning(self):
+        with mock.patch.object(self.nightly, "ensure_job", return_value="scheduled"), \
+             mock.patch.object(self.nightly, "due_catchup", return_value=True), \
+             mock.patch.object(self.nightly, "morning_line",
+                               return_value="yesterday") as line, \
+             mock.patch.object(self.window, "_start_nightly_cycle") as cycle:
+            self.window.start_nightly_boot()
 
-    def test_worker_runs_extraction_on_a_daemon_thread(self):
-        with mock.patch.object(em, "should_extract", return_value=True), \
-             mock.patch.object(em, "extract_lessons",
-                               return_value="Learned 1 new rule.") as extract, \
-             mock.patch.object(self.g.threading, "Thread") as thread:
-            self.window._run_experiential_learning()
+        cycle.assert_called_once_with("catchup")
+        line.assert_not_called()
 
-        extract.assert_not_called()  # only runs inside the thread
-        thread.assert_called_once()
-        kwargs = thread.call_args.kwargs
-        self.assertTrue(kwargs["daemon"])
-        thread.return_value.start.assert_called_once()
+    def test_a_broken_nightly_module_cannot_stop_the_boot(self):
+        with mock.patch.dict(sys.modules, {"nightly": None}):
+            self.window.start_nightly_boot()   # must not raise
+
+    def test_the_sentinel_is_a_clock_not_a_prompt(self):
+        sentinel = self.nightly.SENTINEL
+        self.assertTrue(self.window._is_nightly_sentinel(sentinel))
+        self.assertTrue(self.window._is_nightly_sentinel(f"  {sentinel}  "))
+        self.assertFalse(self.window._is_nightly_sentinel("REMINDER: drink water"))
+        self.assertFalse(self.window._is_nightly_sentinel(""))
+        with mock.patch.dict(sys.modules, {"nightly": None}):
+            self.assertTrue(self.window._is_nightly_sentinel(sentinel),
+                            "an unreadable module must refuse, not spend a turn")
+
+    def test_a_nightly_fire_never_reaches_an_agent_turn(self):
+        with mock.patch.object(self.window, "_start_nightly_cycle") as cycle, \
+             mock.patch.object(self.window, "_start_agent_turn") as turn:
+            self.window._on_scheduled_trigger(self.nightly.SENTINEL)
+
+        cycle.assert_called_once_with("cron")
+        turn.assert_not_called()
+
+    def test_an_ordinary_cron_row_still_runs_its_turn(self):
+        self.window._processing = True
+        with mock.patch.object(self.window, "_start_nightly_cycle") as cycle, \
+             mock.patch.object(self.window, "_queue_scheduled") as queue, \
+             mock.patch.object(self.window.chat, "add_message"):
+            self.window._on_scheduled_trigger("summarise the inbox")
+
+        cycle.assert_not_called()
+        queue.assert_called_once_with("summarise the inbox")
+
+    def test_a_finished_cycle_reports_through_the_signal(self):
+        posted = []
+        self.window._nightly_report.connect(posted.append)
+        with mock.patch.object(self.nightly, "start_cycle",
+                               return_value="started") as start:
+            self.window._start_nightly_cycle("cron")
+
+        self.assertEqual(start.call_args.kwargs["trigger"], "cron")
+        start.call_args.kwargs["callback"]({"summary": "Nightly cron: ok",
+                                            "path": "/tmp/x.json"})
+        self.app.processEvents()
+        self.assertEqual(len(posted), 1)
+        self.assertIn("Nightly cron: ok", posted[0])
+
+    def test_a_denied_slot_says_so_instead_of_staying_silent(self):
+        with mock.patch.object(self.nightly, "start_cycle", return_value="busy"), \
+             mock.patch.object(self.g, "SystemMessage",
+                               side_effect=lambda text: text) as made, \
+             mock.patch.object(self.window.chat, "add_message") as add:
+            self.window._start_nightly_cycle("catchup")
+
+        self.assertIn("catchup not run: busy", made.call_args[0][0])
+        self.assertEqual(add.call_args[0][0], made.call_args[0][0])
 
 
 if __name__ == "__main__":

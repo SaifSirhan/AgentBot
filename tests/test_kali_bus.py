@@ -563,5 +563,65 @@ class ApprovalTitleTests(unittest.TestCase):
                 self.assertIsInstance(kali_bus.format_approval_title(plan), str)
 
 
+class NightlySuppressionTests(unittest.TestCase):
+    """Phase 12: while an unattended cycle runs, consent is not on offer.
+
+    The hook sits in `request_approval` because all ten gated kinds funnel through that
+    one function, so these legs pin the whole surface rather than one tool.
+    """
+
+    def setUp(self):
+        import nightly
+        self.nightly = nightly
+
+    def tearDown(self):
+        kali_bus.unregister()
+
+    def test_a_would_be_yes_is_never_asked(self):
+        asked = []
+        kali_bus.register(lambda plan, timeout: asked.append(plan) or True)
+
+        with self.nightly.cycle_guard():
+            self.assertFalse(kali_bus.request_approval(
+                {"kind": "kali", "steps": []}))
+
+        self.assertEqual(asked, [])
+
+    def test_every_gated_kind_refuses_without_waiting_for_a_click(self):
+        kali_bus.register(lambda plan, timeout: True)
+        kinds = ("gmail", "calendar", "telegram", "typefully", "whatsapp", "inet",
+                 "files", "system", "macro", "mcp")
+        started = time.monotonic()
+
+        with self.nightly.cycle_guard():
+            answers = [kali_bus.request_action_approval("x", [["y"]], kind=kind,
+                                                       timeout=120)
+                       for kind in kinds]
+
+        self.assertEqual(answers, [False] * len(kinds))
+        self.assertLess(time.monotonic() - started, 1.0,
+                        "a refusal must not block on the dialog timeout")
+
+    def test_a_cycle_records_what_it_was_denied(self):
+        kali_bus.register(lambda plan, timeout: True)
+
+        with self.nightly.cycle_guard():
+            kali_bus.request_action_approval("x", [["y"]], kind="whatsapp", timeout=0)
+            noted = self.nightly.refusals()
+
+        self.assertEqual([(row["kind"], row["detail"]) for row in noted],
+                         [("approval", "whatsapp")])
+
+    def test_the_suppression_does_not_outlive_the_cycle(self):
+        kali_bus.register(lambda plan, timeout: True)
+        self.assertTrue(kali_bus.request_approval({"kind": "gmail", "steps": []}))
+
+        with self.nightly.cycle_guard():
+            self.assertFalse(kali_bus.request_approval({"kind": "gmail", "steps": []}))
+
+        self.assertTrue(kali_bus.request_approval({"kind": "gmail", "steps": []}),
+                        "a finished night must not leave the desk unable to approve")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

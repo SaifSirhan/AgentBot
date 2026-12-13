@@ -207,8 +207,6 @@ ACTIVITY_MAX_LINES = 6
 SYSTEM_REFRESH_MS = 2000
 WEATHER_REFRESH_MS = 10 * 60 * 1000
 MEDIA_REFRESH_MS = 1000
-LESSONS_INTERVAL_MS = 24 * 60 * 60 * 1000
-LESSONS_STARTUP_DELAY_MS = 10 * 60 * 1000
 
 # Phase 6c — motion timings (ms).
 PULSE_READY_MS = 2500     # calm breathing while Ready
@@ -4893,6 +4891,7 @@ def _ensure_activity_filter():
 class AgentWindow(QMainWindow):
     _command_done = Signal(str)      # background slash-command result
     _scheduled_triggered = Signal(str)  # scheduler fired (from its own thread)
+    _nightly_report = Signal(str)      # cycle summary (from the cycle's own thread)
     _event_result = Signal(str)
     _reminder_result = Signal(str, str)  # (result, reminder_text)
     _hotkey_changed = Signal(bool)   # F9 pressed/released (from keyboard thread)
@@ -5026,10 +5025,10 @@ class AgentWindow(QMainWindow):
         self._weather_timer = None
         self._media_timer = None
         self._media_poller = None
-        self._lessons_timer = None
         self._gpu_unavailable = True
         self._command_done.connect(self._on_command_done)
         self._scheduled_triggered.connect(self._on_scheduled_trigger)
+        self._nightly_report.connect(self._show_nightly_report)
         self._event_result.connect(self._show_event_result)
         QApplication.instance().aboutToQuit.connect(self._on_about_to_quit)
         self._reminder_result.connect(self._reminder_done)
@@ -5250,36 +5249,81 @@ class AgentWindow(QMainWindow):
             self.set_status("Voice is not ready yet", busy=False)
 
     # ------------------------------------------------------------------
-    # Phase 6b — panel data wiring (SYSTEM / WEATHER / NOW PLAYING)
+    # Phase 12 — the nightly cycle: schedule ownership, catch-up, morning report
     # ------------------------------------------------------------------
-    def start_panel_timers(self):
-        self.start_lessons_timer()
+    def start_nightly_boot(self):
+        """Claim the cron row, then either catch up on tonight or report last night.
 
-    def start_lessons_timer(self):
-        """Run ExpeL at most once per 24h (timers must live on the GUI thread)."""
-        self._lessons_timer = QTimer(self)
-        self._lessons_timer.setInterval(LESSONS_INTERVAL_MS)
-        self._lessons_timer.timeout.connect(self._run_experiential_learning)
-        self._lessons_timer.start()
-        QTimer.singleShot(
-            LESSONS_STARTUP_DELAY_MS, self._run_experiential_learning)
-
-    def _run_experiential_learning(self):
-        """Distill traces on a worker thread; never blocks the UI."""
+        Distillation used to be a QTimer in this class, so it only ever happened while
+        the window was open. Ruled 2026-12-13: ``nightly.py`` is the single owner of the
+        24h cooldown and this seam only decides when to knock on its door.
+        """
         try:
-            import experiential_memory
-            if not experiential_memory.should_extract():
-                return
-        except Exception:
+            import nightly
+        except Exception as exc:
+            print(f"[nightly] module unavailable: {exc}")
             return
+        try:
+            values = nightly.read_values()
+            print(f"[nightly] schedule: {nightly.ensure_job(values)}")
+            due = nightly.due_catchup(values)
+        except Exception as exc:
+            print(f"[nightly] boot check failed: {exc}")
+            return
+        if due:
+            # The finished cycle posts its own line, so surfacing the stale report here
+            # first would read out the same morning twice.
+            self._start_nightly_cycle("catchup")
+        else:
+            self._surface_nightly_report()
 
-        def work():
-            try:
-                print(f"[lessons] {experiential_memory.extract_lessons()}")
-            except Exception as exc:
-                print(f"[lessons] failed: {exc}")
+    @staticmethod
+    def _is_nightly_sentinel(request_text) -> bool:
+        """Whether a cron payload is the nightly clock rather than a prompt to run.
 
-        threading.Thread(target=work, daemon=True).start()
+        An unreadable ``nightly`` module still answers True for the literal text: the
+        alternative is falling through and spending a whole metered turn on the word
+        "NIGHTLY", which is the exact failure this branch exists to prevent.
+        """
+        text = str(request_text or "").strip()
+        try:
+            import nightly
+            return text == nightly.SENTINEL
+        except Exception:
+            return text == "NIGHTLY CYCLE"
+
+    def _start_nightly_cycle(self, trigger):
+        """Hand the cycle its own thread; it must never run inside a paint or slot."""
+        try:
+            import nightly
+        except Exception as exc:
+            print(f"[nightly] module unavailable: {exc}")
+            return
+        try:
+            verdict = nightly.start_cycle(
+                trigger=trigger,
+                callback=lambda report: self._nightly_report.emit(
+                    nightly.report_line(report)))
+        except Exception as exc:
+            print(f"[nightly] {trigger} failed to start: {exc}")
+            return
+        print(f"[nightly] {trigger}: {verdict}")
+        if verdict != "started":
+            self._nightly_report.emit(f"{trigger} not run: {verdict}")
+
+    def _surface_nightly_report(self):
+        """Answer "what did you do last night?" from the chat history alone."""
+        try:
+            import nightly
+            line = nightly.morning_line()
+        except Exception as exc:
+            print(f"[nightly] report unreadable: {exc}")
+            return
+        if line:
+            self._show_nightly_report(line)
+
+    def _show_nightly_report(self, text):
+        self.chat.add_message(SystemMessage(f"[nightly] {text}"))
 
     def _refresh_media(self):
         # Skip polling (and its thread) while the panel is hidden or minimized.
@@ -6957,6 +7001,11 @@ class AgentWindow(QMainWindow):
         section(lay, "Proactive thoughts")
         checkbox(lay, "Spontaneous thoughts (2h)",
                  "SPONTANEOUS_THOUGHTS_ENABLED")
+        section(lay, "Nightly cycle")
+        checkbox(lay, "Sleep cycle (unattended)", "SLEEP_ENABLED")
+        field(lay, "Cron (m h dom mon dow)", "SLEEP_CRON")
+        checkbox(lay, "Distill lessons (24h)", "SLEEP_LESSONS")
+        checkbox(lay, "Catch up if the night was missed", "SLEEP_CATCHUP")
         section(lay, "Tool payload")
         field(lay, "Max tools per turn", "TOOL_BUDGET_MAX_TOOLS")
         field(lay, "Max payload characters", "TOOL_BUDGET_MAX_CHARS")
@@ -8441,12 +8490,12 @@ class AgentWindow(QMainWindow):
         self._start_event_bus()
         self._setup_global_hotkey()
 
-        # Phase 6b — start the panel polling timers (SYSTEM 2s, WEATHER 10min).
-        # Guarded so a panel-data hiccup can never stop the app from booting.
+        # Phase 12 — own the nightly schedule and the morning report. Guarded the same
+        # way: a cycle that cannot start must never stop the app from booting.
         try:
-            self.start_panel_timers()
+            self.start_nightly_boot()
         except Exception as e:
-            print(f"[panel] timers failed to start: {e}")
+            print(f"[nightly] boot wiring failed: {e}")
 
         # Phase 6c — ambient motion (status pulse, card entrance).
         try:
@@ -9156,6 +9205,11 @@ class AgentWindow(QMainWindow):
         if request_text.startswith("REMINDER:"):
             reminder_text = request_text[len("REMINDER:"):].strip()
             self._fire_reminder_direct(reminder_text)
+            return
+        if self._is_nightly_sentinel(request_text):
+            # The nightly row is a clock, not a prompt. It must never reach
+            # _start_agent_turn, which is the full tool surface the cycle is banned from.
+            self._start_nightly_cycle("cron")
             return
         # A scheduled task or watcher event runs a full agent turn. If one is
         # already running, queue it (the old GUI overlapped two racing turns

@@ -19,8 +19,9 @@ import os
 import re
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
-from typing import Any, List
+from typing import Any, Callable, List
 
 import config
 import memory
@@ -82,14 +83,26 @@ def _is_success(trace: Any) -> bool:
     return bool(str(trace.get("final_reply") or "").strip())
 
 
-def read_successful_traces(limit: int = MAX_TRACES) -> List[dict]:
-    """Newest successful traces, newest first. Bad files are skipped."""
+def read_successful_traces(limit: int = MAX_TRACES,
+                           max_age_seconds: int | None = None,
+                           now: float | None = None) -> List[dict]:
+    """Newest successful traces, newest first. Bad files are skipped.
+
+    ``max_age_seconds`` is the nightly catch-up window: RULING 2026-12-13 caps what a
+    borrowed brain may relearn after a week offline. Age comes from the trace's own
+    ``timestamp`` because ``label_trace`` rewrites the file when feedback arrives, which
+    would otherwise date a month-old trace as brand new.
+    """
     if limit <= 0:
         return []
     try:
         files = sorted(traces_dir().glob("*.json"), reverse=True)
     except OSError:
         return []
+
+    cutoff = None
+    if max_age_seconds is not None:
+        cutoff = (time.time() if now is None else now) - max_age_seconds
 
     out: List[dict] = []
     for path in files:
@@ -99,9 +112,22 @@ def read_successful_traces(limit: int = MAX_TRACES) -> List[dict]:
             trace = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
-        if _is_success(trace):
-            out.append(trace)
+        if not _is_success(trace):
+            continue
+        if cutoff is not None and _trace_time(trace, path) < cutoff:
+            continue
+        out.append(trace)
     return out
+
+
+def _trace_time(trace: dict, path: Path) -> float:
+    try:
+        return datetime.fromisoformat(str(trace.get("timestamp"))).timestamp()
+    except (TypeError, ValueError):
+        try:
+            return path.stat().st_mtime
+        except OSError:
+            return 0.0
 
 
 # ----------------------------------------------------------------------
@@ -299,16 +325,24 @@ def should_extract(max_age_seconds: int = LESSON_INTERVAL_SECONDS) -> bool:
 # ----------------------------------------------------------------------
 # Public API
 # ----------------------------------------------------------------------
-def extract_lessons() -> str:
-    """Learn 1-3 new rules from the newest successful traces."""
-    traces = read_successful_traces()
+def extract_lessons(call_llm: Callable[..., str] | None = None,
+                    traces: List[dict] | None = None) -> str:
+    """Learn 1-3 new rules from the newest successful traces.
+
+    Both arguments are the nightly cycle's seams: a cycle may only spend a metered
+    call, so it passes its counted proxy instead of reaching the provider directly, and
+    it passes a window-bounded trace list so a week offline cannot relearn a stale month.
+    Left alone, distillation behaves exactly as the old GUI timer did.
+    """
+    if traces is None:
+        traces = read_successful_traces()
     if not traces:
         return "No successful traces to learn from."
 
     try:
-        from agent import _call_llm
-        reply = _call_llm(
-            _build_prompt(traces), force_json=True, max_tokens=320)
+        if call_llm is None:
+            from agent import _call_llm as call_llm
+        reply = call_llm(_build_prompt(traces), force_json=True, max_tokens=320)
     except Exception as exc:
         return f"ERROR: lesson extraction failed: {exc}"
 

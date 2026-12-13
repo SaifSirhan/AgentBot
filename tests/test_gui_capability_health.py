@@ -374,7 +374,7 @@ class CapabilityHealthWindowTests(unittest.TestCase):
 
     def test_start_services_requests_initial_health(self):
         starters = (
-            "_start_event_bus", "_setup_global_hotkey", "start_panel_timers",
+            "_start_event_bus", "_setup_global_hotkey", "start_nightly_boot",
             "start_motion", "_start_tray", "_start_background_preload",
             "_start_telegram_doc_service", "_start_continuous_if_configured",
             "_start_spontaneous_thoughts",

@@ -89,12 +89,34 @@ def is_attached() -> bool:
         return _listener is not None
 
 
+def _nightly_refusal(plan) -> bool:
+    """True when a live nightly cycle must be refused instead of asked.
+
+    Every gated kind funnels through here, so one guard freezes all of them at once.
+    It returns before the listener is read on purpose: the listener is a modal dialog
+    on a machine that is very likely unattended at 03:30, where a stray click is not
+    consent, and waiting the full timeout would only stall the cycle.
+    """
+    try:
+        import nightly
+    except Exception:
+        return False
+    if not nightly.active():
+        return False
+    kind = plan.get("kind") if isinstance(plan, dict) else "action"
+    nightly.note_refusal("approval", str(kind or "action"))
+    return True
+
+
 def request_approval(plan, timeout=120) -> bool:
     """Ask the desktop for consent. Anything but an explicit truthy answer is no.
 
     No listener means no dialog was ever shown, so the answer is no; a listener
-    that raises (the window was torn down mid-call) is also a no.
+    that raises (the window was torn down mid-call) is also a no; a request made
+    while a nightly cycle is live is refused without asking.
     """
+    if _nightly_refusal(plan):
+        return False
     with _lock:
         listener = _listener
     if listener is None:

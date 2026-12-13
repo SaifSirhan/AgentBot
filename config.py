@@ -98,6 +98,24 @@ DEFAULTS = {
 "ANIMATIONS_ENABLED": True,
 # GUI theme file under themes/ (holographic_dark | brutalist | crt_green).
 "GUI_THEME": "holographic_dark",
+    # Phase 12 — the nightly cycle. Off by default like every ambient sense: nothing
+    # runs unattended until the user turns it on (roadmap §0 rule 9). Ceilings are
+    # counted in code from what the legs actually did, never estimated in a prompt,
+    # and SLEEP_MAX_SECONDS bounds the cycle so a hung leg cannot hold the slot.
+    "SLEEP_ENABLED": False,
+    "SLEEP_CRON": "30 3 * * *",
+    "SLEEP_CATCHUP": True,
+    "SLEEP_LESSONS": True,
+    # The curriculum leg stays off: its sandbox writes to C:\Temp\AgentSandbox, which
+    # is outside the cycle's write jail, so enabling it only logs a refusal for now.
+    "SLEEP_CURRICULUM": False,
+    "SLEEP_MAX_LLM_CALLS": "2",
+    "SLEEP_MAX_TOKENS": "4000",
+    "SLEEP_MAX_SECONDS": "600",
+    "SLEEP_MAX_ARTIFACTS": "4",
+    # Not a knob. Any other value is written back to "deny" and the attempt is named in
+    # the morning report: a permission given in words is not revoked by a typo in JSON.
+    "SLEEP_OUTBOUND": "deny",
 }
 
 
