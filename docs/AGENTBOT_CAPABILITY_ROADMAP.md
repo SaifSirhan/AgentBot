@@ -2,6 +2,7 @@
 
 **Status:** **Phases 0-6 are complete and on `main`.** Ruled 2026-12-13: the roadmap **pauses here**, and **Phases 7-9 remain unauthorized** — no sub-agents, no self-extension, no ambient recall, and none of them scheduled without explicit review (§9.2-§9.4).
 **Written:** 2026-12-01. **Baseline commit:** `8267599` (`feat(tasks): add focus and activate chat tools`).
+**Superseded for anything past Phase 6 by** `docs/KESTREL_AUTONOMY_ROADMAP.md` (Phases 10-18) — read that one for autonomy, senses and self-improvement; this document stays the record of how the tool surface got to its current shape.
 **Audience:** an implementing agent. Everything below marked **verified** was read from this repo at the commit above. Items marked **inferred** or **unknown** need re-checking before you rely on them.
 
 ### Status board (2026-12-13)
