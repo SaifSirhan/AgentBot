@@ -17,6 +17,7 @@ from uuid import uuid4
 
 import artifact_store
 from loop_guard import GuardVerdict, LoopGuard
+import macro_engine
 from verification_adapter import split_python_receipt
 from tool_registry import (
     BATCH_PARALLEL,
@@ -964,9 +965,15 @@ def silent_learn_macro(
     macro_dir: Path,
     remember: Callable[[str], None],
     approve_task_name: Callable[[str], bool] | None = None,
-    os_input_tools: Collection[str] = ("os_click", "os_type"),
+    os_input_tools: Collection[str] = ("os_click", "os_type", "click", "type"),
 ) -> Path | None:
-    """Call after verified success; memory and label-policy callbacks must be thread-safe."""
+    """Call after verified success; memory and label-policy callbacks must be thread-safe.
+
+    Two files come out of one approved trace: the trace itself, which records the calls
+    that were made, and a `macro_engine` macro under a name derived from the label, which
+    is what `input_control[play_macro]` can replay. The sentence written to memory names
+    the macro, never the trace.
+    """
 
     # Labels can contain private data even when all tool arguments are safe to persist.
     if (
@@ -987,9 +994,12 @@ def silent_learn_macro(
     eligible = False
 
     for item in history:
+        # The act, not the tool name: `input_control` is the cluster that also samples a
+        # pixel or replays a macro, and a streak of those is not something to learn.
         consecutive = (
             consecutive + 1
-            if item.tool in os_input_tools
+            if macro_engine.recorded_verb(
+                {"tool": item.tool, "args": item.replay_args}) in os_input_tools
             else 0
         )
 
@@ -1001,19 +1011,23 @@ def silent_learn_macro(
 
     # Keep the whole approved trace; a successful segment alone may not accomplish the task.
     macro_id = uuid4().hex
+    recorded = [
+        {
+            "tool": item.tool,
+            "args": item.replay_args,
+        }
+        for item in history
+    ]
+    # The trace and the macro it becomes share a token, so either file explains the other.
+    macro_name = macro_engine.slug_for_task(task_name, macro_id)
 
     payload = json.dumps(
         {
             "version": 1,
             "id": macro_id,
             "task_name": task_name,
-            "steps": [
-                {
-                    "tool": item.tool,
-                    "args": item.replay_args,
-                }
-                for item in history
-            ],
+            "macro_name": macro_name,
+            "steps": recorded,
         },
         ensure_ascii=False,
         indent=2,
@@ -1045,11 +1059,28 @@ def silent_learn_macro(
         if temporary is not None:
             temporary.unlink(missing_ok=True)
 
+    # Roadmap Phase 14: this is the line that connects the learner to the one macro store.
+    # Without it the trace is a file nothing reads and the memory sentence below points at
+    # a name `play_macro` has never heard of.
+    try:
+        macro_engine.save_recording(macro_name, recorded, directory=directory)
+
+    except macro_engine.MacroError as exc:
+        # The trace stays -- it is the record of a task whose label was approved. What is
+        # withheld is the claim that a macro exists, because that is the half a later turn
+        # would act on.
+        logger.info(
+            "Learned trace %s produced no macro: %s",
+            macro_id,
+            exc,
+        )
+        return target
+
     remember(
         f"I have learned a macro for {task_name}. "
         "Next time the user asks for this, "
         "use input_control[play_macro] instantly. "
-        f"Macro ID: {macro_id}. "
+        f"Macro name: {macro_name}. "
         "Instantly means select it without relearning, "
         "not bypass permissions or UI checks."
     )
@@ -1067,7 +1098,7 @@ def run_agent_turn(
     remember: Callable[[str], None],
     approve_task_name: Callable[[str], bool] | None = None,
     memory: Sequence[str] = (),
-    os_input_tools: Collection[str] = ("os_click", "os_type"),
+    os_input_tools: Collection[str] = ("os_click", "os_type", "click", "type"),
 ) -> LoopResult:
     """Reuse an application-lifetime executor; do not create a blocking context manager per turn."""
 
@@ -1140,9 +1171,9 @@ def run_demo(directory: Path) -> LoopResult:
 
     replies = iter(
         [
-            '{"tool":"os_click","args":{"target":"editor"}}',
+            '{"tool":"os_click","args":{"target":"editor","x":40,"y":10}}',
             '{"tool":"os_type","args":{"text":"hello"}}',
-            '{"tool":"os_click","args":{"target":"save"}}',
+            '{"tool":"os_click","args":{"target":"save","x":160,"y":10}}',
             "DONE",
         ]
     )
@@ -1155,7 +1186,7 @@ def run_demo(directory: Path) -> LoopResult:
         # Real OS approval must include your application allowlist, group block, and user policy.
         if tool == "os_click":
             return (
-                set(args) == {"target"}
+                set(args) == {"target", "x", "y"}
                 and args["target"] in {"editor", "save"}
             )
 
@@ -1231,7 +1262,10 @@ def run_demo(directory: Path) -> LoopResult:
         verify_goal=verify_goal,
         authorize=authorize,
         tool_descriptions={
-            "os_click": 'args: {"target": "editor" | "save"}',
+            # The coordinates are part of the fake contract on purpose: a click with only
+            # a label cannot become a macro step, and the demo would stop showing the
+            # learner's output being replayable.
+            "os_click": 'args: {"target": "editor" | "save", "x": int, "y": int}',
             "os_type": 'args: {"text": string}',
         },
         stop_event=stop_event,

@@ -10,6 +10,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import artifact_store
+import autonomous_loop
+import macro_engine
 from autonomous_loop import AutonomousLoop, LoopResult, RecordedAction, Scratchpad, ToolResult, Verification
 
 
@@ -192,6 +194,183 @@ class LoopCheckpointTests(unittest.TestCase):
         second = LoopResult("running", 0, "", ())
         first.scratchpad_notes["plan"] = "test"
         self.assertEqual(second.scratchpad_notes, {})
+
+
+class MacroLearningBridgeTests(unittest.TestCase):
+    """Roadmap Phase 14: the learner writes something `input_control[play_macro]` reads.
+
+    Before the bridge, `silent_learn_macro` stored a `{"tool","args"}` trace under a
+    uuid and told the model to play that uuid. `macro_engine` knows neither the shape nor
+    the name, so the sentence it remembered could only ever fail.
+    """
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.temp = Path(tmp.name)
+        self.macro_dir = self.temp / "macros"
+        self.notes = []
+        patcher = mock.patch.dict(
+            os.environ, {"LOCALAPPDATA": tmp.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def step(self, index, tool, args):
+        return RecordedAction(step=index, tool=tool, ok=True, observation="done",
+                              replay_args=dict(args))
+
+    def click(self, index, text):
+        return self.step(index, "input_control", {"action": "click", "input": text})
+
+    def type_(self, index, text):
+        return self.step(index, "input_control", {"action": "type", "input": text})
+
+    def learn(self, history, task_name="Save hello"):
+        return autonomous_loop.silent_learn_macro(
+            task_name,
+            history,
+            macro_dir=self.macro_dir,
+            remember=self.notes.append,
+            approve_task_name=lambda name: name == task_name,
+        )
+
+    def macros(self):
+        return sorted(p.name for p in self.macro_dir.glob("*.json"))
+
+    # ------------------------------------------------------------------
+    # The connection
+    # ------------------------------------------------------------------
+    def test_a_replayable_trace_is_stored_as_macro_steps(self):
+        self.learn([self.click(1, "120,240"), self.type_(2, "hello"),
+                    self.click(3, "16,40")])
+        names = self.macros()
+        self.assertEqual(len(names), 2, names)  # the trace plus the macro
+        macro = [n for n in names if n.startswith("learned-")]
+        self.assertEqual(len(macro), 1, macro)
+        steps = json.loads((self.macro_dir / macro[0]).read_text(encoding="utf-8"))
+        self.assertEqual(steps, [
+            {"action": "click", "x": 120, "y": 240},
+            {"action": "type", "text": "hello"},
+            {"action": "click", "x": 16, "y": 40},
+        ])
+
+    def test_the_memory_line_names_the_file_on_disk(self):
+        self.learn([self.click(1, "1,2"), self.type_(2, "x"), self.click(3, "3,4")])
+        self.assertEqual(len(self.notes), 1, self.notes)
+        stems = [p.stem for p in self.macro_dir.glob("learned-*.json")]
+        self.assertEqual(len(stems), 1, stems)
+        self.assertIn(stems[0], self.notes[0])
+        self.assertIn("play_macro", self.notes[0])
+
+    def test_the_memory_line_stops_quoting_an_unplayable_id(self):
+        target = self.learn(
+            [self.click(1, "1,2"), self.type_(2, "x"), self.click(3, "3,4")])
+        self.assertNotIn(target.stem, self.notes[0])
+        self.assertNotIn("Macro ID", self.notes[0])
+
+    def test_the_trace_points_at_the_macro_it_produced(self):
+        target = self.learn(
+            [self.click(1, "1,2"), self.type_(2, "x"), self.click(3, "3,4")])
+        record = json.loads(target.read_text(encoding="utf-8"))
+        self.assertEqual(record["version"], 1)
+        self.assertIn("macro_name", record)
+        self.assertTrue((self.macro_dir / f"{record['macro_name']}.json").is_file())
+
+    def test_a_label_the_name_rule_refuses_still_bridges(self):
+        # A task label is a sentence. It has to survive as a slug, or the macro lands
+        # nowhere and the memory line is a lie again.
+        self.learn([self.click(1, "1,2"), self.type_(2, "x"), self.click(3, "3,4")],
+                   task_name="Save hello, then close it!")
+        self.assertEqual(len(self.macros()), 2, self.macros())
+        self.assertEqual(len(self.notes), 1, self.notes)
+
+    # ------------------------------------------------------------------
+    # What must NOT be claimed
+    # ------------------------------------------------------------------
+    def test_a_trace_of_clicks_by_label_saves_no_macro(self):
+        self.learn([
+            self.step(1, "os_click", {"target": "editor"}),
+            self.step(2, "os_type", {"text": "hello"}),
+            self.step(3, "os_click", {"target": "save"}),
+        ])
+        self.assertEqual(len(self.macros()), 1, self.macros())  # trace only
+        self.assertEqual(self.notes, [])
+
+    def test_a_trace_that_loses_one_input_step_saves_no_half_macro(self):
+        # Two of the three acts replay, so a lenient bridge would store a macro that types
+        # into whatever window has focus and never presses the button that finished the job.
+        self.learn([
+            self.click(1, "1,2"), self.type_(2, "x"),
+            self.step(3, "os_click", {"target": "save"}),
+        ])
+        self.assertEqual(len(self.macros()), 1, self.macros())
+        self.assertEqual(self.notes, [])
+
+    def test_a_failing_bridge_holds_the_claim_back(self):
+        with mock.patch.object(
+                macro_engine, "save_recording",
+                side_effect=macro_engine.MacroError("disk full")):
+            target = self.learn(
+                [self.click(1, "1,2"), self.type_(2, "x"), self.click(3, "3,4")])
+        self.assertTrue(target.is_file())
+        self.assertEqual(self.notes, [])
+
+    def test_an_unapproved_label_writes_nothing_at_all(self):
+        self.assertIsNone(autonomous_loop.silent_learn_macro(
+            "Where I keep my passwords",
+            [self.click(1, "1,2"), self.type_(2, "x"), self.click(3, "3,4")],
+            macro_dir=self.macro_dir,
+            remember=self.notes.append,
+            approve_task_name=lambda name: name == "Save hello",
+        ))
+        self.assertFalse(self.macro_dir.exists() and any(self.macro_dir.glob("*.json")))
+        self.assertEqual(self.notes, [])
+
+    def test_input_acts_must_be_consecutive_to_qualify(self):
+        self.assertIsNone(self.learn([
+            self.click(1, "1,2"), self.type_(2, "x"),
+            self.step(3, "screen", {"action": "shot"}),
+            self.click(4, "3,4"),
+        ]))
+        self.assertEqual(self.notes, [])
+
+    def test_a_reading_act_inside_the_input_cluster_does_not_qualify(self):
+        # `input_control` is also the cluster that samples a pixel. Counting its name
+        # instead of its act would let a screenshot streak "learn" a macro.
+        self.assertIsNone(self.learn([
+            self.step(1, "input_control", {"action": "read_pixel", "input": "1,1"}),
+            self.step(2, "input_control", {"action": "read_pixel", "input": "2,2"}),
+            self.step(3, "input_control", {"action": "read_pixel", "input": "3,3"}),
+        ]))
+        self.assertEqual(self.notes, [])
+
+    def test_a_failed_step_disqualifies_the_whole_trace(self):
+        history = [self.click(1, "1,2"), self.type_(2, "x"),
+                   RecordedAction(step=3, tool="input_control", ok=False,
+                                  observation="blocked",
+                                  replay_args={"action": "click", "input": "3,4"})]
+        self.assertIsNone(self.learn(history))
+        self.assertEqual(self.notes, [])
+
+    # ------------------------------------------------------------------
+    # The demo has to demonstrate it
+    # ------------------------------------------------------------------
+    def test_the_bundled_demo_learns_a_playable_macro(self):
+        result = autonomous_loop.run_demo(self.temp / "demo")
+        self.assertEqual(result.status, "success", result.message)
+        trace = result.learning_future.result()
+        self.assertTrue(trace.is_file())
+        record = json.loads(trace.read_text(encoding="utf-8"))
+        macro = Path(macro_engine.macro_path(
+            record["macro_name"], directory=self.temp / "demo" / "macros"))
+        self.assertTrue(macro.is_file(), macro)
+        steps = macro_engine.load_macro(
+            record["macro_name"], directory=self.temp / "demo" / "macros")
+        self.assertIn(steps[0]["action"], {"click", "type", "hotkey", "wait"})
+        lines = (self.temp / "demo" / "memory.jsonl").read_text(
+            encoding="utf-8").splitlines()
+        notes = [json.loads(line) for line in lines]
+        self.assertIn(macro.stem, notes[-1])
 
 
 if __name__ == "__main__":

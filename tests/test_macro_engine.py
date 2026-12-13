@@ -522,5 +522,212 @@ class MacroToolTests(unittest.TestCase):
             f"prompt is {len(prompt)} chars (~{len(prompt) / 4:.0f} tokens)")
 
 
+class RecordingBridgeTests(unittest.TestCase):
+    """Roadmap Phase 14: a learned trace has to become steps `run_macro` can play.
+
+    The learner stores the calls an approved turn made (`{"tool", "args"}`); the replay
+    engine stores input events (`click`/`type`/`hotkey`/`wait`). Nothing translated one
+    into the other before this class existed, so the recording was written and never run.
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        patcher = mock.patch.object(
+            macro_engine.config, "memory_path",
+            side_effect=lambda *parts: os.path.join(self.tmp.name, *parts))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.trace = [
+            {"tool": "input_control",
+             "args": {"action": "click", "input": "120,240"}},
+            {"tool": "input_control",
+             "args": {"action": "type", "input": "hello"}},
+        ]
+
+    def _click(self, args, tool="input_control", action=None):
+        payload = dict(args)
+        if action is not None:
+            payload["action"] = action
+        return {"tool": tool, "args": payload}
+
+    # ------------------------------------------------------------------
+    # One step across
+    # ------------------------------------------------------------------
+    def test_a_recorded_cluster_click_becomes_a_coordinate_step(self):
+        self.assertEqual(
+            macro_engine.step_from_recorded(
+                self._click({"input": "120,240"}, action="click")),
+            {"action": "click", "x": 120, "y": 240})
+
+    def test_a_recorded_cluster_type_becomes_a_text_step(self):
+        self.assertEqual(
+            macro_engine.step_from_recorded(
+                self._click({"input": "hello"}, action="type")),
+            {"action": "type", "text": "hello"})
+
+    def test_the_flat_names_map_too(self):
+        self.assertEqual(
+            macro_engine.step_from_recorded(
+                {"tool": "os_click", "args": {"x": 1, "y": 2}}),
+            {"action": "click", "x": 1, "y": 2})
+        self.assertEqual(
+            macro_engine.step_from_recorded(
+                {"tool": "os_type", "args": {"text": "hi"}}),
+            {"action": "type", "text": "hi"})
+
+    def test_a_window_title_after_the_coordinates_does_not_hide_them(self):
+        self.assertEqual(
+            macro_engine.step_from_recorded(
+                self._click({"input": "10,20 | Notepad"}, action="click")),
+            {"action": "click", "x": 10, "y": 20})
+
+    def test_the_act_decides_not_the_dispatcher_name(self):
+        # `input_control` is also the name of the cluster that reads pixels and moves
+        # windows. Treating every call to it as a click would replay a read as a poke.
+        self.assertIsNone(macro_engine.step_from_recorded(
+            self._click({"input": "5,5"}, action="read_pixel")))
+        self.assertIsNone(macro_engine.step_from_recorded(
+            self._click({"input": "Notepad"}, action="focus")))
+
+    def test_a_step_with_nothing_to_replay_is_dropped(self):
+        for step in (
+                {"tool": "os_click", "args": {"target": "editor"}},
+                self._click({"input": "not a pair"}, action="click"),
+                self._click({"input": "   "}, action="type"),
+                self._click({"x": -1, "y": 4}, action="click"),
+                {"tool": "files", "args": {"action": "read", "input": "a.txt"}},
+                {"tool": "os_click"},
+                {"tool": "os_click", "args": "not a mapping"},
+                "not even a step",
+                None,
+        ):
+            with self.subTest(step=step):
+                self.assertIsNone(macro_engine.step_from_recorded(step))
+
+    def test_a_type_longer_than_the_replay_cap_is_dropped(self):
+        self.assertIsNone(macro_engine.step_from_recorded(
+            self._click({"input": "x" * (macro_engine.MAX_TYPE_CHARS + 1)},
+                        action="type")))
+
+    def test_the_verb_of_a_step_is_the_act(self):
+        self.assertEqual(
+            macro_engine.recorded_verb(
+                self._click({"input": "1,2"}, action="CLICK")), "click")
+        self.assertEqual(
+            macro_engine.recorded_verb({"tool": "os_type", "args": {}}), "os_type")
+        self.assertEqual(macro_engine.recorded_verb({"tool": None}), "")
+
+    # ------------------------------------------------------------------
+    # A whole trace across
+    # ------------------------------------------------------------------
+    def test_steps_from_recording_keeps_the_order_and_counts_the_rest(self):
+        steps, skipped, incomplete = macro_engine.steps_from_recording(
+            self.trace + [{"tool": "screen", "args": {"action": "shot"}}])
+        self.assertEqual(steps, [{"action": "click", "x": 120, "y": 240},
+                                 {"action": "type", "text": "hello"}])
+        self.assertEqual((skipped, incomplete), (1, 0))
+
+    def test_the_recorded_payload_shape_is_accepted_directly(self):
+        steps, skipped, incomplete = macro_engine.steps_from_recording(
+            {"version": 1, "id": "x", "task_name": "t", "steps": self.trace})
+        self.assertEqual(len(steps), 2)
+        self.assertEqual((skipped, incomplete), (0, 0))
+
+    def test_a_read_is_skipped_but_a_broken_click_is_not(self):
+        # Both map to None. Only one of them was supposed to touch the desktop, and a
+        # macro that quietly drops it types the rest into the wrong window.
+        self.assertFalse(macro_engine.is_input_step(
+            {"tool": "screen", "args": {"action": "shot"}}))
+        self.assertTrue(macro_engine.is_input_step(
+            self._click({"target": "save"}, action="click")))
+        steps, skipped, incomplete = macro_engine.steps_from_recording(
+            [{"tool": "os_click", "args": {"target": "editor"}}])
+        self.assertEqual((steps, skipped, incomplete), ([], 0, 1))
+
+    def test_an_input_step_without_a_payload_refuses_the_whole_macro(self):
+        for broken in (
+                {"tool": "os_click", "args": {"target": "editor"}},
+                self._click({"input": "   "}, action="type"),
+                self._click({"x": -1, "y": 4}, action="click"),
+        ):
+            with self.subTest(broken=broken):
+                with self.assertRaises(macro_engine.MacroError) as caught:
+                    macro_engine.save_recording(
+                        "learned-partial-12345678",
+                        self.trace + [broken],
+                        directory=Path(self.tmp.name) / "sandbox")
+                self.assertIn("no coordinates or text", str(caught.exception))
+        self.assertFalse((Path(self.tmp.name) / "sandbox").exists())
+
+    def test_save_recording_writes_a_macro_that_loads(self):
+        store = Path(self.tmp.name) / "sandbox"
+        macro_engine.save_recording("learned-save-hello-abcd1234",
+                                    self.trace, directory=store)
+        self.assertEqual(
+            macro_engine.load_macro("learned-save-hello-abcd1234",
+                                    directory=store),
+            [{"action": "click", "x": 120, "y": 240},
+             {"action": "type", "text": "hello"}])
+
+    def test_save_recording_defaults_to_the_memory_store(self):
+        macro_engine.save_recording("learned-default-dir-12345678", self.trace)
+        self.assertEqual(macro_engine.load_macro("learned-default-dir-12345678"),
+                         [{"action": "click", "x": 120, "y": 240},
+                          {"action": "type", "text": "hello"}])
+
+    def test_save_recording_refuses_a_trace_with_nothing_replayable(self):
+        with self.assertRaises(macro_engine.MacroError) as caught:
+            macro_engine.save_recording(
+                "learned-nothing-12345678",
+                [{"tool": "desktop", "args": {"action": "focus", "input": "Notepad"}},
+                 {"tool": "screen", "args": {"action": "shot"}}],
+                directory=Path(self.tmp.name) / "sandbox")
+        self.assertIn("no replayable steps", str(caught.exception))
+        self.assertFalse((Path(self.tmp.name) / "sandbox").exists())
+
+    def test_an_injected_directory_keeps_the_macro_out_of_the_store(self):
+        # The learner is handed a macro directory and must honour it, in both directions:
+        # the file lands there, and the real store stays empty until a macro is saved to it.
+        store = Path(self.tmp.name) / "sandbox"
+        macro_engine.save_recording("learned-place-12345678", self.trace,
+                                    directory=store)
+        self.assertTrue((store / "learned-place-12345678.json").is_file())
+        self.assertEqual(macro_engine.list_macros(), [])
+
+    def test_a_learned_macro_plays_in_recorded_order(self):
+        fake_os = FakeOS()
+        store = Path(self.tmp.name) / "sandbox"
+        macro_engine.save_recording("learned-play-me-00000000",
+                                    self.trace, directory=store)
+        with mock.patch.dict(sys.modules, {"os_control": fake_os}):
+            out = macro_engine.run_macro("learned-play-me-00000000",
+                                         directory=store)
+        self.assertEqual(fake_os.calls, [("click", "120,240"), ("type", "hello")])
+        self.assertTrue(out.startswith("Played macro"), out)
+
+    # ------------------------------------------------------------------
+    # Naming
+    # ------------------------------------------------------------------
+    def test_a_task_label_becomes_a_legal_macro_name(self):
+        slug = macro_engine.slug_for_task("Save hello!", "abcdef1234567890")
+        self.assertEqual(slug, "learned-save-hello-abcdef12")
+        self.assertTrue(macro_engine.MACRO_NAME_RE.fullmatch(slug), slug)
+
+    def test_a_long_label_keeps_room_for_the_token(self):
+        slug = macro_engine.slug_for_task("note " * 60, "1234abcd5678ef90")
+        self.assertTrue(macro_engine.MACRO_NAME_RE.fullmatch(slug), slug)
+        self.assertLessEqual(len(slug), 64)
+        self.assertTrue(slug.endswith("-1234abcd"), slug)
+
+    def test_an_empty_label_still_names_a_macro(self):
+        slug = macro_engine.slug_for_task("  /  ", "1234abcd")
+        self.assertTrue(macro_engine.MACRO_NAME_RE.fullmatch(slug), slug)
+
+    def test_two_labels_that_clean_alike_stay_apart(self):
+        self.assertNotEqual(macro_engine.slug_for_task("Save hello", "aaaaaaaa"),
+                            macro_engine.slug_for_task("save  HELLO", "bbbbbbbb"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

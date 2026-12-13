@@ -47,8 +47,16 @@ def normalise_name(name: str) -> str:
     return slug
 
 
-def macro_path(name: str) -> Path:
-    return macros_dir() / f"{normalise_name(name)}.json"
+def macro_path(name: str, directory=None) -> Path:
+    """Where one macro lives.
+
+    `directory` overrides the memory store for a caller that was handed its own macro
+    directory — the learner is given one, and a macro written anywhere else is a file
+    nothing will ever read back.
+    """
+    if directory is None:
+        return macros_dir() / f"{normalise_name(name)}.json"
+    return Path(directory) / f"{normalise_name(name)}.json"
 
 
 def _validate_steps(steps: Any) -> List[dict]:
@@ -110,7 +118,7 @@ def _validate_steps(steps: Any) -> List[dict]:
     return clean
 
 
-def save_macro(name: str, steps: Any) -> str:
+def save_macro(name: str, steps: Any, directory=None) -> str:
     """Validate and write one macro. `steps` may be a list or JSON text."""
     if isinstance(steps, str):
         try:
@@ -119,7 +127,8 @@ def save_macro(name: str, steps: Any) -> str:
             raise MacroError(f"steps are not valid JSON: {exc}") from exc
     clean = _validate_steps(steps)
 
-    path = macro_path(name)
+    path = macro_path(name, directory)
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     try:
         tmp.write_text(json.dumps(clean, indent=2), encoding="utf-8")
@@ -132,8 +141,8 @@ def save_macro(name: str, steps: Any) -> str:
             f"({len(clean)} steps{detail}).")
 
 
-def load_macro(name: str) -> List[dict]:
-    path = macro_path(name)
+def load_macro(name: str, directory=None) -> List[dict]:
+    path = macro_path(name, directory)
     if not path.is_file():
         raise MacroError(f"macro not found: {normalise_name(name)}")
     try:
@@ -148,6 +157,147 @@ def list_macros() -> List[str]:
         return sorted(p.stem for p in macros_dir().glob("*.json") if p.is_file())
     except OSError:
         return []
+
+
+# ---------------------------------------------------------------------------
+# The bridge from a recorded turn to a replayable macro (roadmap Phase 14).
+#
+# A trace stores the calls an approved turn made: {"tool": ..., "args": {...}}. A macro
+# stores input events: click/type/hotkey/wait. Nothing connected the two, so the learner
+# wrote files no reader could play and named a uuid the store had never heard of. Only two
+# of the recorded verbs survive that trip intact — a click that carries coordinates and a
+# type that carries text. Anything else is dropped rather than guessed, because an
+# invented coordinate clicks something real on the user's desktop.
+# ---------------------------------------------------------------------------
+
+RECORDED_CLICKS = frozenset({"click", "os_click", "click_coordinates"})
+RECORDED_TYPES = frozenset({"type", "os_type", "type_text"})
+RECORDED_INPUT_VERBS = RECORDED_CLICKS | RECORDED_TYPES
+LEARNED_PREFIX = "learned-"
+
+
+def slug_for_task(task_name: str, token: str) -> str:
+    """A legal macro name for a learned task, e.g. `learned-save-hello-a1b2c3d4`.
+
+    `normalise_name` refuses punctuation on purpose: a macro you name by hand should be
+    chosen carefully. A learned name comes from a sentence, so it is rewritten here
+    instead of rejected. The trailing token keeps two tasks whose labels clean alike apart
+    without spending the 64-character budget on a whole uuid.
+    """
+    words = re.sub(r"[^a-z0-9]+", "-",
+                   str(task_name or "").strip().lower()).strip("-")
+    base = f"{LEARNED_PREFIX}{words}"[:55].rstrip("-") or LEARNED_PREFIX.rstrip("-")
+    return f"{base}-{str(token)[:8]}"
+
+
+def recorded_verb(step: Any) -> str:
+    """The act a recorded call performed.
+
+    A cluster call keeps its act inside the payload — `tool` only picks the dispatcher —
+    so reading `action` first is what lets a real `input_control` recording map at all.
+    """
+    if not isinstance(step, dict):
+        return ""
+    args = step.get("args")
+    if isinstance(args, dict):
+        inner = str(args.get("action") or "").strip().lower()
+        if inner:
+            return inner
+    return str(step.get("tool") or "").strip().lower()
+
+
+def _coords(args: dict):
+    """(x, y) from a `{"x":..,"y":..}` payload or a `"120,240"`-style input, else None."""
+    x, y = args.get("x"), args.get("y")
+    if x is not None and y is not None:
+        try:
+            return int(str(x).strip()), int(str(y).strip())
+        except (TypeError, ValueError):
+            return None
+    head = str(args.get("input") or args.get("text") or "").split("|", 1)[0]
+    parts = [bit.strip() for bit in head.split(",")]
+    if len(parts) != 2:
+        return None
+    try:
+        return int(parts[0]), int(parts[1])
+    except ValueError:
+        return None
+
+
+def step_from_recorded(step: Any) -> dict | None:
+    """One recorded tool call as a macro step, or None when it cannot be replayed."""
+    if not isinstance(step, dict):
+        return None
+    args = step.get("args")
+    if not isinstance(args, dict):
+        return None
+    verb = recorded_verb(step)
+    if verb in RECORDED_CLICKS:
+        coords = _coords(args)
+        if coords is None or coords[0] < 0 or coords[1] < 0:
+            return None
+        return {"action": "click", "x": coords[0], "y": coords[1]}
+    if verb in RECORDED_TYPES:
+        text = args.get("text") or args.get("input")
+        if not isinstance(text, str) or not text.strip():
+            return None
+        if len(text) > MAX_TYPE_CHARS:
+            return None
+        return {"action": "type", "text": text}
+    return None
+
+
+def is_input_step(step: Any) -> bool:
+    """Whether a recorded call was meant to be an input event.
+
+    Distinguishes a step that is not macro material (a screenshot, a window focus) from a
+    step that claims to be a click or a type and has lost the half that makes it one.
+    """
+    return recorded_verb(step) in RECORDED_INPUT_VERBS
+
+
+def steps_from_recording(recorded: Any) -> tuple[List[dict], int, int]:
+    """(macro steps, steps skipped, input steps that cannot be replayed).
+
+    Accepts a sequence of `{"tool", "args"}` steps or a v1 record holding one.
+    """
+    if isinstance(recorded, dict):
+        recorded = recorded.get("steps")
+    steps: List[dict] = []
+    skipped = 0
+    incomplete = 0
+    for item in recorded or ():
+        step = step_from_recorded(item)
+        if step is not None:
+            steps.append(step)
+        elif is_input_step(item):
+            incomplete += 1
+        else:
+            skipped += 1
+    return steps, skipped, incomplete
+
+
+def save_recording(name: str, recorded: Any, directory=None) -> str:
+    """Store an approved trace as the macro that replays its input events.
+
+    Reads and window titles are skipped: they were never input events. A click that
+    carries no coordinates, or a type with no text, aborts the whole macro instead. The
+    alternative is a file that plays the keystrokes of a task into whatever window happens
+    to have focus, which is exactly what the recording was supposed to make unnecessary.
+    """
+    steps, skipped, incomplete = steps_from_recording(recorded)
+    if incomplete:
+        raise MacroError(
+            f"recording has {incomplete} input step(s) with no coordinates or text; "
+            "saving it would replay a half task")
+    if not steps:
+        raise MacroError(
+            "recording has no replayable steps: nothing it did was a click with "
+            "coordinates or a type with text")
+    message = save_macro(name, steps, directory=directory)
+    if skipped:
+        message += f" Skipped {skipped} step(s) with no replayable form."
+    return message
 
 
 def required_variables(steps: List[dict]) -> List[str]:
@@ -195,14 +345,14 @@ def _sleep_interruptible(seconds: float, os_control) -> bool:
         time.sleep(min(0.2, remaining))
 
 
-def run_macro(name: str, variables: Any = None) -> str:
+def run_macro(name: str, variables: Any = None, directory=None) -> str:
     """Execute a saved macro, filling {{VAR}} placeholders in typed text.
 
     Missing variables abort before any click or keystroke, so a half-filled
     macro can never run. Clicks go through click_coordinates, which performs
     exactly one pyautogui click and a 0.5s post-click settle.
     """
-    steps = load_macro(name)
+    steps = load_macro(name, directory)
     try:
         variables = _normalise_variables(variables)
     except MacroError as exc:
