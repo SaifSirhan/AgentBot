@@ -4,7 +4,15 @@ WhatsApp Web sender via Selenium.
 First use: script opens web.whatsapp.com and you scan the QR code with
 your phone. The session is saved in the Chrome profile - you only scan once.
 
-After that, the agent can send messages to any of your contacts by name.
+After that, a caller can send messages to any of your contacts by name -- but
+only through a human yes. Roadmap Phase 10 put this module behind the same
+approval relay Gmail and Calendar use: `send_message` previews unless the caller
+passes `execute=True`, and even then nothing reaches the browser until
+`kali_bus` reports an explicit approval. No window listening means no send.
+
+Note that no tool row reaches this module from the model today (nothing outside
+this file imports it). The gate is at the boundary rather than in a dispatcher so
+that whenever a row is added, the ask comes with it instead of being remembered.
 
 Requires: selenium, webdriver-manager, and the SAME Chrome profile used
 by agent.py's other Selenium tools (AgentBrowserProfile).
@@ -14,8 +22,18 @@ import time
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
 
+import kali_bus
+
 WA_URL = "https://web.whatsapp.com/"
 LOGIN_TIMEOUT = 60   # how long to wait for QR scan on first run
+
+
+def _preview(contact, message):
+    """What a send would put in front of this person, without touching the browser."""
+    return ("Not sent -- this is what would go out on WhatsApp:\n"
+            f"  to: {contact}\n  text: {message}\n"
+            "To actually send it, call send_message(contact, message, "
+            "execute=True); the user will be asked to approve.")
 
 
 def _get_browser():
@@ -99,14 +117,27 @@ def _find_message_box(driver):
     return None
 
 
-def send_message(contact, message):
+def send_message(contact, message, execute=False):
     """
     Send a WhatsApp message to a contact by name.
     contact: name as it appears in your WhatsApp chats (partial is fine)
     message: text to send
+    execute: False returns the preview; True asks the desktop, and only a yes opens
+        the chat. A headless run has nothing listening and is refused, so no caller --
+        a model-written argument included -- can approve a send from inside a turn.
+
+    A yes is spent on the message it was shown, so the text the dialog rendered is the
+    text that goes out: nothing here rewrites or truncates it in between.
     """
     if not contact or not message:
         return "ERROR: send_message needs both contact and message."
+
+    if not execute:
+        return _preview(contact, message)
+    if not kali_bus.request_action_approval(
+            f'Send a WhatsApp message to {contact}: "{message[:60]}"',
+            [["send", contact, message]], kind="whatsapp"):
+        return "Send was not approved; nothing was sent to WhatsApp."
 
     driver = _get_browser()
     if driver is None:

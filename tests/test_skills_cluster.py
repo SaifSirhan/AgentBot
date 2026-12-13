@@ -444,13 +444,17 @@ class SkillsDispatchTests(unittest.TestCase):
         self.assertIn("ERROR", out)
         post.assert_not_called()
 
-    def test_the_publish_act_forwards_a_schedule(self):
-        with mock.patch.object(typefully_tool, "post_to_social",
-                               return_value="OK") as post:
-            self.assertEqual(
-                agent._execute_tool_impl(
-                    _call("publish", "post|hello|2026-12-09T09:00")), "OK")
-        post.assert_called_once_with("hello", "2026-12-09T09:00")
+    def test_the_publish_act_defers_the_schedule_to_the_gate(self):
+        # The act parses the same three fields the retired arm parsed, but the
+        # library call is the gate's, not the parser's: a `post` spelling now stops
+        # at the preview, so this leg pins that the split is unchanged and that the
+        # preview repeats the time the caller asked for.
+        with mock.patch.object(typefully_tool, "post_to_social") as post:
+            out = agent._execute_tool_impl(
+                _call("publish", "post|hello|2026-12-09T09:00"))
+        post.assert_not_called()
+        self.assertIn("hello", out)
+        self.assertIn("2026-12-09T09:00", out)
 
     def test_a_watch_condition_without_three_fields_is_refused(self):
         # The retired arm required exactly three fields; a cluster floor would
@@ -505,6 +509,157 @@ class SkillsDispatchTests(unittest.TestCase):
                                        return_value="OK"):
                     self.assertEqual(
                         agent._execute_tool_impl(_call(action)), "OK")
+
+
+class SkillsPublishGateTests(unittest.TestCase):
+    """Roadmap Phase 10: the third outbound channel gets the shape Gmail proved.
+
+    The grammar decides the spelling. `publish` receives the pipe-delimited text the
+    retired `post_to_social` arm received, and its leading token already picks the
+    branch, so the ask is a token -- the way the `telegram` delete spells it -- and
+    not a dict key the way a gmail send does. It cannot ride at the end: the split is
+    `maxsplit=2` so a schedule keeps everything after the second bar, and a trailing
+    token would be swallowed into that field.
+
+    The library is the seam, not the API. `post_to_social` is patched, so every leg
+    here proves the gate ran with no key, no socket and no draft, and the dialog is a
+    recorder rather than a window.
+    """
+
+    def setUp(self):
+        agent.reset_typefully_publishes()
+        self.addCleanup(agent.reset_typefully_publishes)
+        self.posted = []
+        self.dialog = []
+        patch = mock.patch.object(typefully_tool, "post_to_social",
+                                  side_effect=self._fake_post)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def _fake_post(self, content, schedule=None):
+        """The library's own two success sentences, chosen by the same argument."""
+        self.posted.append((content, schedule))
+        if schedule:
+            return f"Draft d{len(self.posted)} scheduled for {schedule}."
+        return f"Draft d{len(self.posted)} created (not yet scheduled)."
+
+    def approve(self, answer=True):
+        def _ask(objective, actions, kind="action", timeout=120):
+            self.dialog.append((kind, objective, actions))
+            return answer
+
+        patch = mock.patch.object(agent.kali_bus, "request_action_approval",
+                                  side_effect=_ask)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def ask(self, text):
+        return agent._execute_tool_impl(_call("publish", text))
+
+    def test_a_post_spelling_previews_and_never_asks(self):
+        # No dialog and no budget spent: the preview is the call the model is
+        # supposed to make first, so it has to stay cheap to repeat.
+        self.approve()
+        out = self.ask("post|hello world")
+        self.assertIn("Not posted", out)
+        self.assertIn("hello world", out)
+        self.assertEqual(self.posted, [])
+        self.assertEqual(self.dialog, [])
+
+    def test_the_preview_tells_the_model_how_to_ask(self):
+        # Without the way through, the next word a model reaches for is the
+        # self-approval token this gate refuses.
+        out = self.ask("post|hello world|now")
+        self.assertIn("execute|", out)
+        self.assertIn("skills", out)
+
+    def test_an_execute_with_nothing_listening_sends_nothing(self):
+        # The fail-closed half of §7.3: a headless run has no listener, so
+        # `request_action_approval` answers no and no draft is made. This leg
+        # patches the recorder out and drives the real relay.
+        self.approve(False)
+        self.dialog.clear()
+        with mock.patch.object(agent.kali_bus, "_listener", None):
+            out = self.ask("execute|hello world")
+        self.assertIn("not approved", out)
+        self.assertEqual(self.posted, [])
+
+    def test_a_denial_posts_nothing_and_spends_no_budget(self):
+        # Three nos must not lock out a fourth ask the user might have approved.
+        self.approve(False)
+        out = self.ask("execute|hello world")
+        self.assertIn("not approved", out)
+        self.assertEqual(self.posted, [])
+        self.assertEqual(agent._TYPEFULLY_PUBLISHES["count"], 0)
+
+    def test_an_approval_posts_once_and_counts(self):
+        self.approve(True)
+        out = self.ask("execute|hello world|2026-12-20T09:00")
+        self.assertIn("Draft d1 scheduled", out)
+        self.assertEqual(self.posted, [("hello world", "2026-12-20T09:00")])
+        self.assertEqual(agent._TYPEFULLY_PUBLISHES["count"], 1)
+
+    def test_the_dialog_names_the_channel_and_shows_the_text(self):
+        self.approve(True)
+        self.ask("execute|hello world|now")
+        kind, objective, actions = self.dialog[0]
+        self.assertEqual(kind, "typefully")
+        self.assertIn("Typefully", objective)
+        self.assertIn("hello world", repr(actions))
+
+    def test_the_cap_blocks_the_fourth_ask_before_the_dialog(self):
+        # Checked before the dialog, so a turn that has spent its budget cannot open
+        # a window it will not act on.
+        self.approve(True)
+        for _ in range(agent.TYPEFULLY_PUBLISH_LIMIT):
+            self.ask("execute|hello world")
+        self.assertEqual(len(self.dialog), agent.TYPEFULLY_PUBLISH_LIMIT)
+        out = self.ask("execute|hello world")
+        self.assertIn("ERROR", out)
+        self.assertEqual(len(self.dialog), agent.TYPEFULLY_PUBLISH_LIMIT)
+        self.assertEqual(len(self.posted), agent.TYPEFULLY_PUBLISH_LIMIT)
+
+    def test_the_cap_resets_at_the_turn_boundary(self):
+        self.approve(True)
+        for _ in range(agent.TYPEFULLY_PUBLISH_LIMIT):
+            self.ask("execute|hello world")
+        agent.reset_typefully_publishes()
+        self.assertEqual(agent._TYPEFULLY_PUBLISHES["count"], 0)
+        self.assertIn("Draft d4", self.ask("execute|hello world"))
+
+    def test_the_reset_runs_beside_the_other_per_turn_resets(self):
+        source = AGENT_PY.read_text(encoding="utf-8")
+        at = source.index("    reset_gmail_sends()\n")
+        self.assertIn("    reset_typefully_publishes()\n", source[at:at + 200])
+
+    def test_a_model_written_confirm_is_never_approval(self):
+        # The token the retired grammar used to mean "do it" is exactly what a
+        # model can write for itself, in the mode slot or the trailing one.
+        self.approve(True)
+        for text in ("confirm|hello world", "post|hello world|confirm",
+                     "execute|hello world|confirm"):
+            with self.subTest(text=text):
+                out = self.ask(text)
+                self.assertIn("ERROR", out)
+                self.assertIn("not user approval", out)
+        self.assertEqual(self.posted, [])
+        self.assertEqual(self.dialog, [])
+
+    def test_the_queue_read_still_never_asks(self):
+        with mock.patch.object(typefully_tool, "list_queue",
+                               return_value="QUEUE") as queue:
+            self.assertEqual(self.ask("queue"), "QUEUE")
+        queue.assert_called_once_with()
+        self.assertEqual(self.dialog, [])
+        self.assertEqual(self.posted, [])
+
+    def test_a_blank_or_contentless_ask_is_refused_not_dialoged(self):
+        self.approve(True)
+        for text in ("execute|", "post|", "execute"):
+            with self.subTest(text=text):
+                self.assertIn("ERROR", self.ask(text))
+        self.assertEqual(self.posted, [])
+        self.assertEqual(self.dialog, [])
 
 
 class SkillsBatchTests(unittest.TestCase):
@@ -670,14 +825,52 @@ class SkillsEvidenceTests(unittest.TestCase):
         self.assertEqual(va._actions_for("whitelist", "remove sirhan"),
                          frozenset({"delete"}))
 
-    def test_the_publish_act_evidences_a_post_only(self):
+    def test_the_publish_act_evidences_an_approved_post_only(self):
+        # Phase 10 retargets this leg on purpose. Before the gate the leading token
+        # `post` meant the draft was already created, so it evidenced a publish.
+        # Now `post` stops at a preview and only `execute` can reach the service, so
+        # the token that proves something is the one that asked a human.
         self.assertEqual(
             va._actions_for(CLUSTER, {"action": "publish",
                                       "input": "post|hello"}),
+            frozenset())
+        self.assertEqual(
+            va._actions_for(CLUSTER, {"action": "publish",
+                                      "input": "execute|hello"}),
             frozenset({"publish"}))
         self.assertEqual(
             va._actions_for(CLUSTER, {"action": "publish", "input": "queue"}),
             frozenset())
+
+    def supported(self, text, output):
+        engine = va.build_engine(
+            [(CLUSTER, {"action": "publish", "input": text}, output)])
+        return va.reply_is_supported(engine, "I published the post.")
+
+    def test_a_typefully_receipt_proves_a_post(self):
+        # Positive control: a receipt gate that matched nothing would keep an honest
+        # "posted it" unsent, and refusals alone cannot tell that apart.
+        for output in ("Draft d1 scheduled for 2026-12-20T09:00.",
+                       "Draft d1 created (not yet scheduled)."):
+            with self.subTest(output=output):
+                self.assertTrue(self.supported("execute|hello", output))
+
+    def test_a_preview_or_a_denial_proves_no_post(self):
+        for output in ("Not posted -- this is what would go out:\nhello",
+                       "Publish was not approved; nothing was posted.",
+                       "ERROR: TYPEFULLY_KEY not set.",
+                       "Draft created (d1) but scheduling failed: 500"):
+            with self.subTest(output=output.splitlines()[0]):
+                self.assertFalse(self.supported("execute|hello", output))
+
+    def test_the_receipt_must_be_a_draft_the_service_named(self):
+        # The verb token alone is not a receipt: a line that only talks about a draft
+        # id, or carries `None` where the id belongs, proves nothing.
+        for output in ("Draft None created (not yet scheduled).",
+                       "Draft  scheduled for now.",
+                       "I made a draft, id d1"):
+            with self.subTest(output=output):
+                self.assertFalse(self.supported("execute|hello", output))
 
     def test_the_flat_rows_are_kept(self):
         # The rows stay so a recorded transcript that spells the old name still

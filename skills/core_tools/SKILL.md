@@ -668,10 +668,10 @@ DOCUMENTS
   ALWAYS tell the user what you changed. NEVER invent an edit you did not run.
 
 SOCIAL MEDIA POSTING
-  skills[publish] (input) — create/schedule a post via Typefully (X, LinkedIn,
-    Threads, Bluesky, Mastodon). Format: "verb|content|schedule_time";
-    verb is post|queue; schedule_time is ISO 8601, "now", or
-    "next-free-slot" (omit = draft). ALWAYS confirm the content first.
+  skills[publish] (input) — post via Typefully (X, LinkedIn, Threads, Bluesky,
+    Mastodon). Format: "verb|content|time"; verb post|execute|queue — post
+    previews, execute asks the user, queue lists what waits. Time is ISO 8601,
+    "now" or "next-free-slot" (omit = draft).
 
 SKILL MANAGEMENT
   skills[manage] (input) — manage reusable "skills" the agent writes for itself.

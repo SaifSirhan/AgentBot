@@ -200,7 +200,9 @@ class EvidenceCallableEnvelopeTests(unittest.TestCase):
         (("tasks", "todo"), frozenset({"delete"}), "remove: buy milk"),
         (("telegram", "delete"), frozenset({"delete"}), "Ali|hi|confirm"),
         (("skills", "manage"), frozenset({"create"}), "create|alpha|body"),
-        (("skills", "publish"), frozenset({"publish"}), "post|hello"),
+        # Phase 10 moved this row's grammar: `post|...` only previews now, so the spelling
+        # that evidences a publish is the one that asked a human first.
+        (("skills", "publish"), frozenset({"publish"}), "execute|hello"),
         (("skills", "autocorrect"), frozenset({"delete"}), "remove sirhan"),
     )
 

@@ -157,8 +157,13 @@ def _reported_actions(reply: str, enforced, sources) -> set:
 
 
 def _post_to_social(tool_input):
+    """Only the spelling that asked a human can evidence a publish.
+
+    Phase 10 made the retired `post` token a preview: the draft is not on the
+    service yet, so a call that only showed the text proves nothing about a post.
+    """
     action = tool_input.split("|", 1)[0].strip().lower()
-    return {"publish"} if action == "post" else set()
+    return {"publish"} if action == "execute" else set()
 
 
 def _telegram_delete(tool_input):
@@ -832,6 +837,35 @@ def _verified_calendar_write(_arguments, result):
                for name in ("id", "calendar"))
 
 
+# Phase 10: the draft id Typefully writes back. A preview says "Not posted", a denial
+# says "not approved", a missing key says ERROR, and all three are successful calls
+# that returned text -- the same shape `_verified_delivery` had to refuse for Gmail. The
+# partial failure line is "Draft created (d1) but scheduling failed: ...", where the
+# word "created" lands in the id slot and nothing after it is one of the two endings,
+# so a draft that never got a publish time does not evidence a scheduled post.
+_TYPEFULLY_PUBLISH_RECEIPT = re.compile(
+    r'^Draft (?P<id>\S+) (?:scheduled for (?P<when>.+)|created \(not yet '
+    r'scheduled\))\.$')
+
+
+def _publish_call(tool, tool_input=None):
+    """Whether one recorded call was asked to put a post on Typefully."""
+    return call_action(tool, tool_input) == ("skills", "publish")
+
+
+def _verified_typefully_publish(_arguments, result):
+    """Require the draft id the service named, not the wrapper's good news."""
+    if not _verified(_arguments, result):
+        return False
+    match = _TYPEFULLY_PUBLISH_RECEIPT.match(result.output.strip())
+    if not match:
+        return False
+    if match.group("id").strip().lower() in ("", "none"):
+        return False
+    when = match.group("when")
+    return when is None or when.strip().lower() not in ("", "none")
+
+
 def _tool_succeeded(tool, text, tool_input=None):
     if _edit_safe_call(tool, tool_input):
         try:
@@ -872,6 +906,8 @@ def build_engine(executions: Iterable[tuple[str, object, object]],
             verifier = _verified_delivery
         elif _calendar_write_call(tool, tool_input):
             verifier = _verified_calendar_write
+        elif _publish_call(tool, tool_input):
+            verifier = _verified_typefully_publish
         elif tool == "execute_python" and python_actions:
             verifier = _verified_python
         else:

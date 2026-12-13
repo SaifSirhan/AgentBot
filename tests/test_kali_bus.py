@@ -520,7 +520,12 @@ class ApprovalTitleTests(unittest.TestCase):
         for kind, title in (("files", "File action approval"),
                             ("system", "System action approval"),
                             ("telegram", "Telegram action approval"),
-                            ("gmail", "Gmail action approval")):
+                            ("gmail", "Gmail action approval"),
+                            # Phase 10's two outbound channels. Each title names the
+                            # service and the thing leaving, because a reader decides
+                            # from this line before they scroll to the payload.
+                            ("typefully", "Typefully post approval"),
+                            ("whatsapp", "WhatsApp message approval")):
             with self.subTest(kind=kind):
                 self.assertEqual(
                     kali_bus.format_approval_title({"kind": kind}), title)
@@ -529,7 +534,7 @@ class ApprovalTitleTests(unittest.TestCase):
         # `kind` is set by our own call sites rather than by the model, but a
         # title here is a fixed string: nothing a plan carries reaches the
         # window frame, so there is no field to bound and nothing to scrub.
-        for kind in ("whatsapp", "x" * 5000, "\x1b]0;owned\x07", ["gmail"], 7):
+        for kind in ("discord", "x" * 5000, "\x1b]0;owned\x07", ["gmail"], 7):
             with self.subTest(kind=kind):
                 self.assertEqual(
                     kali_bus.format_approval_title({"kind": kind}),

@@ -8703,16 +8703,82 @@ def _skills_watch_condition(text):
     return handler(parts[0], parts[1], parts[2])
 
 
+# Roadmap Phase 10: the third channel that reaches a person outside this machine.
+# A Typefully draft is queued on a service that publishes it to X, LinkedIn, Threads,
+# Bluesky or Mastodon later, so the moment it is created the words belong to the
+# user's audience. Same §7.3 contract as a gmail send and a calendar booking, in the
+# spelling this act's own grammar allows: `publish` receives the pipe text the retired
+# `post_to_social` arm received and its leading token already picks the branch, so the
+# ask is a token rather than a dict key.
+TYPEFULLY_PUBLISH_LIMIT = 3
+_TYPEFULLY_PUBLISHES = {"count": 0}
+
+
+def reset_typefully_publishes():
+    """Clear the per-turn Typefully publish counter."""
+    _TYPEFULLY_PUBLISHES["count"] = 0
+
+
+def _typefully_execute_hint():
+    """The way to ask, appended to every refusal and preview.
+
+    Without it the model has learned only that nothing happened, and the word it
+    reaches for next is the self-approval token this gate refuses -- which the retired
+    grammar accepted in the mode slot, so that path is closed too.
+    """
+    return ('\nTo actually post it, call skills(action="publish", '
+            'input="execute|<text>[|<when>]"); the user will be asked to approve.')
+
+
+def _typefully_preview(content, schedule):
+    when = schedule or "not scheduled (a draft waits in the queue)"
+    return ("Not posted -- this is what would go out on Typefully:\n"
+            "  text: %s\n  publish at: %s" % (content, when)
+            + _typefully_execute_hint())
+
+
 def _skills_publish(text):
-    """Post or schedule a Typefully post; a leading 'queue' lists what waits."""
+    """Preview, ask, post. In that order, and only a leading `execute` reaches a dialog.
+
+    A leading 'queue' stays the hidden read sub-mode of the retired arm, and every
+    other leading token previews: a stored prompt written against the old spelling
+    must not gain a human-approval round trip, and it must not gain a post either.
+    """
     import typefully_tool
     parts = str(text or "").split("|", 2)
-    if parts[0].strip().lower() == "queue":
+    mode = parts[0].strip().lower()
+    if mode == "queue":
         return typefully_tool.list_queue()
     content = parts[1].strip() if len(parts) > 1 else ""
     schedule = parts[2].strip() if len(parts) > 2 else None
+    # `confirm` sat in the mode slot of the retired grammar, and the only slot that
+    # can reach one besides the mode is the trailing field -- the content is prose and
+    # may well contain the word.
+    if mode == "confirm" or (schedule or "").lower() == "confirm":
+        return ("ERROR: 'confirm' from a tool call is not user approval; nothing "
+                'was posted. To request it, call skills(action="publish", '
+                'input="execute|<text>[|<when>]"); the user will be asked to approve.')
     if not content:
         return "ERROR: skills[publish] needs content."
+    if mode != "execute":
+        # No dialog and no budget spent: a preview is what the model is supposed to
+        # call first, and it must stay cheap to repeat.
+        return _typefully_preview(content, schedule)
+    if _TYPEFULLY_PUBLISHES["count"] >= TYPEFULLY_PUBLISH_LIMIT:
+        # Checked before the dialog, so a turn that has spent its budget does not
+        # open one it will not act on.
+        return (f"ERROR: this turn already posted {TYPEFULLY_PUBLISH_LIMIT} times. "
+                f"The cap is {TYPEFULLY_PUBLISH_LIMIT} per turn; a new turn starts "
+                "a fresh budget.")
+    when = f" at {schedule}" if schedule else " as an unscheduled draft"
+    plan = [["publish", content, schedule or "draft"]]
+    if not kali_bus.request_action_approval(
+            f"Post to Typefully{when}: \"{content[:60]}\"", plan,
+            kind="typefully"):
+        # A denial spends nothing, or three nos would lock out a fourth ask the user
+        # might have approved.
+        return "Publish was not approved; nothing was posted."
+    _TYPEFULLY_PUBLISHES["count"] += 1
     return typefully_tool.post_to_social(content, schedule)
 
 
@@ -9282,7 +9348,8 @@ def _build_tool_registry():
                 "the text to put there, watch = a folder to track and unwatch "
                 "stops it, watch_condition = 'battery|20|Low battery' to be "
                 "notified once when battery, CPU or RAM crosses a level, publish = "
-                "'post|text|when' on Typefully ('queue' lists what waits), "
+                "'post|text|when' on Typefully to see what would go out and "
+                "'execute|text|when' to be asked first ('queue' lists what waits), "
                 "maps_link = a place or 'dir:from|to' as a Google Maps link, "
                 "maps_links = 'contact|place|place' for several at once, "
                 "autocorrect = 'add <word>', 'remove <word>' or 'list'. Input: "
@@ -10762,6 +10829,7 @@ def _run_agent_turn_impl(user_input, conversation_history, on_step=None,
     reset_python_failures()
     reset_gmail_sends()
     reset_calendar_writes()
+    reset_typefully_publishes()
     reset_mcp_calls()
     _set_turn_route(user_input)
     _raise_if_stopped(stop_event)

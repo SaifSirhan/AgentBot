@@ -306,6 +306,11 @@ APPROVAL_TITLES = {
     # Phase 5b: the row says the ask came from outside, because the arguments
     # below it are a third party's tool and the name is theirs too.
     "mcp": "External tool approval",
+    # Phase 10: the two channels that had no ask at all. Each names the service and
+    # the thing leaving, because the reader decides from this line before they look
+    # at the body.
+    "typefully": "Typefully post approval",
+    "whatsapp": "WhatsApp message approval",
 }
 
 

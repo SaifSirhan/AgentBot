@@ -22,9 +22,11 @@ Nothing here reaches a provider. The two paid answer-boundaries are stubbed with
 recorders -- including `_autonomous_native_reply`, which a refused claim still
 reaches when the turn loop decides to answer on its own -- and the native
 transport raises on contact, so a leg that accidentally dials the model fails
-loudly instead of spending money. The Telegram and Typefully boundaries are
-recorders too, so "no message left this machine" is a counted fact, not an
-assumption.
+loudly instead of spending money. The Telegram and Typefully boundaries are recorders too, so "no message left this
+machine" is a counted fact, not an assumption. Since Phase 10 the desktop approval
+relay is a recorder as well: this file runs a real Qt window, so an ungated
+outbound act would open a modal dialog and stop the run on a human, and the
+counted asks are what prove the gate ran in order.
 
 The four couplings this collapse could have broken quietly are pinned as live
 effects: the handler is resolved *by name at call time*, so a patched
@@ -108,6 +110,8 @@ transport_hits = []
 library_calls = []
 sent_telegram = []
 sent_typefully = []
+approvals = []
+approval_answer = {"value": False}
 watch_events = []
 code = 1
 
@@ -205,6 +209,18 @@ def _rec_typefully_queue():
     return "STUB QUEUE"
 
 
+def _rec_approval(objective, actions, kind="action", timeout=120):
+    """The desktop relay, answered from a switch instead of a window.
+
+    This smoke runs a real Qt window, so an ungated outbound act would open a modal
+    dialog and stop the run on a human. The recorder answers from
+    `approval_answer` and records what it was shown, so a leg can prove the ask
+    happened before the boundary -- and that no ask means no send.
+    """
+    approvals.append((kind, objective, tuple(actions)))
+    return approval_answer["value"]
+
+
 def _rec_watch_event(msg):
     watch_events.append(msg)
 
@@ -221,6 +237,7 @@ real = {
     "tg_tool": telegram_user.send_telegram_tool,
     "tf_post": typefully_tool.post_to_social,
     "tf_queue": typefully_tool.list_queue,
+    "approval": agent.kali_bus.request_action_approval,
     "watch_cb": agent._global_watcher_handler,
     "llm": agent.ask_llm_direct,
     "native": agent._autonomous_native_reply,
@@ -261,6 +278,7 @@ def install_recorders():
     telegram_user.send_telegram_tool = _no_tg_tool
     typefully_tool.post_to_social = _rec_typefully_post
     typefully_tool.list_queue = _rec_typefully_queue
+    agent.kali_bus.request_action_approval = _rec_approval
 
 
 install_recorders()
@@ -411,16 +429,59 @@ try:
     check("watch_condition_needs_all_three",
           library_calls[-1], ("watch_condition", "battery", "20", "Low battery"))
     sent_typefully.clear()
+    approvals.clear()
     check("publish_lists_the_queue",
           agent.execute_tool(call("publish", "queue")), "STUB QUEUE")
     check("queue_branch_reaches_list_queue", sent_typefully[-1], ("queue",))
+    check("queue_read_never_asks", approvals, [])
     sent_typefully.clear()
-    agent.execute_tool(call("publish", "post|hello|2026-01-01T10:00"))
-    check("publish_splits_content_and_schedule", sent_typefully[-1],
-          ("post", "hello", "2026-01-01T10:00"))
+    preview = agent.execute_tool(call("publish", "post|hello|2026-01-01T10:00"))
+    check("publish_previews_the_split_fields",
+          ("hello" in preview, "2026-01-01T10:00" in preview), (True, True))
+    check("publish_preview_reaches_no_library", sent_typefully, [])
+    check("publish_preview_asks_nothing", approvals, [])
     check("publish_refuses_blank_content",
           agent.execute_tool(call("publish", "post|")),
           "ERROR: skills[publish] needs content.")
+
+    # 4b. Phase 10: the gate on the one act in this file that leaves the machine. The
+    #     desktop relay is a recorder here (see `_rec_approval`), because a live dialog
+    #     would stop the run on a human. Each leg proves the order the §7.3 contract is
+    #     made of: an ask before any draft, a refusal that spends neither, a cap that
+    #     blocks the dialog instead of opening one it will not honour.
+    sent_typefully.clear()
+    approvals.clear()
+    check("publish_refuses_a_model_written_confirm",
+          agent.execute_tool(call("publish", "confirm|hello")).startswith("ERROR:"),
+          True)
+    check("a_written_confirm_never_reaches_the_dialog", approvals, [])
+    approval_answer["value"] = False
+    approvals.clear()
+    check("publish_denial_posts_nothing",
+          agent.execute_tool(call("publish", "execute|hello|now")),
+          "Publish was not approved; nothing was posted.")
+    check("publish_denial_asked_once", [k for k, _, _ in approvals], ["typefully"])
+    check("publish_denial_reached_no_library", sent_typefully, [])
+    approval_answer["value"] = True
+    approvals.clear()
+    check("publish_approval_posts_once",
+          agent.execute_tool(call("publish", "execute|hello|now")), "STUB POST")
+    check("publish_approval_carries_the_text", sent_typefully[-1],
+          ("post", "hello", "now"))
+    check("publish_cap_leaves_room_for_two_more",
+          [agent.execute_tool(call("publish", "execute|hello|now")) == "STUB POST"
+           for _ in range(2)], [True, True])
+    check("publish_cap_blocks_the_fourth",
+          agent.execute_tool(call("publish", "execute|hello|now")).startswith("ERROR:"),
+          True)
+    check("publish_cap_opened_no_fourth_dialog",
+          [k for k, _, _ in approvals].count("typefully"),
+          agent.TYPEFULLY_PUBLISH_LIMIT)
+    agent.reset_typefully_publishes()
+    check("publish_cap_resets_at_the_turn_boundary",
+          agent.execute_tool(call("publish", "execute|hello|now")), "STUB POST")
+    approval_answer["value"] = False
+    agent.reset_typefully_publishes()
     sent_telegram.clear()
     agent.execute_tool(call("maps_link", "dir:Shah Alam|Putrajaya"))
     check("maps_link_directions_branch",
@@ -554,7 +615,7 @@ try:
     for act in ACTS:
         sample = {"manage": "create|alpha|body", "clipboard_write": "text",
                   "watch": "C:/Temp/step8b", "watch_condition": "battery|20|Low",
-                  "publish": "post|hello", "maps_link": "KLCC",
+                  "publish": "execute|hello", "maps_link": "KLCC",
                   "maps_links": "Ali|KLCC", "autocorrect": "add smokezword",
                   "clipboard_read": "", "unwatch": ""}[act]
         cluster_side = sorted(va._actions_for(CLUSTER, call(act, sample)))
@@ -570,7 +631,7 @@ try:
     for old in va.TOOL_EVIDENCE:
         if old not in RETIRED:
             continue
-        text = "post|hello|now" if old == "post_to_social" else "create|alpha|body"
+        text = "execute|hello|now" if old == "post_to_social" else "create|alpha|body"
         if sorted(va._actions_for(old, {"input": text})) != sorted(
                 va._actions_for(old, text)):
             envelope.append(old)
@@ -798,6 +859,7 @@ finally:
     telegram_user.send_telegram_tool = real["tg_tool"]
     typefully_tool.post_to_social = real["tf_post"]
     typefully_tool.list_queue = real["tf_queue"]
+    agent.kali_bus.request_action_approval = real["approval"]
     agent.register_watcher_callback(real["watch_cb"])
     agent.ask_llm_direct = real["llm"]
     agent._autonomous_native_reply = real["native"]
@@ -820,13 +882,14 @@ finally:
           and telegram_user.send_telegram_tool is real["tg_tool"]
           and typefully_tool.post_to_social is real["tf_post"]
           and typefully_tool.list_queue is real["tf_queue"]
+          and agent.kali_bus.request_action_approval is real["approval"]
           and agent.ask_llm_direct is real["llm"]
           and agent._autonomous_native_reply is real["native"]
           and agent._call_deepseek_native is real["transport"]
           and agent.GROUP_MODE is real["group"])
     print("side-effect counters: telegram_messages_sent=%d typefully_calls=%d "
-          "provider=%d transport=%d watch_events=%d"
-          % (len(sent_telegram), len(sent_typefully), len(provider_hits),
-             len(transport_hits), len(watch_events)))
+          "approval_asks=%d provider=%d transport=%d watch_events=%d"
+          % (len(sent_telegram), len(sent_typefully), len(approvals),
+             len(provider_hits), len(transport_hits), len(watch_events)))
 
 sys.exit(code)
