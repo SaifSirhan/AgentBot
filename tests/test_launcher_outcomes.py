@@ -178,12 +178,17 @@ class AutonomousTests(unittest.TestCase):
             "copilot_tool": SimpleNamespace(SCREEN_COPILOT_TOOL="screen_copilot"),
             "verifier": SimpleNamespace(before_tool=Mock()),
             "execute_tool": Mock(),
+            # Nothing is granted from the catalog here; the three-call budget is
+            # pinned by tests/test_mcp_cluster.py.
+            "_mcp_granted": lambda: set(),
+            "macro_engine": importlib.import_module("macro_engine"),
             "autonomous_engine": SimpleNamespace(
-                ToolResult=lambda ok, observation: SimpleNamespace(
-                    ok=ok, observation=observation)),
+                ToolResult=lambda ok, observation, replay_args=None: SimpleNamespace(
+                    ok=ok, observation=observation, replay_args=replay_args)),
             **outcome_globals(),
         }
         self.execute = extract("_execute", self.env)
+        extract("_macro_replay_args", self.env)
 
     def run_output(self, output, tool="apps"):
         self.env["execute_tool"].return_value = output
@@ -248,6 +253,10 @@ class DispatcherOutcomeTests(unittest.TestCase):
             # alias in tests/test_undo_dispatch.py.
             "_stage_undo": lambda pair, inp: None,
             "_commit_undo": lambda commit, result: None,
+            # Same reason: dispatch under a spent MCP budget is tests/test_mcp_cluster.py.
+            "_mcp_granted": lambda: set(),
+            "_mcp_reserve": lambda name: (False, None),
+            "_mcp_settle": lambda result: None,
         })
         constants = {"SYSTEM_ACTIONS", "SYSTEM_ACTION_EFFECTS",
                      "SYSTEM_POLLING_ACTIONS", "OBJECT_INPUT_MEMBERS"}
@@ -338,6 +347,8 @@ class TurnReplyCarrierTests(unittest.TestCase):
             "_raise_if_stopped": lambda event: None,
             "_set_stop_event": Mock(), "_clear_stop_event": Mock(),
             "reset_python_failures": Mock(), "reset_gmail_sends": Mock(),
+            "reset_calendar_writes": Mock(), "reset_typefully_publishes": Mock(),
+            "reset_mcp_calls": Mock(),
             "_set_turn_route": Mock(),
             "_clear_turn_route": Mock(), "_latest_task_checkpoint": lambda history: None,
             "_history_window": lambda history, **kwargs: list(history or []),
