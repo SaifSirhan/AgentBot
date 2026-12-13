@@ -32,8 +32,8 @@ import config
 MODULE_ROOT = Path(__file__).resolve().parent
 SENTINEL = "NIGHTLY CYCLE"              # the cron request that must never become a turn
 REPORT_DIRNAME = "nightly"
-MAX_REPORTS = 14
-SUMMARY_CHARS = 400
+MAX_REPORTS = 14                      # cycles kept, not nights: one boot can produce
+SUMMARY_CHARS = 400                   # a catch-up and a cron fire on the same date
 LEDGER_TITLE_CHARS = 200                # task_ledger.MAX_TITLE_LENGTH, restated so this
                                         # module stays importable without a ledger write
 CATCHUP_WINDOW_SECONDS = 48 * 60 * 60   # ruled 2026-12-13: a week of downtime must not
@@ -397,6 +397,7 @@ def leg_inventory(ctx):
     ctx.report["inventory"] = {
         "traces_total": len(_listing(Path(config.memory_path("evals", "traces")))),
         "traces_in_window": len(paths),
+        "window_basis": "mtime",       # cheap over ~1400 files; see report_name's note
         "window_hours": CATCHUP_WINDOW_SECONDS // 3600,
         "traces_cap": cap,
         "newest_trace": paths[0].name if paths else None,
@@ -492,9 +493,17 @@ def _actual_calls(report: dict) -> int:
 def _summary(report: dict) -> str:
     inventory = report.get("inventory", {})
     lessons = report.get("lessons", {})
+    used = lessons.get("traces_used")
+    # The inventory leg counts traces by filesystem mtime because that is cheap across
+    # a thousand files; distillation counts them by the timestamp inside the trace. The
+    # two disagree whenever a trace is re-labelled, and only the second number is what
+    # the night actually read. A morning line that claims the larger one is a morning
+    # line that cannot be reconciled with the report beside it.
+    fresh = (f"{used} traces distilled" if isinstance(used, int) else
+             f"{inventory.get('traces_in_window', 0)} fresh traces")
     parts = [
         f"Nightly {report.get('trigger', '?')}: {report.get('status')}",
-        f"{inventory.get('traces_in_window', 0)} fresh traces",
+        fresh,
         f"+{len(lessons.get('added', []))} lessons",
         f"{len(report.get('refused', []))} refused",
         f"{_actual_calls(report)} llm calls",
@@ -504,6 +513,18 @@ def _summary(report: dict) -> str:
             parts.append(f"{row['name']} {row['state']}"
                          + (f" ({row['reason']})" if row.get("reason") else ""))
     return " | ".join(part for part in parts if part)[:SUMMARY_CHARS]
+
+
+def report_name(report: dict) -> str:
+    """One file per cycle, not one per night.
+
+    A boot catch-up at 08:00 and the 03:30 row land on the same date, and a cycle that
+    quietly replaces the record of the earlier one destroys the only evidence of what
+    that night did. The stamp is the run's own start time, colons dropped because
+    Windows refuses them in a filename.
+    """
+    stamp = str(report.get("started_at") or report.get("date") or "unknown")
+    return f"{stamp.replace(':', '')}.json"
 
 
 def _prune() -> int:
@@ -519,9 +540,12 @@ def _prune() -> int:
 
 def _ledger_title(report: dict) -> str:
     lessons = report.get("lessons", {})
+    # Counted from the live ledger of refusals, not from report["refused"]: the runner
+    # folds that key in after the task is written, so reading it here would stamp every
+    # nightly task with "0 refused" no matter how many writes the cycle turned away.
     return (f"Nightly distillation {report.get('date')} - {report.get('status')}, "
             f"{len(lessons.get('added', []))} lessons, "
-            f"{len(report.get('refused', []))} refused, "
+            f"{len(refusals())} refused, "
             f"{_actual_calls(report)} calls")[:LEDGER_TITLE_CHARS]
 
 
@@ -625,6 +649,11 @@ def run_nightly_cycle(*, trigger: str = "manual", values: dict | None = None,
                 ctx.leg(name, state, reason)
         if ctx.report["status"] == "running":
             ctx.report["status"] = "ok"
+        # Metering is settled before the workspace task is written, because the task
+        # title quotes the call count. Measuring afterwards left every nightly task
+        # claiming a silent night, however much it had actually spent.
+        ctx.report["budget"] = budget.as_dict()
+        ctx.report["seconds"] = round(time.monotonic() - ctx.started, 3)
         if write:
             # The workspace task goes in before the report is written, so the file on
             # disk is the whole record: it carries its own path, the task id, and any
@@ -637,12 +666,10 @@ def run_nightly_cycle(*, trigger: str = "manual", values: dict | None = None,
                 ctx.report["ledger_task"] = ""
                 note_refusal("artifact", "ledger task over the artifact ceiling")
         ctx.report["refused"] = refusals()
-        ctx.report["budget"] = budget.as_dict()
-        ctx.report["seconds"] = round(time.monotonic() - ctx.started, 3)
         ctx.report["summary"] = _summary(ctx.report)
         if write:
             try:
-                target = report_dir() / f"{ctx.report['date']}.json"
+                target = report_dir() / report_name(ctx.report)
                 ctx.report["path"] = str(target)
                 jail_write(target,
                            json.dumps(ctx.report, indent=2, ensure_ascii=False))

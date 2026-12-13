@@ -67,8 +67,12 @@ class CycleTestBase(unittest.TestCase):
         kwargs.setdefault("llm", lambda prompt, **kw: "[]")
         return nightly.run_nightly_cycle(**kwargs)
 
-    def report_file(self, name=None):
-        return nightly.report_dir() / (name or f"{self.TODAY}.json")
+    def report_file(self, name=None, now=None):
+        if name is None:
+            stamp = datetime.fromtimestamp(self.NOW if now is None else now)
+            name = nightly.report_name(
+                {"started_at": stamp.isoformat(timespec="seconds")})
+        return nightly.report_dir() / name
 
     def written(self):
         path = self.report_file()
@@ -192,6 +196,32 @@ class JailTests(CycleTestBase):
         self.assertIn(self.TODAY, tasks[0]["title"])
         self.assertEqual(report["ledger_task"], tasks[0]["id"])
 
+    def test_the_task_title_reports_the_calls_the_night_actually_made(self):
+        # The live run caught this: metering settled after the task was written, so the
+        # workspace row claimed "0 calls" on a night that had spent one.
+        def spending(ctx):
+            ctx.budget.spend_llm(80)      # what CountingLLM does after a real reply
+            return ("ran", None)
+
+        with mock.patch.dict(nightly.LEGS, {"inventory": spending}):
+            report = self.run_cycle(only=("inventory",))
+
+        import task_ledger
+        self.assertEqual(report["budget"]["actuals"]["llm_calls"], 1)
+        self.assertIn("1 calls", task_ledger.TaskLedger().list_tasks()[0]["title"])
+
+    def test_the_task_title_counts_what_the_night_refused(self):
+        def refusing(ctx):
+            nightly.note_refusal("write", str(self.memory_dir / "elsewhere.md"))
+            return ("ran", None)
+
+        with mock.patch.dict(nightly.LEGS, {"inventory": refusing}):
+            report = self.run_cycle(only=("inventory",))
+
+        import task_ledger
+        self.assertEqual(len(report["refused"]), 1)
+        self.assertIn("1 refused", task_ledger.TaskLedger().list_tasks()[0]["title"])
+
 
 class BudgetTests(CycleTestBase):
     def test_spending_is_counted_from_what_the_leg_did(self):
@@ -248,12 +278,13 @@ class RunnerTests(CycleTestBase):
         self.assertEqual(rows["payload"], "ran")
         self.assertEqual(report["status"], "ok")
 
-    def test_the_report_lands_on_a_dated_path_inside_the_jail(self):
+    def test_the_report_lands_on_a_timestamped_path_inside_the_jail(self):
         report = self.run_cycle()
         path, saved = self.written()
 
         self.assertEqual(path, self.report_file())
         self.assertTrue(nightly.inside_jail(path))
+        self.assertIn(self.TODAY, path.name)
         self.assertEqual(saved["date"], self.TODAY)
         self.assertEqual(saved["trigger"], "manual")
         self.assertEqual(saved["version"], 1)
@@ -361,7 +392,22 @@ class RunnerTests(CycleTestBase):
 
         paths = nightly.report_paths()
         self.assertEqual(len(paths), nightly.MAX_REPORTS)
-        self.assertEqual(paths[0].name, f"{self.TODAY}.json")
+        self.assertEqual(paths[0].name, self.report_file().name)
+
+    def test_a_second_cycle_on_the_same_date_keeps_the_first_record(self):
+        # A boot catch-up and the 03:30 row share a date. One file per day let the later
+        # cycle silently replace the only evidence of the earlier one.
+        first = self.run_cycle()
+        second = self.run_cycle(now=self.NOW + 3600)
+
+        self.assertEqual(first["date"], second["date"])
+        self.assertNotEqual(first["path"], second["path"])
+        self.assertIn(Path(first["path"]).name,
+                      [path.name for path in nightly.report_paths()])
+        on_disk = json.loads(Path(first["path"]).read_text(encoding="utf-8"))
+        self.assertEqual(on_disk["started_at"], first["started_at"])
+        self.assertEqual(nightly.latest_report()[0].name,
+                         Path(second["path"]).name)
 
     def test_the_summary_is_a_chat_sized_line(self):
         report = self.run_cycle()
@@ -369,6 +415,21 @@ class RunnerTests(CycleTestBase):
         self.assertLessEqual(len(report["summary"]), nightly.SUMMARY_CHARS)
         self.assertIn(f"Nightly manual: {report['status']}", report["summary"])
         self.assertIn("0 refused", report["summary"])
+
+    def test_the_morning_line_counts_the_traces_the_night_read(self):
+        # Inventory counts files by mtime because it is cheap over a thousand of them;
+        # distillation counts by the timestamp inside the trace. The live run said
+        # "25 fresh traces" about a night that read 19.
+        def distilled(ctx):
+            ctx.report["lessons"] = {"traces_used": 19, "added": []}
+            return ("ran", None)
+
+        with mock.patch.dict(nightly.LEGS, {"lessons": distilled}):
+            report = self.run_cycle(only=("inventory", "lessons"))
+
+        self.assertIn("19 traces distilled", report["summary"])
+        self.assertNotIn("fresh traces", report["summary"])
+        self.assertEqual(report["inventory"]["window_basis"], "mtime")
 
     def test_a_workspace_write_failure_is_recorded_not_raised(self):
         with mock.patch("task_ledger.TaskLedger", side_effect=RuntimeError):
