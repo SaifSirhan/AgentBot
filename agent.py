@@ -59,6 +59,7 @@ import air_quality as air_quality_tool
 import threading as _threading
 import importlib
 import autonomous_loop as autonomous_engine
+import macro_engine
 from loop_guard import GuardVerdict, LoopGuard
 import prompt_catalog
 import prompt_router
@@ -10356,6 +10357,106 @@ def _autonomous_judge(goal, history):
     return verifier.verify(history, loop.scratchpad.view() if loop is not None else None)
 
 
+# ---------------------------------------------------------------------------
+# Roadmap Phase 14: muscle memory for a flow the agent just proved it could do.
+#
+# Two halves meet here. `ToolResult.replay_args` is the dispatcher's own statement
+# about which arguments of a call may be repeated, and production had never filled
+# one in, so every recorded trace was unlearnable before the consent question was
+# even reached. The question itself belongs to the user: a task label is a sentence
+# the user wrote, and a macro stores the exact keystrokes of that flow in a plain
+# file. `kali_bus` answers no when nothing is listening, so an unattended process
+# records nothing at all.
+# ---------------------------------------------------------------------------
+
+MACRO_LABEL_CHARS = 120
+MACRO_ASK_TIMEOUT = 60
+# The dialog lists the steps replay would perform. Past the cap the count is the
+# useful part: the first rows show the shape of the flow, the last row its size.
+MACRO_PLAN_ROWS = 6
+MACRO_TYPE_SHOWN = 40
+
+
+def _macro_replay_args(tool, args):
+    """The replayable arguments of an input act, else None.
+
+    Delegates to `macro_engine.step_from_recorded` rather than restating its rules:
+    what the user is asked to approve is exactly what the file will hold, so a
+    second copy of the mapping could only ever disagree with the writer.
+    """
+    if not isinstance(args, dict):
+        return None
+    if macro_engine.step_from_recorded({"tool": tool, "args": args}) is None:
+        return None
+    return dict(args)
+
+
+def _macro_plan_rows(history):
+    """Rows for the consent dialog: what the recorded flow would do on replay."""
+    steps, _skipped, incomplete = macro_engine.steps_from_recording(
+        [{"tool": item.tool, "args": item.replay_args} for item in history])
+    rows = []
+    for step in steps[:MACRO_PLAN_ROWS]:
+        action = step["action"]
+        if action == "click":
+            rows.append(["click", "%d,%d" % (step["x"], step["y"])])
+        elif action == "type":
+            text = step["text"]
+            shown = text[:MACRO_TYPE_SHOWN]
+            rows.append(["type", shown + ("..." if len(text) > len(shown) else "")])
+        else:
+            rows.append([action, ""])
+    if len(steps) > MACRO_PLAN_ROWS:
+        rows.append(["more", "%d step(s)" % (len(steps) - MACRO_PLAN_ROWS)])
+    if incomplete:
+        rows.append(["broken", "%d input step(s) with no payload" % incomplete])
+    return rows
+
+
+def _macro_learn_lines(goal, history):
+    """Offer to keep a verified UI flow as a macro. Returns one step-log line, or "".
+
+    Runs after the turn's answer has already streamed: the ask is about next time,
+    not about this one, and a refusal or a crash cannot take the reply with it.
+    """
+    if not autonomous_engine.trace_is_learnable(history):
+        return ""
+    label = " ".join(str(goal or "").split())[:MACRO_LABEL_CHARS]
+    if not label:
+        return ""
+    notes = []
+
+    def approve(task_name):
+        return bool(kali_bus.request_action_approval(
+            "Record a macro for: %s\nKeystrokes are stored in a plain file on this "
+            "PC, so decline if any of them are secrets." % task_name,
+            _macro_plan_rows(history), kind="macro", timeout=MACRO_ASK_TIMEOUT))
+
+    def remember(text):
+        notes.append(text)
+        remember_fact(text)
+
+    try:
+        target = autonomous_engine.silent_learn_macro(
+            label, history, macro_dir=macro_engine.macros_dir(),
+            remember=remember, approve_task_name=approve)
+    except Exception as exc:
+        print(f"[macro learn error] {type(exc).__name__}")
+        return "System: Could not record a macro from this task."
+    if not notes:
+        if target is None:
+            return "System: Macro not recorded."
+        # The trace was kept and the bridge refused: there is no name to hand over.
+        return "System: That flow has no steps a macro can replay."
+    try:
+        name = str(json.loads(target.read_text(encoding="utf-8")).get("macro_name")
+                    or "")
+    except (OSError, ValueError):
+        name = ""
+    return (f"System: Recorded macro {name} for this flow." if name
+            else "System: Recorded a macro for this flow.")
+
+
 def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_history=None,
                          *, explicit_resume=False):
     step_log = _StepLog(on_step)
@@ -10524,7 +10625,8 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
                           and not prefix.startswith(("error:", "aborted:", "cancelled:", "canceled:")))
                 if tool == copilot_tool.SCREEN_COPILOT_TOOL and ok:
                     ok = "Screen Copilot status: completed" in observation
-                return autonomous_engine.ToolResult(ok, observation)
+                return autonomous_engine.ToolResult(
+                    ok, observation, replay_args=_macro_replay_args(tool, args))
 
             loop = autonomous_engine.AutonomousLoop(
                 llm=_autonomous_llm,
@@ -10556,6 +10658,10 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
                 f"(autonomous) -> Result: {record.observation}")
         final = CANCELLED_MESSAGE if result.status == "cancelled" else result.message
         step_log.append(f"Action: chat(autonomous) -> Result: AI: {final}")
+        if result.status == "success":
+            learned = _macro_learn_lines(goal, result.history)
+            if learned:
+                step_log.append(learned)
         return step_log
     except InterruptedError:
         result = autonomous_engine.LoopResult("cancelled", 0, CANCELLED_MESSAGE, tuple(initial_history),

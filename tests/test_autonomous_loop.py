@@ -373,5 +373,107 @@ class MacroLearningBridgeTests(unittest.TestCase):
         self.assertIn(macro.stem, notes[-1])
 
 
+class TraceLearnabilityTests(unittest.TestCase):
+    """The pre-check production uses before it opens a consent dialog.
+
+    `silent_learn_macro` approves the label first, so a turn that could never
+    produce a macro would still interrupt the user with a question. The answer
+    has to be computable without writing anything, and it has to be the SAME
+    answer the learner reaches: two rules, one spelling.
+    """
+
+    def step(self, index, tool, args, ok=True):
+        return RecordedAction(step=index, tool=tool, ok=ok, observation="done",
+                              replay_args=dict(args) if args is not None else None)
+
+    def act(self, index, action, value, ok=True):
+        return self.step(index, "input_control", {"action": action, "input": value},
+                         ok=ok)
+
+    def test_three_input_acts_qualify(self):
+        self.assertTrue(autonomous_loop.trace_is_learnable([
+            self.act(1, "click", "1,2"), self.act(2, "type", "x"),
+            self.act(3, "click", "3,4")]))
+
+    def test_two_input_acts_do_not(self):
+        self.assertFalse(autonomous_loop.trace_is_learnable([
+            self.act(1, "click", "1,2"), self.act(2, "type", "x")]))
+
+    def test_the_acts_must_be_consecutive(self):
+        self.assertFalse(autonomous_loop.trace_is_learnable([
+            self.act(1, "click", "1,2"), self.act(2, "type", "x"),
+            self.step(3, "screen", {"action": "shot"}),
+            self.act(4, "click", "3,4")]))
+
+    def test_a_failed_act_disqualifies_the_whole_trace(self):
+        self.assertFalse(autonomous_loop.trace_is_learnable([
+            self.act(1, "click", "1,2"),
+            self.act(2, "type", "x", ok=False),
+            self.act(3, "click", "3,4")]))
+
+    def test_a_call_the_dispatcher_cannot_replay_disqualifies_it(self):
+        # This is the production shape that made the learner dead twice over: the
+        # dispatcher returns ToolResult without replay_args, so no act can be repeated.
+        self.assertFalse(autonomous_loop.trace_is_learnable([
+            RecordedAction(1, "input_control", True, "clicked", replay_args=None),
+            RecordedAction(2, "input_control", True, "typed", replay_args=None),
+            RecordedAction(3, "input_control", True, "clicked", replay_args=None),
+        ]))
+
+    def test_an_input_act_that_lost_its_payload_disqualifies_the_streak(self):
+        # A click keyed to a window title is an input act the macro writer drops. If
+        # the pre-check counted it, the user would approve a recording that the bridge
+        # then refuses, and the turn would report a flow as learnable.
+        self.assertFalse(autonomous_loop.trace_is_learnable([
+            self.step(1, "os_click", {"target": "editor"}),
+            self.step(2, "os_type", {"selector": "field"}),
+            self.step(3, "os_click", {"target": "save"}),
+        ]))
+
+    def test_a_grant_or_a_read_between_acts_does_not_block_learning(self):
+        # The dispatcher never marks a grant, a screenshot, or a file read replayable,
+        # and a real turn always starts with a grant. Requiring it of every step made
+        # every production trace unlearnable.
+        self.assertTrue(autonomous_loop.trace_is_learnable([
+            RecordedAction(1, "request_tool", True, "granted"),
+            self.act(2, "click", "1,2"), self.act(3, "type", "x"),
+            self.act(4, "click", "3,4"),
+            self.step(5, "screen", {"action": "shot"}),
+        ]))
+
+    def test_a_reading_streak_does_not_qualify(self):
+        self.assertFalse(autonomous_loop.trace_is_learnable([
+            self.act(1, "read_pixel", "1,2"), self.act(2, "read_pixel", "3,4"),
+            self.act(3, "read_pixel", "5,6")]))
+
+    def test_an_empty_history_does_not_qualify(self):
+        self.assertFalse(autonomous_loop.trace_is_learnable([]))
+
+    def test_the_learner_and_the_pre_check_agree(self):
+        # A trace the pre-check calls learnable must not come back None from the
+        # learner once a human has approved the label. Divergence here means the
+        # dialog was opened for nothing or a real macro was silently dropped.
+        history = [self.act(1, "click", "1,2"), self.act(2, "type", "x"),
+                   self.act(3, "click", "3,4")]
+        self.assertTrue(autonomous_loop.trace_is_learnable(history))
+        with tempfile.TemporaryDirectory() as tmp:
+            target = autonomous_loop.silent_learn_macro(
+                "Save hello", history, macro_dir=Path(tmp) / "macros",
+                remember=lambda text: None,
+                approve_task_name=lambda name: True)
+            self.assertIsNotNone(target)
+
+    def test_the_default_input_vocabulary_is_named_once(self):
+        self.assertEqual(
+            autonomous_loop.DEFAULT_OS_INPUT_TOOLS,
+            ("os_click", "os_type", "click", "type"))
+        import inspect
+        for fn in (autonomous_loop.trace_is_learnable,
+                   autonomous_loop.silent_learn_macro,
+                   autonomous_loop.run_agent_turn):
+            default = inspect.signature(fn).parameters["os_input_tools"].default
+            self.assertIs(default, autonomous_loop.DEFAULT_OS_INPUT_TOOLS, fn.__name__)
+
+
 if __name__ == "__main__":
     unittest.main()

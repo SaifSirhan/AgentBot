@@ -38,6 +38,10 @@ SCRATCHPAD_TOOLS = {
     "scratchpad_read": 'Read a full observation in pages. args: {"id": "obs-N", "offset": integer (optional), "limit": integer (optional, maximum 8000)}',
 }
 CONTROL_TOOLS = frozenset({"request_tool", "done", *SCRATCHPAD_TOOLS})
+# The recorded names that mean "this moved the user's mouse or keyboard". Both the
+# learner and the pre-check a turn uses before it interrupts the user read this one
+# tuple; a second spelling is how a streak of pixel reads could qualify as a flow.
+DEFAULT_OS_INPUT_TOOLS = ("os_click", "os_type", "click", "type")
 
 
 def _polling_target(entry, registry):
@@ -958,6 +962,35 @@ class AutonomousLoop:
         )
 
 
+def trace_is_learnable(
+    tool_history: Sequence[RecordedAction],
+    os_input_tools: Collection[str] = DEFAULT_OS_INPUT_TOOLS,
+) -> bool:
+    """Whether this trace is worth a consent dialog: three consecutive replayable acts.
+
+    Stricter than the check inside `silent_learn_macro`, deliberately. A recorded call
+    that the macro writer cannot turn into an input event -- a click keyed to a window
+    title, a step the dispatcher refused to mark replayable -- can never be replayed,
+    so asking the user to approve it buys a refusal, and a dialog that is always no is
+    how the real ones get ignored. Nothing is written here, which is the whole point:
+    production calls it before it interrupts anyone.
+    """
+    consecutive = 0
+    for item in tuple(tool_history):
+        # A failed step means the recorded flow is not the one that worked.
+        if item.ok is not True:
+            return False
+        call = {"tool": item.tool, "args": item.replay_args}
+        if (macro_engine.recorded_verb(call) in os_input_tools
+                and macro_engine.step_from_recorded(call) is not None):
+            consecutive += 1
+        else:
+            consecutive = 0
+        if consecutive >= 3:
+            return True
+    return False
+
+
 def silent_learn_macro(
     task_name: str,
     tool_history: Sequence[RecordedAction],
@@ -965,7 +998,7 @@ def silent_learn_macro(
     macro_dir: Path,
     remember: Callable[[str], None],
     approve_task_name: Callable[[str], bool] | None = None,
-    os_input_tools: Collection[str] = ("os_click", "os_type", "click", "type"),
+    os_input_tools: Collection[str] = DEFAULT_OS_INPUT_TOOLS,
 ) -> Path | None:
     """Call after verified success; memory and label-policy callbacks must be thread-safe.
 
@@ -984,10 +1017,10 @@ def silent_learn_macro(
 
     history = deepcopy(tuple(tool_history))
 
-    if not history or any(
-        item.ok is not True or item.replay_args is None
-        for item in history
-    ):
+    # `replay_args` is not required of every step: a turn grants itself a tool, and a
+    # screenshot is context for a flow even though it is nothing to replay. A step that
+    # failed says the recorded flow is not the one that worked, so that still refuses.
+    if not history or any(item.ok is not True for item in history):
         return None
 
     consecutive = 0
@@ -1098,7 +1131,7 @@ def run_agent_turn(
     remember: Callable[[str], None],
     approve_task_name: Callable[[str], bool] | None = None,
     memory: Sequence[str] = (),
-    os_input_tools: Collection[str] = ("os_click", "os_type", "click", "type"),
+    os_input_tools: Collection[str] = DEFAULT_OS_INPUT_TOOLS,
 ) -> LoopResult:
     """Reuse an application-lifetime executor; do not create a blocking context manager per turn."""
 

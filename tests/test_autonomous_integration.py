@@ -4,6 +4,7 @@ Run: python -m unittest tests.test_autonomous_integration -v
 """
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -617,6 +618,220 @@ class AutoRoutingTests(unittest.TestCase):
         event.assert_called_once_with(
             "install the adb driver", None, None)
         auto.assert_not_called()
+
+
+class MacroWiringTests(unittest.TestCase):
+    """Roadmap Phase 14: a real `/task` success can become a replayable macro.
+
+    The learner and the macro store were both correct and connected to each other,
+    but no production turn called them, and the production dispatcher left
+    `replay_args` empty, so a trace was unlearnable twice over. These legs drive
+    the live `_run_autonomous_goal` path: the grant, the three input acts, DONE,
+    the goal verdict, and then the consent ask.
+    """
+
+    CLICKS = [
+        '{"tool":"request_tool","input":"input_control"}',
+        '{"tool":"input_control","args":{"action":"click","input":"120,240"}}',
+        '{"tool":"input_control","args":{"action":"type","input":"hello"}}',
+        '{"tool":"input_control","args":{"action":"click","input":"16,40"}}',
+    ]
+
+    def setUp(self):
+        agent._clear_turn_route()
+        self.addCleanup(agent._clear_turn_route)
+        for patcher in (
+                mock.patch.object(agent, "GROUP_MODE", False),
+                mock.patch("rag_tool.search_documents", return_value=""),
+                mock.patch.object(agent, "_autonomous_native_reply",
+                                  return_value=None),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = Path(tmp.name) / "macros"
+        self.notes = []
+        self.asked = []
+        for patcher in (
+                mock.patch.object(agent.macro_engine, "macros_dir",
+                                  return_value=self.store),
+                mock.patch.object(agent, "remember_fact",
+                                  side_effect=self.notes.append),
+                mock.patch.object(agent.kali_bus, "request_action_approval",
+                                  side_effect=self.approve),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def approve(self, objective, actions, kind="action", timeout=120):
+        self.asked.append({"objective": objective, "actions": actions,
+                           "kind": kind, "timeout": timeout})
+        return self.decision
+
+    decision = True
+
+    def turn(self, replies, goal="get the editor ready in the open window"):
+        replies = iter(list(replies) + [
+            "DONE", '{"goal_met":true,"reason":"the flow ran"}'])
+        with mock.patch.object(agent, "ask_llm_direct",
+                               side_effect=lambda _p: next(replies)),                 mock.patch.object(agent, "execute_tool", return_value="ok"):
+            return agent._run_autonomous_goal(goal)
+
+    def learnable(self):
+        return self.turn(self.CLICKS)
+
+    def recorded(self, step_log):
+        return [line for line in step_log if "macro" in line.lower()]
+
+    # ------------------------------------------------------------------
+    # The dispatcher has to hand over what it can replay
+    # ------------------------------------------------------------------
+    def test_an_input_act_is_recorded_with_its_replay_arguments(self):
+        seen = []
+
+        def capture(goal, history):
+            seen.append(list(history))
+            return ""
+
+        with mock.patch.object(agent, "_macro_learn_lines", side_effect=capture):
+            self.learnable()
+        self.assertEqual(len(seen), 1, seen)
+        acts = [item for item in seen[0] if item.tool == "input_control"]
+        self.assertEqual(len(acts), 3, [i.tool for i in seen[0]])
+        self.assertEqual(acts[0].replay_args,
+                         {"action": "click", "input": "120,240"})
+        self.assertEqual(acts[1].replay_args,
+                         {"action": "type", "input": "hello"})
+
+    def test_a_non_input_act_still_records_no_replay_arguments(self):
+        seen = []
+
+        def capture(goal, history):
+            seen.append(list(history))
+            return ""
+
+        replies = [
+            '{"tool":"request_tool","input":"web"}',
+            '{"tool":"web","args":{"action":"search","input":"deepseek"}}',
+        ]
+        with mock.patch.object(agent, "_macro_learn_lines", side_effect=capture):
+            self.turn(replies)
+        read = [i for i in seen[0] if i.tool == "web"]
+        self.assertEqual(len(read), 1)
+        self.assertIsNone(read[0].replay_args)
+
+    # ------------------------------------------------------------------
+    # The consent ask
+    # ------------------------------------------------------------------
+    def test_a_verified_flow_with_input_acts_asks_the_human(self):
+        self.decision = False
+        self.learnable()
+        self.assertEqual(len(self.asked), 1, self.asked)
+        self.assertEqual(self.asked[0]["kind"], "macro")
+
+    def test_the_ask_names_the_label_and_shows_the_keystrokes(self):
+        self.decision = False
+        self.learnable()
+        body = "\n".join(" ".join(row) for row in self.asked[0]["actions"])
+        self.assertIn("hello", body)      # a stored type step is shown, not hidden
+        self.assertIn("120,240", body)    # and so is where the click lands
+        self.assertIn("get the editor ready", self.asked[0]["objective"])
+
+    def test_a_research_only_success_never_opens_a_dialog(self):
+        self.decision = False
+        replies = [
+            '{"tool":"request_tool","input":"web"}',
+            '{"tool":"web","args":{"action":"search","input":"deepseek"}}',
+            '{"tool":"web","args":{"action":"search","input":"kestrel"}}',
+            '{"tool":"web","args":{"action":"search","input":"router"}}',
+        ]
+        step_log = self.turn(replies)
+        self.assertEqual(self.asked, [])
+        self.assertEqual(self.notes, [])
+        self.assertEqual(self.recorded(step_log), [])
+
+    def test_a_flow_that_never_verified_never_opens_a_dialog(self):
+        # Three replayable acts, so the only thing standing between this turn and a
+        # consent dialog is the verdict: an unverified turn keeps no muscle memory.
+        self.decision = False
+        replies = iter(self.CLICKS + ['{"tool":"request_tool","input":"no_such_tool"}'])
+        with mock.patch.object(agent, "ask_llm_direct",
+                               side_effect=lambda _p: next(replies)), \
+                mock.patch.object(agent, "execute_tool", return_value="ok"):
+            step_log = agent._run_autonomous_goal("get the editor ready")
+        joined = "\n".join(step_log)
+        self.assertNotIn("Execution and goal checks passed", joined)
+        self.assertEqual(self.asked, [])
+        self.assertEqual(self.notes, [])
+
+    def test_recording_a_macro_never_replays_it(self):
+        # Consent here is to *store* a flow. A recorder that also played it back
+        # would move the user's mouse on the strength of a yes about a file.
+        self.decision = True
+        with mock.patch("os_control.click_coordinates") as click, \
+                mock.patch("os_control.type_text") as typed, \
+                mock.patch.object(agent.macro_engine, "run_macro") as play:
+            self.learnable()
+        click.assert_not_called()
+        typed.assert_not_called()
+        play.assert_not_called()
+
+    # ------------------------------------------------------------------
+    # What an approval buys
+    # ------------------------------------------------------------------
+    def test_an_approved_flow_lands_in_the_store_that_play_macro_reads(self):
+        self.decision = True
+        step_log = self.learnable()
+        names = sorted(p.stem for p in self.store.glob("learned-*.json"))
+        self.assertEqual(len(names), 1, sorted(p.name for p in self.store.glob("*.json")))
+        steps = agent.macro_engine.load_macro(names[0], directory=self.store)
+        self.assertEqual(steps, [
+            {"action": "click", "x": 120, "y": 240},
+            {"action": "type", "text": "hello"},
+            {"action": "click", "x": 16, "y": 40},
+        ])
+        self.assertIn(names[0], "\n".join(step_log))
+
+    def test_an_approved_flow_writes_one_durable_note(self):
+        self.decision = True
+        self.learnable()
+        self.assertEqual(len(self.notes), 1, self.notes)
+        self.assertIn("play_macro", self.notes[0])
+        stems = [p.stem for p in self.store.glob("learned-*.json")]
+        self.assertIn(stems[0], self.notes[0])
+
+    def test_a_denied_ask_writes_no_file_and_keeps_no_note(self):
+        self.decision = False
+        step_log = self.learnable()
+        self.assertFalse(self.store.exists() and any(self.store.glob("*.json")))
+        self.assertEqual(self.notes, [])
+        joined = "\n".join(step_log)
+        self.assertNotIn("learned macro", joined.lower())
+
+    def test_a_long_goal_becomes_a_bounded_legal_label(self):
+        self.decision = True
+        goal = "open the editor and " + "type the quarterly report " * 30
+        self.turn(self.CLICKS, goal=goal)
+        stems = [p.stem for p in self.store.glob("learned-*.json")]
+        self.assertEqual(len(stems), 1, stems)
+        self.assertIsNotNone(agent.macro_engine.MACRO_NAME_RE.fullmatch(stems[0]))
+        self.assertLessEqual(len(stems[0]), 64)
+
+    def test_a_recorder_crash_does_not_break_the_turn(self):
+        self.decision = True
+        with mock.patch.object(agent.autonomous_engine, "silent_learn_macro",
+                               side_effect=OSError("disk gone")):
+            step_log = self.learnable()
+        joined = "\n".join(step_log)
+        self.assertIn("the flow ran", joined)          # the real answer still lands
+        self.assertIn("Could not record a macro", joined)
+        self.assertEqual(self.notes, [])
+
+    def test_a_successful_turn_offers_at_most_one_ask(self):
+        self.decision = True
+        self.learnable()
+        self.assertEqual(len(self.asked), 1)
 
 
 if __name__ == "__main__":

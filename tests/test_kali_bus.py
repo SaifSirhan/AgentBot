@@ -525,7 +525,10 @@ class ApprovalTitleTests(unittest.TestCase):
                             # service and the thing leaving, because a reader decides
                             # from this line before they scroll to the payload.
                             ("typefully", "Typefully post approval"),
-                            ("whatsapp", "WhatsApp message approval")):
+                            ("whatsapp", "WhatsApp message approval"),
+                            # Phase 14: the ask that stores a flow for later replay. No
+                            # message leaves, so the title names the file, not a channel.
+                            ("macro", "Macro recording approval")):
             with self.subTest(kind=kind):
                 self.assertEqual(
                     kali_bus.format_approval_title({"kind": kind}), title)
