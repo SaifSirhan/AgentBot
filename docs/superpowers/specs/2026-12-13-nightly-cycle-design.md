@@ -1,7 +1,10 @@
 # The Nightly Cycle — "Go to sleep, wake up better"
 
 Date: 2026-12-13
-Status: Design for approval — nothing in this file is implemented
+Status: Implemented 2026-12-13 in `4322725`. This file is the approved design as written; where
+the build departed from it — the catch-up runs all legs under a 48 h window rather than inventory
+only, and the curriculum leg ships refused — `docs/KESTREL_AUTONOMY_ROADMAP.md` §Phase 12
+**Landed** / **Premise corrections** is authoritative.
 Scope: roadmap Phase 12 (all of it) + the free half of Phase 11. No paid eval run.
 
 Standing rulings this design obeys, verbatim:

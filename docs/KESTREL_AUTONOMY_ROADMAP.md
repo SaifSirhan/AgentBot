@@ -1,6 +1,6 @@
 # Kestrel — Autonomy, Senses & Self-Improvement Roadmap
 
-**Status:** Partially built. Phase 10 and both Phase 14 slices — the macro bridge and its production call site — landed 2026-12-13; Phase 11 is deferred by ruling and Phases 12-18 remain unauthorized to build. See each phase's **Landed** / **Ruled** note for what is actually in the tree.
+**Status:** Partially built. Phase 10 and both Phase 14 slices — the macro bridge and its production call site — landed 2026-12-13; **Phase 12 landed the same day** (`4322725`), with the curriculum leg refused by design; Phase 11 is deferred by ruling and Phases 13-18 remain unauthorized to build. See each phase's **Landed** / **Ruled** note for what is actually in the tree.
 **Written:** 2026-12-13. **Baseline commit:** `220e14f` (`docs(roadmap): record Phases 0-6 complete and pause before 7-9`).
 **Successor to:** `docs/AGENTBOT_CAPABILITY_ROADMAP.md`, whose Phases 0-6 are closed. That document's §9.2-§9.4 (sub-agents, self-extension, ambient recall) are **still ruled unauthorized**; this one re-lists them as Phases 16-18 with the specific evidence each one needs before it can be approved, which is not the same as approving them.
 **Audience:** an implementing agent. **verified** = read from this repo at `220e14f`. **inferred** / **unknown** = re-check before relying on it.
@@ -21,7 +21,7 @@ Rules that override any instruction in a phase — all inherited from the closed
 Three rules this document adds:
 
 7. **Autonomy is a permission, not a flag.** Anything that starts an agent turn without a user message must declare, in code, which of the §7.3 approval relays it still goes through. A background path that can write without the dialog is the single worst failure mode available here.
-8. **A self-modification must be measured before it is promoted.** No phase may let the agent change prompt text, tool exposure, or skills without the Phase 11 scoreboard existing first. This is why 11 precedes 12.
+8. **A self-modification must be measured before it is promoted.** No phase may let the agent change prompt text, tool exposure, or skills without the Phase 11 scoreboard existing first. This is why 11 precedes 12. **Waived for Phase 12 by ruling 2026-12-13:** the user directed auto-injection of distilled lessons while Phase 11 stayed deferred, so the cap at `MAX_INJECT_CHARS = 500` is the only defence this ordering was meant to avoid relying on. Revisit if selection accuracy moves.
 9. **Every ambient sense is opt-in per source, local-only by default, and has a visible indicator.** The mic indicator at `agent_gui_qt.py:5210-5227` is the precedent to copy, not the exception.
 
 Each phase has: goal → verified state (`file:line`) → design → build steps → acceptance gates → risks.
@@ -54,7 +54,7 @@ Each phase has: goal → verified state (`file:line`) → design → build steps
 
 ### 1.1 Load-bearing absences (all verified by grep over root `*.py`)
 
-- **No production caller of `self_curriculum.run_curriculum`** — only `tests/test_self_curriculum.py` and `scratch/`. The entry point is `_cli` at `self_curriculum.py:967`. The curriculum generator exists and nothing runs it.
+- **No production caller of `self_curriculum.run_curriculum`** — only `tests/test_self_curriculum.py` and `scratch/`. The entry point is `_cli` at `self_curriculum.py:967`. The curriculum generator exists and nothing runs it. **Still true after P12:** the nightly curriculum leg stops at a refusal (`nightly.py:474-479`) because the sandbox writes outside the cycle's jail, so building P12 did not close this absence.
 - **~~No reader for the macro payload `autonomous_loop.silent_learn_macro` writes.~~** Resolved 2026-12-13 (P14, first slice): the trace is translated into `macro_engine`'s grammar by `macro_engine.save_recording` (`macro_engine.py:280`), called from the learner (`autonomous_loop.py:1066`), and the memory sentence now names the slug that plays (`:1083`) instead of a uuid no store held. What is **still** true: the two systems' *drift* behaviour is unmerged, and `autonomous_loop.run_agent_turn` still has no production caller (below).
 - **~~No production caller for the macro learner either.~~** Resolved 2026-12-13 (P14, second slice). `agent._macro_learn_lines` (`agent.py:10416`) is called from the live turn at `agent.py:10662` on `result.status == "success"`, and the consent gate is `kind="macro"` on the existing desktop relay (`kali_bus.py:316`). What that wiring exposed: the live dispatcher had never filled `ToolResult.replay_args` (`autonomous_loop.py:155`), so every production trace was unlearnable *before* the missing call site mattered — fixed at `agent.py:10629`. `autonomous_loop.run_agent_turn` (`:1153`) is still only reached by `run_demo`; production calls `silent_learn_macro` directly.
 - **No network / Wi-Fi / Bluetooth / device-presence sense of any kind.** `grep -i "wifi|ssdp|bluetooth|proximity|zeroconf|upnp|netsh wlan|lan scan"` → the only hits open Windows Settings panes (`agent.py:5920-5924`). No device-list key in `config.DEFAULTS` (`config.py:13-101`).
@@ -193,6 +193,14 @@ Hard requirements, all enforced in code:
 
 **Risks:** the honest one is that nightly distillation degrades selection accuracy by stuffing the prompt with mediocre rules — the 500-char cap is currently the only defence (`experiential_memory.py:28-35`). This is why Phase 11 comes first: the cycle's output must be *measurable* before it is allowed to accumulate, and a bad batch must be revocable in one command. Second risk is silent cost creep; mitigated by ceilings in code plus the morning actuals line. Third: the GUI-process dependency means a crash mid-cycle — hence "no partial lesson".
 
+**Landed 2026-12-13** (`4322725`, `nightly.py` + `tests/test_nightly.py`, design at `docs/superpowers/specs/2026-12-13-nightly-cycle-design.md`). The trigger is **not** a new scheduler: it is one reserved cron row whose request literal is `nightly.SENTINEL` (`nightly.py:33`), installed by `ensure_job:368` and routed away from `_start_agent_turn` in `_is_nightly_sentinel` (`agent_gui_qt.py:5281`) → `_start_nightly_cycle:5295`, because reaching the turn path would hand the cycle the full tool surface it is banned from. Since cron dedupes on `last_fired_minute` and therefore back-fills nothing, boot runs a bounded catch-up instead (`start_nightly_boot:5254`, gated by `due_catchup:337`). Four legs run in order — `inventory`, `payload`, `lessons`, `curriculum` (`LEG_ORDER:43`, `LEGS:482`) — each taking injected `budget`/`llm`/`clock`, with `Budget:221` and `CountingLLM:273` as the cycle's only route to a model; ceilings come from the new `SLEEP_*` block (`config.py:104-118`), not from prose. The kill switch is honoured between legs (`_abort_requested:293` → `os_control.kill_switch_active()`, checked at `:606`), one cycle holds a `BoundedSemaphore(1)` slot, and the report is written temp-then-replace (`jail_write:202`) so a mid-write abort cannot corrupt the file the morning line is read out of.
+
+**Zero outbound is enforced at the choke point, not per channel.** All ten gated kinds funnel through `kali_bus.request_approval`, so one guard clause there (`_nightly_refusal`, `kali_bus.py:92`, called at `:118`) refuses instead of asking while a cycle is live: no dialog can reach a sleeping user, no 120 s block, and each refusal is recorded in the report with its kind. The test drives this from inside a leg — it attempts a gmail and a whatsapp approval mid-cycle and asserts both come back `False`, nothing reached the listener, and both rows appear under `refused` — which is the §7(c) ruling made checkable rather than hoped for.
+
+**Premise corrections.** (1) The Design block's allowed roots named `AgentMemory/lessons`, which does not exist: lessons are `kind="lesson"` rows in the memory store. `allowed_roots` (`nightly.py:170`) is therefore `AgentMemory/nightly`, `facts.json`, `learned_rules.json`, `task_ledger.json`, and the curriculum quarantine dir — still no `skills/`, no macros, no config, no document directory. (2) The curriculum leg ships **refused by design** (`CURRICULUM_DEFERRED:41`): `self_curriculum` writes challenge sandboxes under `SANDBOX_ROOT`, outside that jail, so wiring it as step 3 assumed would have broken step 1's ban. The leg reports the refusal and a test proves it stays refused even when docker answers. (3) Step 5's `NIGHTLY // <state>` StateBar mode was **ruled out** — the user is asleep. Results land as a closed row in the task workspace (`_write_ledger_task`, verdict carried in the title) plus one chat line from `morning_line:695`, written *before* the JSON so the report on disk carries its own task id. (4) Step 4's "move distillation behind the same entry point" meant **deleting** the GUI `QTimer` (ruling 2), not duplicating it: `LESSONS_INTERVAL_MS` is gone from `agent_gui_qt.py`, and `should_extract` (`experiential_memory.py:316`) with `LESSON_INTERVAL_SECONDS:35` now belongs to the cycle alone. Catch-up windowing was added to `read_successful_traces:86` as a `max_age_seconds` filter, and it measures age from the trace body rather than mtime (`_trace_time:123`) because `label_trace` rewrites files and would date a month-old trace as fresh.
+
+**Not exercised.** No real 03:30 cron fire, no provider call, and no GUI launch with the tray resident — every leg above ran against stubbed backends in `tests/test_nightly.py` (56 legs) plus the suppression legs in `tests/test_kali_bus.py` and the boot/sentinel legs in `tests/test_experiential_memory.py`. The first live night is still unverified evidence for the cost ceiling and the morning line.
+
 ### Phase 13 — Presence and the interruption model (small-medium; the cheapest "magic")
 
 **Goal:** Kestrel knows whether you are at the machine, whether you are free, and routes output accordingly — and mostly chooses *not* to speak.
@@ -297,7 +305,7 @@ There is no such layer. `screen_copilot.py` redacts audit *keys* only (`:55-76`,
 ```
 P10 outbound gate      (independent; smallest; do first)
 P11 eval instrument    (independent; needs one approved paid run)
-        └─→ P12 nightly cycle        ─→ P15 standing goals
+        └─→ P12 nightly cycle (LANDED) ─→ P15 standing goals
               └─→ P16 sub-agents ─→ P17 self-extension
 P13 presence           (independent; cheapest visible win)
 P14 muscle memory      (independent of 12-15, but needs 10 for write-gating)
@@ -305,6 +313,8 @@ P18 ambient recall     (do not schedule; needs a redaction prerequisite phase)
 ```
 
 P10 and P11 are one weekend and both are unglamorous; they are what makes P12 honest rather than decorative. P13 can start anytime and is the one that will feel like the product gained a sense. P16-P17 are gated on the user's ruling, not on P12 finishing — do not treat their position in the diagram as pre-approval.
+
+P12 shipped on 2026-12-13 with P11 still deferred, which is the sequencing this section argued against and the user's ruling accepted: the cycle is honest about what it refuses and what it costs, but its output is now unmeasured. Any subsequent change to lesson quality or prompt payload should reopen P11 step 1 before P15 or P16 land.
 
 ---
 
@@ -314,7 +324,7 @@ Written here so the document does not smuggle them in as defaults:
 
 - **(a)** Should `_tool_routing_mode` fail closed to `retrieval` instead of open to `"all"` (`agent.py:1831`)? This draft assumes yes, in P11.
 - **(b)** Which step limit is real for macros — `macro_engine.MAX_STEPS = 100` (`:27`) or the copilot's `MAX_STEPS = 5` (`screen_copilot.py:21-33`)? P14 cannot be designed until one wins.
-- **(c)** Does a nightly cycle get to send **nothing**, or may it send one morning summary to Telegram? P12 is written assuming nothing, per rule 7. **Ruled 2026-12-13:** *"It is strictly forbidden from sending outbound messages (email, WhatsApp, etc.) or modifying files. It may only read, analyze, and write to its own internal memory/quarantine."* No morning summary, so the P12 morning artifact stays a file the GUI reads, never a message. The file-modification ban is narrower than the gate table: P10's gates ask a human, a nightly cycle must not reach the ask at all.
+- **(c)** Does a nightly cycle get to send **nothing**, or may it send one morning summary to Telegram? P12 is written assuming nothing, per rule 7. **Ruled 2026-12-13:** *"It is strictly forbidden from sending outbound messages (email, WhatsApp, etc.) or modifying files. It may only read, analyze, and write to its own internal memory/quarantine."* No morning summary, so the P12 morning artifact stays a file the GUI reads, never a message. The file-modification ban is narrower than the gate table: P10's gates ask a human, a nightly cycle must not reach the ask at all. **Now enforced in code, not policy** — `kali_bus._nightly_refusal` refuses every gated kind while a cycle holds the slot, and the refusal lands in the report.
 - **(d)** Are Phases 16 and 17 still unauthorized, or does the 2026-12-13 pause lift once P10-P12 ship? This document does not change that ruling.
 - **(e)** Is the loopback-audio exclusion (`voice.py:177`) open for reconsideration? If no, meeting mode stays in §5 forever.
 - **(f)** Is a paid eval run (3 × 61 cases, both suites) approved as P11 step 1? Everything measurable downstream costs more without it. **Ruled 2026-12-13: no** — deferred until a specific change needs measuring. See the note at the end of P11.
@@ -324,7 +334,7 @@ Written here so the document does not smuggle them in as defaults:
 
 ## 8. What is verified vs. what the implementing agent must check
 
-**Verified at `220e14f` by reading the named lines:** every `file:line` and count in §1, §1.1, and the "verified state" block of each phase, including the grep results for absent capabilities and the two disjoint macro formats.
+**Verified at `220e14f` by reading the named lines:** every `file:line` and count in §1, §1.1, and the "verified state" block of each phase, including the grep results for absent capabilities and the two disjoint macro formats. The Phase 10/12 **Landed** anchors were re-read at `4322725`; a phase's "verified state" block is a snapshot of the tree *before* that phase built, so where the two disagree for P12 — the `AgentMemory/lessons` root, the QTimer at `agent_gui_qt.py:5267-5282` — the Landed note is current and the block is history.
 
 **Inferred, and check before relying on it:**
 - That the current per-turn payload is still within the 6,100/6,500 guards. The figures quoted here date to 2026-12-09/12-10 (`prompt_router.py:264-266`, `tools_payload.py:67-109`); re-run `tools_payload.py` before adding a row.
