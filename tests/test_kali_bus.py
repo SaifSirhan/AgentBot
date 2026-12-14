@@ -526,6 +526,9 @@ class ApprovalTitleTests(unittest.TestCase):
                             # from this line before they scroll to the payload.
                             ("typefully", "Typefully post approval"),
                             ("whatsapp", "WhatsApp message approval"),
+                            # Phase 10's third channel: a DM back out of the user's own
+                            # account, often to someone who messaged first unprompted.
+                            ("instagram", "Instagram message approval"),
                             # Phase 14: the ask that stores a flow for later replay. No
                             # message leaves, so the title names the file, not a channel.
                             ("macro", "Macro recording approval")):

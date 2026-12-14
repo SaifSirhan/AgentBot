@@ -6,8 +6,11 @@ user's own account (via instagrapi — same philosophy as telegram_user.py
 using Telethon). Feeds inbound messages through agent.run_agent_turn and
 sends the reply back.
 
-Only replies to inbound messages. Never sends unsolicited DMs.
-Hard-caps outbound messages at 10/hour to reduce ban risk.
+Every outbound message -- a reply to an inbound DM or a note to self -- leaves through
+one funnel: the hourly window first, then a human yes from kali_bus. Nothing else may
+call `client.direct_send`. Replies to strangers therefore need someone at the GUI, which
+is the point: an inbound DM is attacker-chosen text, and an unattended reply from this
+account can carry the agent's context out to whoever sent it.
 
 This module owns its own conversation history, separate from the GUI's
 conversation.json, so Instagram DMs never mix with the desktop chat.
@@ -28,6 +31,7 @@ except Exception:
 
 import agent as _agent
 import config as _cfg
+import kali_bus
 
 _IG_SESSION = Path(_cfg.memory_path("ig_session.json"))
 _IG_STATE   = Path(_cfg.memory_path("ig_state.json"))
@@ -35,6 +39,11 @@ _IG_LOG     = Path(_cfg.memory_path("ig_activity.log"))
 
 _IG_HISTORY = Path(_cfg.memory_path("conversation_instagram.json"))
 _IG_HISTORY_CAP = 40  # matches agent.MAX_HISTORY_ENTRIES
+
+# The outbound window. Counted in code, not in the prompt, so nothing that reaches
+# this module has to be told twice.
+SEND_LIMIT = 10
+SEND_WINDOW_SECONDS = 3600
 
 _active_adapter = None
 
@@ -210,31 +219,65 @@ class InstagramAdapter:
             reply = f"(error: {e})"
 
         if reply and not reply.startswith("ERROR"):
-            self._send(tid, reply)
-            hist.append(f"assistant: {reply}")
+            # Only a message that actually left belongs in the conversation. Recording a
+            # denied reply would tell the next turn it had already answered.
+            if self._send(tid, reply):
+                hist.append(f"assistant: {reply}")
         _save_ig_history(hist)
 
     def _can_send(self) -> bool:
         now = time.time()
-        self._send_times = [t for t in self._send_times if now - t < 3600]
-        return len(self._send_times) < 10
+        self._send_times = [t for t in self._send_times
+                            if now - t < SEND_WINDOW_SECONDS]
+        return len(self._send_times) < SEND_LIMIT
 
-    def _send(self, thread_id: str, text: str):
+    def _deliver(self, text: str, thread_id: str = "", to_self: bool = False) -> bool:
+        """The one way a message leaves this account.
+
+        The window and the ask both live here instead of in the callers so a path
+        cannot be added later that reaches `direct_send` without passing them. A
+        denial spends nothing -- the slot is only taken by a message that actually
+        went out, so a no, a failed send, and a headless run all leave the window
+        intact for the next message the user might approve.
+        """
+        if not (text or "").strip():
+            return False
+        target = "self" if to_self else str(thread_id)
+        # Checked before the window: a message this relay cannot carry honestly is
+        # refused, not approved on a preview of its first 300 characters.
+        if len(text) > kali_bus.MAX_TOKEN_CHARS:
+            _log(f"send refused — {len(text)} chars is past the dialog's "
+                 f"{kali_bus.MAX_TOKEN_CHARS}-char bound: {text[:60]}")
+            return False
         if not self._can_send():
-            _log(f"send cap reached — dropping reply to {thread_id}")
-            return
+            _log(f"send cap reached — dropping message to {target}")
+            return False
+        if to_self:
+            objective = f'Send an Instagram DM to my own account: "{text[:60]}"'
+            actions = [["direct_send", "self", text]]
+        else:
+            objective = f'Reply on Instagram to DM thread {thread_id}: "{text[:60]}"'
+            actions = [["direct_send", str(thread_id), text]]
+        if not kali_bus.request_action_approval(objective, actions, kind="instagram"):
+            _log(f"send denied — nothing sent to {target}")
+            return False
         try:
-            self.client.direct_send(text, thread_ids=[thread_id])
-            self._send_times.append(time.time())
-            _log(f"sent to {thread_id}: {text[:80]}")
+            if to_self:
+                self.client.direct_send(text, user_ids=[self.client.user_id])
+            else:
+                self.client.direct_send(text, thread_ids=[str(thread_id)])
         except Exception as e:
-            _log(f"send fail to {thread_id}: {e}")
+            _log(f"send fail to {target}: {e}")
+            return False
+        self._send_times.append(time.time())
+        _log(f"sent to {target}: {text[:80]}")
+        return True
 
-    def send_to_self(self, text: str):
-        try:
-            self.client.direct_send(text, user_ids=[self.client.user_id])
-        except Exception as e:
-            _log(f"send_to_self fail: {e}")
+    def _send(self, thread_id: str, text: str) -> bool:
+        return self._deliver(text, thread_id=thread_id)
+
+    def send_to_self(self, text: str) -> bool:
+        return self._deliver(text, to_self=True)
 
 
 def start_gateway(config: dict):

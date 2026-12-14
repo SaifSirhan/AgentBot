@@ -333,6 +333,9 @@ APPROVAL_TITLES = {
     # at the body.
     "typefully": "Typefully post approval",
     "whatsapp": "WhatsApp message approval",
+    # Phase 10: the DM gateway. Same shape as WhatsApp -- a message leaving the
+    # user's own account, to a person who can be a stranger.
+    "instagram": "Instagram message approval",
     # Phase 14: the ask that turns a finished flow into a file that can move the
     # mouse later. Nothing leaves the PC, so the title says what is stored.
     "macro": "Macro recording approval",
