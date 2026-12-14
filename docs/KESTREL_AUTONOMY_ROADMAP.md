@@ -1,6 +1,6 @@
 # Kestrel — Autonomy, Senses & Self-Improvement Roadmap
 
-**Status:** Partially built. Phase 10 and both Phase 14 slices — the macro bridge and its production call site — landed 2026-12-13; **Phase 12 landed the same day** (`4322725`), with the curriculum leg refused by design; Phase 11 is deferred by ruling and Phases 13-18 remain unauthorized to build. See each phase's **Landed** / **Ruled** note for what is actually in the tree.
+**Status:** Partially built. Phase 10 and both Phase 14 slices — the macro bridge and its production call site — landed 2026-12-13; **Phase 12 landed the same day** (`4322725`), with the curriculum leg refused by design; **Phase 11's offline half landed 2026-12-14** — the run index, the arm runner and the variance guard, so Phase 12's auto-injected lessons are now measurable without spending anything, while the paid re-baseline (step 1) stays deferred by ruling. Phases 13, 15-18 remain unauthorized to build. See each phase's **Landed** / **Ruled** note for what is actually in the tree.
 **Written:** 2026-12-13. **Baseline commit:** `220e14f` (`docs(roadmap): record Phases 0-6 complete and pause before 7-9`).
 **Successor to:** `docs/AGENTBOT_CAPABILITY_ROADMAP.md`, whose Phases 0-6 are closed. That document's §9.2-§9.4 (sub-agents, self-extension, ambient recall) are **still ruled unauthorized**; this one re-lists them as Phases 16-18 with the specific evidence each one needs before it can be approved, which is not the same as approving them.
 **Audience:** an implementing agent. **verified** = read from this repo at `220e14f`. **inferred** / **unknown** = re-check before relying on it.
@@ -21,7 +21,7 @@ Rules that override any instruction in a phase — all inherited from the closed
 Three rules this document adds:
 
 7. **Autonomy is a permission, not a flag.** Anything that starts an agent turn without a user message must declare, in code, which of the §7.3 approval relays it still goes through. A background path that can write without the dialog is the single worst failure mode available here.
-8. **A self-modification must be measured before it is promoted.** No phase may let the agent change prompt text, tool exposure, or skills without the Phase 11 scoreboard existing first. This is why 11 precedes 12. **Waived for Phase 12 by ruling 2026-12-13:** the user directed auto-injection of distilled lessons while Phase 11 stayed deferred, so the cap at `MAX_INJECT_CHARS = 500` is the only defence this ordering was meant to avoid relying on. Revisit if selection accuracy moves.
+8. **A self-modification must be measured before it is promoted.** No phase may let the agent change prompt text, tool exposure, or skills without the Phase 11 scoreboard existing first. This is why 11 precedes 12. **Waived for Phase 12 by ruling 2026-12-13:** the user directed auto-injection of distilled lessons while Phase 11 stayed deferred, so the cap at `MAX_INJECT_CHARS = 500` is the only defence this ordering was meant to avoid relying on. Revisit if selection accuracy moves. That revisit is now instrumented: since 2026-12-14 a lessons-on versus lessons-off comparison can be adjudicated by `evals.compare_runs`, and a delta inside ±0.04 comes back `noise` rather than progress.
 9. **Every ambient sense is opt-in per source, local-only by default, and has a visible indicator.** The mic indicator at `agent_gui_qt.py:5210-5227` is the precedent to copy, not the exception.
 
 Each phase has: goal → verified state (`file:line`) → design → build steps → acceptance gates → risks.
@@ -142,7 +142,7 @@ Order is load-bearing. 10-11 are cheap and unlock honest measurement; 12 is the 
 
 **Goal:** turn the eval from a script that writes JSON files into an instrument a promotion rule can depend on. Nothing in Phases 12-17 is trustworthy without this.
 
-**Verified state:** runs land at `RUNS_DIR/<timestamp>_<run_id>[_aggregate].json` (`evals.py:373`), are found by substring glob (`:474`), scored by `_score_results:273`, aggregated across repeats by `summarize_selection_runs:326` (which already yields `flip_rate`, `mean_*`, `worst_*`), and compared per-case by `diff_runs:456`. There is no two-arm runner and no index. `tests/test_eval_suite.py:637` pins the CLI metric names.
+**Verified state:** runs land at `RUNS_DIR/<timestamp>_<run_id>[_aggregate].json` (`evals.py:373`), are found by substring glob (`:474`), scored by `_score_results:273`, aggregated across repeats by `summarize_selection_runs:326` (which already yields `flip_rate`, `mean_*`, `worst_*`), and compared per-case by `diff_runs:456`. There is no two-arm runner and no index. `tests/test_eval_suite.py:637` pins the CLI metric names. *(Superseded 2026-12-14 by the Landed note below: an index, an arm runner and a variance guard now exist; the line above describes the tree this phase was written against.)*
 
 **Design:** three additions, all offline-capable, no provider spend to build.
 - **Index:** a `runs.jsonl` append-on-write beside `_write_run`, carrying `{run_id, timestamp, suite, commit, provider, routing_mode, k, repeats, pass_rate, scored_cases, format_miss_rate, flip_rate}`. Queryable history is the feature.
@@ -161,6 +161,19 @@ Order is load-bearing. 10-11 are cheap and unlock honest measurement; 12 is the 
 **Risks:** the eval is only 61 cases, so "statistically meaningful" is aspirational here. Mitigation is to report bands, never points, and to grow the suite only in versioned additions.
 
 **Ruled 2026-12-13: deferred, and no paid run.** "Do NOT spend money on a paid eval run right now. We will defer Phase 11 until we actually need to measure a change." So step 1 (the 3 × 61 re-baseline, §7 item f) stays unspent, and every number this document quotes from 2026-12-09/12-10 remains the standing figure until a change actually needs measuring. The offline half of this phase — the `runs.jsonl` index, the two-arm runner, the variance guard — was not ruled out; it just has no reason to be built yet, since there is no candidate change to compare.
+
+**Landed 2026-12-14 — the offline half, still unspent.** The ruling's waiting condition has arrived: Phase 12 ships auto-injected lessons, so a candidate change exists and has to be measurable before anyone pays to measure it. Steps 2 and 3 are built; step 1 (paid), step 4 (`selection_v3`) and step 5 (§7 item a) are untouched.
+
+- **Index:** `_write_run` (`evals.py:530`) appends one row per run to `evals/runs/runs.jsonl` (`_index_path:418`), beside the run JSON files it indexes. Row shape is `INDEX_FIELDS:409` — `run_id, timestamp, suite, arm, commit, force_provider, repeats, pass_rate, selection_accuracy, scored_cases, format_miss_rate, flip_rate, aggregate, lesson_chars, stubbed, routing_mode, k, file`. Queryable through `read_index:462` / `find_runs:488`, rebuildable through `reindex:502`, which dedupes by `run_id` so the 62 runs predating the index came in without double-counting. A torn last line is skipped rather than failing every query; an index that cannot be written sets `index_error` and keeps the measurement.
+- **Arms:** `arm_spec:662` validates the levers when the arm is *named* (bad routing mode, `k <= 0`, non-boolean lessons, non-callable stub all raise), `use_arm:700` applies them by wrapping `config.load_config`, `experiential_memory.learned_lessons_block` and `agent._call_llm`, and `run_arm:774` reads the levers back through the agent's own accessors **before the first case goes out** and refuses the run if they did not take. Nothing is written to config.json — a crashed arm must not leave the assistant routed differently.
+- **Variance guard:** `variance_band:835` starts at the measured `NOISE_BAND = 0.04` (`:35`) and only grows, raised by any arm's own `flip_rate` or its mean-to-worst spread. `comparability:856` blocks a subtraction across differing suite, commit, provider or `scored_cases`; `compare_runs:879` returns `win` / `loss` / **`noise`** / `incomparable` and quotes `_floor_fields` (pass rate, denominator, format-miss rate, flip count, commit) on both sides rather than a bare number. `main:1225` maps the verdict to an exit code — 0 win, 1 noise, 2 loss, 3 incomparable — so a promotion rule can read status instead of prose.
+- **Oracle generator:** `oracle_probe:987` regenerates `docs/reports/item86-oracle-probe-2026-12-09.json` from the tree at zero cost. Republished as `docs/reports/oracle-probe-2026-12-14.json`, and it reproduces the hand-made numbers exactly: `complete` 56/56, `weak` 52/56 = 0.9286, and the four `weak` misses are precisely the four cases carrying `expected_input_contains`.
+
+**Gate results.** *Same tree twice reproduces the conclusion:* the same stubbed arm run twice on one commit compares as `delta 0.0 → noise`, both directions. *A stubbed run costs zero tokens:* the whole `selection_v2` suite runs under `--rehearse` with `agent._call_llm` replaced; every test module in the suite additionally patches the real transport to raise, so a leak fails the run rather than billing it. *The guard rejects a synthetic +0.01:* 0.8571 → 0.8671 on identical metadata comes back `noise`, and a worsening of the same size is `noise` rather than a regression. *The oracle shape has a repo generator:* above. 45 legs in `tests/test_eval_scoreboard.py`, all red-then-green under a 20-mutation sweep (`scratch/scoreboard_mutation.py`, untracked; 20/20 caught, including "noise band dropped to zero", "commit differences ignored" and "a silent arm still scores"). The free rehearsal of the whole path over the shipped suite is `scratch/scoreboard_rehearsal.py`, also untracked.
+
+**What the index found immediately.** Two recorded runs on the *same* commit `929c5c3`, eleven minutes apart, published 0.6098 and 0.6757 selection accuracy — with denominators of 41 and 37. Under the new rule they are `incomparable`, not a 6.6-point swing: `selection_accuracy` divides only by cases that chose a tool, so what moved was partly how often the provider chose one. That is the 2026-12-09 failure mode in miniature, and it was invisible while comparisons were prose.
+
+**Not proven.** The ±0.04 band is inherited from a 49-case observation on 2026-12-09 and has not been re-measured across 61 cases or under the collapsed action-addressed scorer; re-measuring it is exactly what step 1 costs money to do. The rehearsal arms measure the harness, not the agent — a `fixture-echo` arm scores 1.0 by construction. `run_arm` has only ever been executed against stubs, so the paid path through an arm (real provider, real retrieval ranker) is unrehearsed end to end, and `--repeats>1` under an arm has not been run at all.
 
 ### Phase 12 — The nightly cycle: go to sleep, wake up better (medium-large)
 
@@ -312,7 +325,7 @@ There is no such layer. `screen_copilot.py` redacts audit *keys* only (`:55-76`,
 
 ```
 P10 outbound gate      (independent; smallest; do first)
-P11 eval instrument    (independent; needs one approved paid run)
+P11 eval instrument    (offline half LANDED; the baseline number needs one paid run)
         └─→ P12 nightly cycle (LANDED) ─→ P15 standing goals
               └─→ P16 sub-agents ─→ P17 self-extension
 P13 presence           (independent; cheapest visible win)
@@ -322,7 +335,7 @@ P18 ambient recall     (do not schedule; needs a redaction prerequisite phase)
 
 P10 and P11 are one weekend and both are unglamorous; they are what makes P12 honest rather than decorative. P13 can start anytime and is the one that will feel like the product gained a sense. P16-P17 are gated on the user's ruling, not on P12 finishing — do not treat their position in the diagram as pre-approval.
 
-P12 shipped on 2026-12-13 with P11 still deferred, which is the sequencing this section argued against and the user's ruling accepted: the cycle is honest about what it refuses and what it costs, but its output is now unmeasured. Any subsequent change to lesson quality or prompt payload should reopen P11 step 1 before P15 or P16 land.
+P12 shipped on 2026-12-13 with P11 still deferred, which is the sequencing this section argued against and the user's ruling accepted: the cycle was honest about what it refuses and what it costs, but its output was unmeasured. That gap closed on 2026-12-14 for everything that can be closed free — P11's index, arms and variance guard are in the tree, so a lessons-on versus lessons-off question now has an instrument and an exit code. What is still missing is the one thing that costs money: a real baseline number to point the instrument at. Any subsequent change to lesson quality or prompt payload should reopen P11 step 1 before P15 or P16 land.
 
 ---
 
@@ -342,12 +355,12 @@ Written here so the document does not smuggle them in as defaults:
 
 ## 8. What is verified vs. what the implementing agent must check
 
-**Verified at `220e14f` by reading the named lines:** every `file:line` and count in §1, §1.1, and the "verified state" block of each phase, including the grep results for absent capabilities and the two disjoint macro formats. The Phase 10/12 **Landed** anchors were re-read at `4322725`; a phase's "verified state" block is a snapshot of the tree *before* that phase built, so where the two disagree for P12 — the `AgentMemory/lessons` root, the QTimer at `agent_gui_qt.py:5267-5282` — the Landed note is current and the block is history.
+**Verified at `220e14f` by reading the named lines:** every `file:line` and count in §1, §1.1, and the "verified state" block of each phase, including the grep results for absent capabilities and the two disjoint macro formats. The Phase 10/12 **Landed** anchors were re-read at `4322725`; the Phase 11 **Landed** anchors were read at `f65b7ab` on 2026-12-14. A phase's "verified state" block is a snapshot of the tree *before* that phase built, so where the two disagree for P11 and P12 — the absent index and runner, the `AgentMemory/lessons` root, the QTimer at `agent_gui_qt.py:5267-5282` — the Landed note is current and the block is history.
 
 **Inferred, and check before relying on it:**
 - That the current per-turn payload is still within the 6,100/6,500 guards. The figures quoted here date to 2026-12-09/12-10 (`prompt_router.py:264-266`, `tools_payload.py:67-109`); re-run `tools_payload.py` before adding a row.
-- That `selection_v2` is 61 cases today, and what its score is under the action-resolving scorer. **Unknown until P11 step 1 runs.**
-- The ±0.04 noise band and the 8/49 flip rate: recorded observations from single-day runs, not measured properties of the suite. Treat them as the reason for repeats, not as a threshold.
+- That `selection_v2` is 61 cases today: **confirmed 2026-12-14** from `evals_suites/selection_v2.json` — 56 tool cases, 5 ask cases, 4 carrying `expected_input_contains`. What its score is under the action-resolving scorer is still **unknown until P11 step 1 runs**; the rehearsal arms score the harness, not the agent.
+- The ±0.04 noise band and the 8/49 flip rate: recorded observations from single-day runs, not measured properties of the suite. Treat them as the reason for repeats, not as a threshold. `evals.NOISE_BAND` now encodes 0.04 as a *floor* that `variance_band` raises from a run's own flip rate, never lowers, so the caveat survives being written into code.
 - Whether `GetLastInputInfo`-style idle detection is achievable with `ctypes` alone. Must be probed before P14 adds anything to `requirements.txt`.
 - Home-network topology and whether device-presence detection works at all. **Unknown**; no config key exists (§1.1).
 - Which test modules currently fail on a full sweep, and the exact baseline counts. `step10-sweep-*.json` records one shape of that answer; it is not today's state.

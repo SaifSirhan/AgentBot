@@ -643,7 +643,13 @@ class ModuleEntryTests(unittest.TestCase):
                                       return_value="prompt"), \
                     mock.patch.object(agent, "_call_llm", return_value=reply), \
                     contextlib.redirect_stdout(io.StringIO()) as out:
-                runpy.run_path(evals.__file__, run_name="__main__")
+                # Retargeted 2026-12-14: `python -m evals` now answers with a status
+                # code (--compare reports win/noise/loss through it), so the module
+                # body exits instead of falling off the end. The exit is the point;
+                # the run is still the baseline one the slash command makes.
+                with self.assertRaises(SystemExit) as caught:
+                    runpy.run_path(evals.__file__, run_name="__main__")
+            self.assertEqual(0, caught.exception.code)
             runs = list((Path(tmp) / "evals" / "runs").glob("*.json"))
             self.assertEqual(len(runs), 1)
             recorded = json.loads(runs[0].read_text(encoding="utf-8"))
