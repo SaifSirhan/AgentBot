@@ -512,6 +512,95 @@ class LessonLegTests(CycleTestBase):
         self.assertEqual(report["lessons"]["traces_used"], "default window")
 
 
+class ArtifactCeilingTests(CycleTestBase):
+    """The ceiling bounds what a night *produces*, never the record that it produced.
+
+    The 2026-12-13 live run showed the artifact budget was spent by lesson rows and then
+    charged one more time for the workspace task. With `MAX_NEW_RULES = 3` the default
+    ceiling of 4 had exactly one slot of slack, so the most productive night was the one
+    that wrote ``ledger_task: ""`` and an "artifact" refusal instead of a morning record
+    — and any night on a lowered ceiling did the same.
+    """
+
+    def distiller(self, count):
+        def run(call_llm=None, traces=None):
+            for i in range(count):
+                memory.add_memory(f"Rule {i}: confirm the effect before claiming it.",
+                                  kind="lesson", dedupe=False)
+            return f"Learned {count} new rule(s); {count} total."
+
+        return run
+
+    def test_a_ceiling_filling_night_still_writes_the_workspace_task(self):
+        budget = nightly.Budget(calls=2, tokens=4000, seconds=600, artifacts=4)
+        with mock.patch("experiential_memory.extract_lessons",
+                        side_effect=self.distiller(4)):
+            report = self.run_cycle(budget=budget, only=("inventory", "lessons"))
+
+        import task_ledger
+        tasks = task_ledger.TaskLedger().list_tasks()
+
+        self.assertEqual(report["status"], "ok")
+        self.assertEqual(len(tasks), 1)
+        self.assertEqual(report["ledger_task"], tasks[0]["id"])
+        self.assertEqual(report["refused"], [])
+        self.assertEqual(report["budget"]["ceilings"]["artifacts"], 4)
+        self.assertEqual(report["budget"]["actuals"]["artifacts"], 4)
+        self.assertIn("4 lessons", tasks[0]["title"])
+
+    def test_a_night_over_its_ceiling_is_still_recorded(self):
+        budget = nightly.Budget(calls=2, tokens=4000, seconds=600, artifacts=2)
+        with mock.patch("experiential_memory.extract_lessons",
+                        side_effect=self.distiller(5)):
+            report = self.run_cycle(budget=budget, only=("inventory", "lessons"))
+
+        self.assertTrue(report["ledger_task"])
+        self.assertEqual(report["status"], "ok")
+        # The overage stays visible rather than being hidden or paid for by the record.
+        self.assertEqual(report["budget"]["ceilings"]["artifacts"], 2)
+        self.assertGreater(report["budget"]["actuals"]["artifacts"],
+                           report["budget"]["ceilings"]["artifacts"])
+        self.assertEqual(len(report["lessons"]["added"]), 5)
+
+    def test_a_spent_ceiling_stops_the_work_not_the_record(self):
+        def exhaust(ctx):
+            ctx.budget.spend_artifact(ctx.budget.max_artifacts)
+            return ("ran", None)
+
+        with mock.patch.dict(nightly.LEGS, {"inventory": exhaust}), \
+             mock.patch("experiential_memory.extract_lessons") as extract:
+            report = self.run_cycle(only=("inventory", "lessons"))
+
+        rows = {row["name"]: row for row in report["legs"]}
+        extract.assert_not_called()
+        self.assertEqual(rows["lessons"]["state"], "skipped")
+        self.assertEqual(rows["lessons"]["reason"], "artifact ceiling spent")
+        self.assertIn("artifact ceiling spent", report["summary"])
+        self.assertTrue(report["ledger_task"])
+
+    def test_writing_the_record_costs_no_work_ceiling(self):
+        budget = nightly.Budget(calls=2, tokens=4000, seconds=600, artifacts=3)
+        with mock.patch("experiential_memory.extract_lessons",
+                        return_value="No new lessons (24 rules kept)."):
+            report = self.run_cycle(budget=budget, only=("inventory", "lessons"))
+
+        self.assertEqual(report["budget"]["actuals"]["artifacts"], 0)
+        self.assertTrue(report["ledger_task"])
+
+    def test_the_configured_ceiling_is_the_one_the_lessons_leg_honours(self):
+        # Wiring, not assignment: nothing injects a Budget here, so this proves the
+        # SLEEP_MAX_ARTIFACTS the operator set is the number the leg actually consults.
+        self.values["SLEEP_MAX_ARTIFACTS"] = 0.0
+        with mock.patch("experiential_memory.extract_lessons") as extract:
+            report = self.run_cycle(only=("inventory", "lessons"))
+
+        rows = {row["name"]: row for row in report["legs"]}
+        extract.assert_not_called()
+        self.assertEqual(report["budget"]["ceilings"]["artifacts"], 0)
+        self.assertEqual(rows["lessons"]["reason"], "artifact ceiling spent")
+        self.assertTrue(report["ledger_task"])
+
+
 class CurriculumLegTests(CycleTestBase):
     def test_the_curriculum_is_off_and_says_so(self):
         report = self.run_cycle(only=("curriculum",))

@@ -219,7 +219,15 @@ def jail_write(path, text: str) -> Path:
 # -------------------------------------------------------------------------- budget
 
 class Budget:
-    """Per-night ceilings, counted from what the legs actually did."""
+    """Per-night ceilings, counted from what the legs actually did.
+
+    ``artifacts`` bounds what a night *produces* — lesson rows today, challenge
+    sandboxes if the curriculum leg is ever switched on. It never bounds the audit
+    trail: the report file and the workspace task are one fixed write per cycle and
+    they are how the cycle is inspected, so charging them let a productive night
+    refuse its own record. That is why the lessons leg consults this ceiling before
+    it distils, and the report does not consult it at all.
+    """
 
     def __init__(self, calls: float = 2, tokens: float = 4000,
                  seconds: float = 600, artifacts: float = 4,
@@ -438,6 +446,10 @@ def leg_lessons(ctx):
         return ("skipped", "SLEEP_LESSONS is off")
     if not em.should_extract():
         return ("skipped", "24h cooldown")
+    if not ctx.budget.artifacts_available():
+        # The ceiling stops the work, here, before another row is written. It used to
+        # stop the record instead, further down, after the lessons had landed.
+        return ("skipped", "artifact ceiling spent")
     traces = None
     if ctx.trigger == "catchup":
         # Ruled 2026-12-13: a borrowed brain gets the last 48 hours and 50 traces, so a
@@ -659,12 +671,13 @@ def run_nightly_cycle(*, trigger: str = "manual", values: dict | None = None,
             # disk is the whole record: it carries its own path, the task id, and any
             # refusal the task itself raised. A report that cannot say what the night
             # did to the ledger is a report that has to be read next to another file.
-            if budget.artifacts_available():
-                budget.spend_artifact()
-                ctx.report["ledger_task"] = _write_ledger_task(ctx.report)
-            else:
-                ctx.report["ledger_task"] = ""
-                note_refusal("artifact", "ledger task over the artifact ceiling")
+            #
+            # Nothing here asks the artifact ceiling first. The task row is the audit
+            # trail, not a product of the work, and it is one write per cycle. Gating it
+            # meant the night that learned the most was the night that left no record:
+            # `experiential_memory.MAX_NEW_RULES` is 3, so the default ceiling of 4 left
+            # exactly one slot, and a lowered ceiling lost it on any night.
+            ctx.report["ledger_task"] = _write_ledger_task(ctx.report)
         ctx.report["refused"] = refusals()
         ctx.report["summary"] = _summary(ctx.report)
         if write:
