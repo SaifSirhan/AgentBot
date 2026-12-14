@@ -261,6 +261,15 @@ Then the policy: `interrupt_gate(level, reason)` consulted by the three places K
 
 **Risks:** presence inference is surveillance-shaped even when it helps. Keep it local, no cloud, and — because §1.1 shows there is **no** screen redaction layer — do not let this phase "borrow" screenshots to infer presence. Polling for presence must not degrade into an ambient capture pipeline.
 
+**Probe result 2026-12-14 (`scratch/presence_probe.py`, free and read-only, no package consulted).** Signal 1 works with `ctypes` alone, so `requirements.txt` does not grow: `GetLastInputInfo` + a tick counter gave 8562 → 10562 → 12562 → 14562 ms at 2.0 s spacing, exact 2000 ms deltas, millisecond resolution, no drift. A 20,419,920-iteration CPU spin moved it by exactly the wall gap and nothing more, which is the property the interruption model needs — a busy agent thread never reads as a present human, and "the machine is working" cannot be mistaken for "the user is here". `SM_REMOTESESSION` = 0 and `WTSGetActiveConsoleSessionId()` = 1, so the process runs on the local console session.
+
+Two traps the probe found before any code could ship with them:
+
+- **The tick counter is 32-bit and wraps.** `LASTINPUTINFO.dwTime` is a `DWORD`; measured uptime was 173 h of a 49.7-day cycle. Subtracting it from a 64-bit `GetTickCount64` yields a garbage idle at the boundary (negative, or ~49.7 days of "away"). Use 32-bit modular subtraction against `GetTickCount()` — both operands wrap together — and clamp. And bind `GetTickCount64` on **kernel32**: on user32 it raises `AttributeError`, which is how this was first caught.
+- **Signal 2 is not reachable this way from a plain process.** `OpenInputDesktop` returns a handle and `GetUserObjectInformationW` reports success with `n needed = 12`, but writes twelve zero bytes: the desktop name is unreadable for the secure desktop, verified with `byref` and a raw byte read to rule out a bad binding. So locked-vs-unlocked cannot be sniffed from a worker thread; it has to come from the GUI process through `WTSRegisterSessionNotification` on its message window, which is the supported route and is where `agent_gui_qt.py` already lives. **Untested:** idle behaviour across a real lock and a display-off — that needs the machine locked, which the probe did not do.
+
+Net for the build: `presence.py` can ship signal 1 with zero dependencies and signal 3 from the existing calendar reads (`calendar_tool.py:256,282`); signal 2 needs a GUI-side registration rather than a poll, and signal 4 (device presence) is still open — nothing was probed there.
+
 ### Phase 14 — Muscle memory: make recorded flows replay and survive drift (medium-large)
 
 **Goal:** watch a UI flow once, then do it again tomorrow when the window has moved.
@@ -381,6 +390,6 @@ Written here so the document does not smuggle them in as defaults:
 - That the current per-turn payload is still within the 6,100/6,500 guards. The figures quoted here date to 2026-12-09/12-10 (`prompt_router.py:264-266`, `tools_payload.py:67-109`); re-run `tools_payload.py` before adding a row.
 - That `selection_v2` is 61 cases today: **confirmed 2026-12-14** from `evals_suites/selection_v2.json` — 56 tool cases, 5 ask cases, 4 carrying `expected_input_contains`. What its score is under the action-resolving scorer is still **unknown until P11 step 1 runs**; the rehearsal arms score the harness, not the agent.
 - The ±0.04 noise band and the 8/49 flip rate: recorded observations from single-day runs, not measured properties of the suite. Treat them as the reason for repeats, not as a threshold. `evals.NOISE_BAND` now encodes 0.04 as a *floor* that `variance_band` raises from a run's own flip rate, never lowers, so the caveat survives being written into code.
-- Whether `GetLastInputInfo`-style idle detection is achievable with `ctypes` alone. Must be probed before P14 adds anything to `requirements.txt`.
+- ~~Whether `GetLastInputInfo`-style idle detection is achievable with `ctypes` alone.~~ **Measured 2026-12-14:** yes, at millisecond resolution and with no dependency — see Phase 13's **Probe result** block, which also records the 32-bit tick wrap and the fact that lock state is *not* reachable from a plain process.
 - Home-network topology and whether device-presence detection works at all. **Unknown**; no config key exists (§1.1).
 - Which test modules currently fail on a full sweep, and the exact baseline counts. `step10-sweep-*.json` records one shape of that answer; it is not today's state.
