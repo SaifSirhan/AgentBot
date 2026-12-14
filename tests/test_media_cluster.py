@@ -90,7 +90,9 @@ SAMPLE = {
 # fell back to 22 when `info` merged the two specs `weather` and `news` carried and
 # rose to 23 again when `skills` added a cluster row of its own, then to 24 when
 # the Phase 6b `calendar` cluster added one.
-DECLARATIONS = 24
+# `presence` raised the live census to 25 on 2026-12-14: it is the first row a
+# `tools/` file declares, so the census now counts two kinds of site.
+DECLARATIONS = 25
 ALIASES_BEFORE = 67
 # The table keeps growing after this cluster lands: the `documents` collapse added
 # five rows, the `desktop` collapse three more, the `input_control` collapse seven,
@@ -106,7 +108,7 @@ ADVERTISED_BEFORE = 60
 # out and added one, 36 after `security_lab` did the same with its four, 32
 # after `info` did it with its five, 23 after `skills` did it with its ten and 24
 # after `calendar` added a row without taking any spelling out.
-ADVERTISED_AFTER = 24
+ADVERTISED_AFTER = 25
 
 # The keyword rows exactly as HEAD carried them, transcribed from
 # `git show HEAD:prompt_catalog.py`. The collapse must reproduce this union and

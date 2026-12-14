@@ -163,8 +163,10 @@ BUILT_KEYWORDS_AFTER = 28
 # name, one advertised row and one row to each catalog table, and no alias row,
 # because it retires no spelling at all. The pair above stays the history
 # `test_the_chain_arithmetic_closes` reads.
-DECLARATIONS_NOW, VALID_TOOLS_NOW = 24, 138
-ADVERTISED_NOW, DESCRIPTIONS_NOW, KEYWORDS_NOW = 24, 25, 25
+# `presence` raised the live census to 25 on 2026-12-14: it is the first row a
+# `tools/` file declares, so the census now counts two kinds of site.
+DECLARATIONS_NOW, VALID_TOOLS_NOW = 25, 139
+ADVERTISED_NOW, DESCRIPTIONS_NOW, KEYWORDS_NOW = 25, 26, 26
 
 # The pre-collapse read-only statement, recorded here because the live set no
 # longer holds it once the spec states the act.
@@ -1118,7 +1120,7 @@ class SkillsCatalogTests(unittest.TestCase):
         self.assertFalse(set(pc.FILE_TOOLS) & set(RETIRED))
         self.assertFalse(set(pc.OS_TOOLS) & set(RETIRED))
         self.assertEqual(len(pc.FILE_TOOLS), 3)
-        self.assertEqual(len(pc.OS_TOOLS), 6)
+        self.assertEqual(len(pc.OS_TOOLS), 7)
 
     def test_the_cluster_has_its_own_group_list(self):
         self.assertIn(CLUSTER, pc.SKILLS_TOOLS)

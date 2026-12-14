@@ -132,10 +132,12 @@ ADVERTISED_AFTER = 39
 # because it retires no spelling at all.
 # The pair above stays as the history the chain-arithmetic leg checks; the totals
 # below are what the legs that read the tree now assert.
-DECLARATIONS_NOW = 24
+# `presence` raised the live census to 25 on 2026-12-14: it is the first row a
+# `tools/` file declares, so the census now counts two kinds of site.
+DECLARATIONS_NOW = 25
 ALIASES_NOW = 112
-VALID_TOOLS_NOW = 138
-ADVERTISED_NOW = 24
+VALID_TOOLS_NOW = 139
+ADVERTISED_NOW = 25
 
 
 def _call(action, text=None):

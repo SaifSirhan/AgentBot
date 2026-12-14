@@ -16,6 +16,7 @@ BRIEFS = {
     'kali_task': 'Run an approved security task in the Kali lab.',
     'media': 'Play media with one action: search finds YouTube results and opens the first, links returns them without opening a video, play starts a song on YouTube Music',
     'memory': 'Work the personal store with one action: remember = a fact string or {"fact": str, "source": "user"|"web"|"agent"}, forget = the exact fact text to remove,',
+    'presence': 'Ask whether a human is at this machine before interrupting them.',
     'screen': "See the desktop: read/describe = text, analyze = vision answer, screenshot = app capture (GUI hidden), save = PNG, dump_tree = a window's UIA elements.",
     'screen_copilot': 'Operate one eligible desktop window with an approved adaptive plan, target revalidation, safe progress, and a five-action cap.',
     'security_lab': 'Inspect the machine with one action: scan hashes a file and reports its entropy, suspicious strings and a verdict for a full path, process gives a running',

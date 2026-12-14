@@ -56,6 +56,7 @@ import screen_copilot
 import copilot_tool
 import security_tools
 import air_quality as air_quality_tool
+import presence
 import threading as _threading
 import importlib
 import autonomous_loop as autonomous_engine
@@ -1944,11 +1945,19 @@ def _budgeted_tools(tools):
 def _route_prompt(user_request):
     tools = _budgeted_tools(prompt_catalog.build_tools(
         frozenset(_available_tool_names())))
-    if "security" not in prompt_router.matching_intents(user_request):
+    groups = prompt_router.matching_intents(user_request)
+    if "security" not in groups:
         tools = [
             tool for tool in tools
             if tool.name not in prompt_catalog.SECURITY_TOOLS
         ]
+    # A skill that names the tools it needs must not lose one of them to the ranker.
+    # `STREMIO_TOOLS` says the recording cannot see, click and replay without all
+    # three, and at K=8 every catalog row added costs one marginal slot: `presence`
+    # arrived on 2026-12-14 and took `system` out of the "watch a movie" turn. Filed
+    # as granted rather than pushed into the floor, because the floor is global and
+    # these three are only load-bearing once the stremio rules are on.
+    granted = tuple(sorted(prompt_catalog.STREMIO_TOOLS)) if "stremio" in groups else ()
     mode = _tool_routing_mode()
     routed = prompt_router.build_dynamic_prompt(
         user_request,
@@ -1961,6 +1970,7 @@ def _route_prompt(user_request):
         tool_registry=TOOL_REGISTRY,
         ranker=_tool_ranker(tools, mode=mode),
         mode=mode,
+        granted=granted,
         k=_tool_routing_k(),
     )
     selected = list(routed.tools)
@@ -2205,6 +2215,18 @@ def _build_plan_prompt(user_request, context, correction=None, native=False):
     now_str = datetime.datetime.now().strftime("%A, %B %d, %Y — %I:%M %p")
     time_block = f"\nCURRENT DATE AND TIME: {now_str} (use this; never guess)\n"
 
+    # Presence is personal telemetry: a group chat must not learn whether the operator
+    # is at the keyboard, and neither must whoever sent the inbound DM. The untrusted
+    # case is suppressed inside presence, which owns that rule for every caller.
+    presence_block = ""
+    if not GROUP_MODE:
+        try:
+            line = presence.context_line()
+        except Exception:
+            line = ""
+        if line:
+            presence_block = f"\n{line}\n"
+
     persona_lines = []
     mood_line = get_mood_directive()
     if mood_line:
@@ -2277,7 +2299,7 @@ def _build_plan_prompt(user_request, context, correction=None, native=False):
             if native else
             "Your response (plain text or one JSON tool call):")
     prompt = f"""{skill_catalog}{skill_directive}{instructions}
-{CORE_PERSONA}{learned_block}{group_block}{time_block}{persona_block}{user_model_block}{facts_block}
+{CORE_PERSONA}{learned_block}{group_block}{time_block}{presence_block}{persona_block}{user_model_block}{facts_block}
 Context (recent conversation and tool results):
 {context}
 
@@ -6827,6 +6849,10 @@ VALID_TOOLS = {
     "kali_task", "kali_scope",
     "screen", "files", "web", "tasks", "memory", "telegram", "gmail", "calendar",
     "media", "documents", "desktop", "images", "security_lab", "info", "skills",
+    # Phase 13: the first tool that landed as a file (`tools/presence.py`) rather than
+    # a row in `_build_tool_registry`. The name is listed here all the same -- this set
+    # is what the text protocol and the skill manual accept, not what is registered.
+    "presence",
 }
 
 
@@ -9927,6 +9953,7 @@ OBJECT_INPUT_TOOLS = frozenset({
     "screen_copilot", "screen", "files", "system", "web", "tasks", "memory",
     "telegram", "delegate_task", "gmail", "calendar", "media", "documents",
     "desktop", "input_control", "images", "security_lab", "info", "skills",
+    "presence",
 })
 
 

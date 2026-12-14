@@ -366,6 +366,10 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         "tasks",
         "delegate_task",
         "capability_health",
+        # Phase 13: the first row a file declares instead of `_build_tool_registry`.
+        # `tools/presence.py` carries its own spec and dispatcher, so this inventory is
+        # the only place in the suite that says the row exists at all.
+        "presence",
     }
 
     def setUp(self):

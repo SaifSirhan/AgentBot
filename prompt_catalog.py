@@ -17,7 +17,7 @@ FILE_TOOLS = frozenset({
 # because it is standalone by the same §F ruling that keeps `load_skill` standalone.
 OS_TOOLS = frozenset({
     "system", "desktop", "screen", "input_control",
-    "screen_copilot", "delegate_task",
+    "screen_copilot", "delegate_task", "presence",
 })
 
 # The three tools the Stremio skill actually needs before it can see, click and
@@ -180,6 +180,10 @@ DESCRIPTIONS = {
         "Run an approved security task in the Kali lab: one objective and "
         "one or more argv steps."),
     "kali_scope": "Show the Kali lab's allowed targets, expiry, and public setting.",
+    "presence": (
+        "Ask whether a human is at this machine before interrupting them. state "
+        "returns keyboard/mouse idle time as active/idle/away, plus any meeting in "
+        'progress or starting within ten minutes. Input: {"action": "state"}.'),
 }
 
 EXTRA_KEYWORDS = {
@@ -308,6 +312,14 @@ EXTRA_KEYWORDS = {
     "kali_task": ("kali", "security", "scan", "recon", "nmap", "pentest",
                   "vulnerability", "lab"),
     "kali_scope": ("kali", "scope", "targets", "lab", "security"),
+    # "meeting" and "calendar" also sit on `calendar`, on purpose: "are you in a
+    # meeting right now" wants the presence answer, and "what is my next meeting"
+    # wants the agenda. Only the ranker tells those apart, so both rows must be
+    # exposed for it to have a choice.
+    "presence": ("presence", "idle", "away", "unattended", "busy", "free",
+                 "interrupt", "disturb", "notification", "quiet", "keyboard",
+                 "mouse", "locked", "desk", "meeting", "calendar", "schedule",
+                 "status", "asleep"),
 }
 
 

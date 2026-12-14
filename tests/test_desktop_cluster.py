@@ -93,8 +93,8 @@ DECLARATIONS_BEFORE = 23
 # added a cluster row of its own and `security_lab` added one more, `info`
 # merged the two specs `weather` and `news` carried into one cluster row, and
 # `skills` added a cluster row of its own to reach 23 and the Phase 6b `calendar`
-# cluster added one more to reach 24.
-DECLARATIONS_AFTER = 24
+# cluster added one more to reach 24. `presence` raised it to 25 on 2026-12-14.
+DECLARATIONS_AFTER = 25
 ALIASES_BEFORE = 79
 # 82 where `desktop` stopped; the `input_control` collapse added seven rows, the
 # `images` collapse four more, the `security_lab` collapse four again, the `info`
@@ -104,17 +104,17 @@ ALIASES_AFTER = 112
 VALID_TOOLS_BEFORE = 131
 # 132 where `desktop` stopped; `input_control` added one name of its own,
 # `images` one more, `security_lab` one more, `info` one more, `skills` one
-# more and `calendar` one more to reach 138.
-VALID_TOOLS_AFTER = 138
+# more, `calendar` one more to reach 138, and `presence` one more on 2026-12-14.
+VALID_TOOLS_AFTER = 139
 # The advertised static line loses the three retired spellings and gains one:
 # 50 measured at the pre-collapse tree, 50 - 3 + 1. `input_control` then took
 # seven member names out and put one cluster name back (42), `images` took four
 # out and put one back (42 - 4 + 1, measured), `security_lab` did the same
 # with its four members (39 - 4 + 1), `info` did it with five (36 - 5 + 1) and
 # `skills` did it with ten (32 - 10 + 1) and `calendar` took it back to 24 by
-# adding a row that retires nothing.
+# adding a row that retires nothing. `presence` adds a name and retires none: 25.
 STATIC_BEFORE = 50
-STATIC_AFTER = 24
+STATIC_AFTER = 25
 
 
 def _call(action, text=None):

@@ -130,16 +130,18 @@ SAMPLE = {
 # `security_lab`, `info`, `skills` and `calendar` collapses: 138 valid names,
 # 112 alias rows, 24 advertised names.
 VALID_TOOLS_BEFORE = 132
-VALID_TOOLS_AFTER = 138
+VALID_TOOLS_AFTER = 139
 ALIASES_BEFORE = 82
 ALIASES_AFTER = 112
-STATIC_AFTER = 24
+STATIC_AFTER = 25
 # `agent.py` carried 24 ToolSpec declarations; four members had one and three did
 # not, so the collapse removes four and adds one. `images` and `security_lab` then
 # each added a cluster row of their own, `info` merged the two specs `weather`
 # and `news` carried into one, `skills` added a cluster row of its own and the
 # Phase 6b `calendar` cluster added one more, so the live AST count is 24.
-DECLARATIONS_AFTER = 24
+# `presence` raised the live census to 25 on 2026-12-14: it is the first row a
+# `tools/` file declares, so the census now counts two kinds of site.
+DECLARATIONS_AFTER = 25
 
 
 def _call(action, text=None):
@@ -1001,14 +1003,15 @@ class InputControlCatalogTests(unittest.TestCase):
             with self.subTest(name=old):
                 self.assertNotIn(old, pc.OS_TOOLS)
 
-    def test_the_os_group_now_carries_six_names(self):
+    def test_the_os_group_now_carries_seven_names(self):
         # Seven members out, one cluster in, against the 16 entries `desktop`
         # left behind: 10 where `input_control` stopped. The `skills` collapse
         # then took the four of its members still listed (`clipboard_read`,
         # `clipboard_write`, `watch_folder`, `stop_watching`) out and added no
         # cluster row, because `skills` has a `SKILLS_TOOLS` branch of its own
-        # ahead of this one in `build_tools`.
-        self.assertEqual(len(pc.OS_TOOLS), 6)
+        # ahead of this one in `build_tools`. The `presence` row joined this list on
+        # 2026-12-14 -- it is an OS-state tool -- so seven names now.
+        self.assertEqual(len(pc.OS_TOOLS), 7)
 
     def test_the_catalog_describes_one_tool_not_seven(self):
         for old in RETIRED:

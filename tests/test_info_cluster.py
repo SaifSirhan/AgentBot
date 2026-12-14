@@ -114,10 +114,14 @@ BUILT_KEYWORDS_AFTER = 21
 # member row for the cluster row. The Phase 6b `calendar` cluster then added one
 # declaration, one valid name, one advertised row and one row to each catalog
 # table, because it retires no spelling at all.
-DECLARATIONS_NOW, ALIASES_NOW = 24, 112
-VALID_TOOLS_NOW, ADVERTISED_NOW = 138, 24
-DESCRIPTIONS_NOW = 25
-KEYWORDS_NOW = 25
+# `presence` raised the live census to 25 on 2026-12-14: it is the first row a
+# `tools/` file declares, so the census now counts two kinds of site.
+DECLARATIONS_NOW, ALIASES_NOW = 25, 112
+VALID_TOOLS_NOW, ADVERTISED_NOW = 139, 25
+# `presence` added a row to each catalog table and a name to `OS_TOOLS` on
+# 2026-12-14, and retired nothing.
+DESCRIPTIONS_NOW = 26
+KEYWORDS_NOW = 26
 
 
 def _call(action, text=None):

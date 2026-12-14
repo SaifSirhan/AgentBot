@@ -32,6 +32,7 @@ except Exception:
 import agent as _agent
 import config as _cfg
 import kali_bus
+import presence
 
 _IG_SESSION = Path(_cfg.memory_path("ig_session.json"))
 _IG_STATE   = Path(_cfg.memory_path("ig_state.json"))
@@ -213,7 +214,11 @@ class InstagramAdapter:
         hist = _load_ig_history()
         hist.append(f"user: {text}")
         try:
-            step_log = _agent.run_agent_turn(text, hist)
+            # An inbound DM is somebody else. Inside this marker presence refuses to
+            # answer, so a stranger cannot ask their way to "the user has been away
+            # from the keyboard for two hours".
+            with presence.untrusted_turn():
+                step_log = _agent.run_agent_turn(text, hist)
             reply = _extract_reply(step_log)
         except Exception as e:
             reply = f"(error: {e})"

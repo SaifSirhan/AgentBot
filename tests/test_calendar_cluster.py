@@ -66,10 +66,12 @@ HANDLERS = {
 # The live census. `calendar` is the second step-6-style cluster that raises it
 # rather than trading: no flat `calendar_*` name ever existed, so the cluster row
 # is a new declaration, 23 to 24. The `gmail` pair at
-# tests/test_gmail_cluster.py:93 records the earlier one.
+# tests/test_gmail_cluster.py:93 records the earlier one. `presence` took it to 25
+# on 2026-12-14: the first row a `tools/` file declared rather than an inline one,
+# so the census now counts two kinds of site.
 DECLARATIONS_BEFORE = 23
 DECLARATIONS_AFTER = 24
-DECLARATIONS_NOW = 24
+DECLARATIONS_NOW = 25
 
 # What the library answers, so a leg can name the difference between a write that
 # happened and one that was only shown.

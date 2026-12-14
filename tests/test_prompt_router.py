@@ -414,6 +414,38 @@ class AgentRoutingTests(unittest.TestCase):
             '{"tool": "tool_name", "input": "tool_input"}', prompt)
         self.assertNotIn("Use native tool calls", prompt)
 
+    def test_the_stremio_turn_keeps_the_tools_its_skill_declares(self):
+        # The ranker is stubbed to name nothing, so this pins the grant rather than
+        # today's embedding result. `prompt_catalog.STREMIO_TOOLS` says the skill
+        # cannot see, click and replay without the three, and at K=8 every row added
+        # to the catalog costs one marginal slot: `presence` arrived on 2026-12-14 and
+        # took `system`, whose description is the only place the prompt spells
+        # `open_app` -- so the turn lost a row while the suite lost a string.
+        import prompt_catalog as pc
+        for name in pc.STREMIO_TOOLS:
+            self.assertIn(name, self.agent._available_tool_names(), name)
+        with mock.patch.object(self.agent, "_tool_ranker",
+                               return_value=lambda text, depth: []):
+            prompt, tools = self.agent._route_prompt("watch a movie")
+        exposed = [tool.name for tool in tools]
+        for name in sorted(pc.STREMIO_TOOLS):
+            self.assertIn(name, exposed, f"{name} lost to retrieval: {exposed}")
+        self.assertLessEqual(len(exposed), pr.MAX_EXPOSED_ROWS)
+
+    def test_a_python_turn_does_not_carry_the_stremio_grant(self):
+        # The other half of the pin above: a grant that fires on every turn spends
+        # retrieval slots on rows no request asked for, and at K=8 that is three
+        # tools the ranker was not allowed to rank. Same stub, so this is about the
+        # scope of `granted` rather than about what the embeddings happen to score.
+        import prompt_catalog as pc
+        with mock.patch.object(self.agent, "_tool_ranker",
+                               return_value=lambda text, depth: []):
+            prompt, tools = self.agent._route_prompt("edit a file")
+        self.assertNotIn(pr.RULES["stremio"], prompt)
+        exposed = {tool.name for tool in tools}
+        self.assertFalse(exposed & set(pc.STREMIO_TOOLS),
+                         f"stremio grant reached a python turn: {sorted(exposed)}")
+
     def test_edit_a_file_prompt_uses_python_rules(self):
         prompt = self.agent._build_plan_prompt("edit a file", "")
         self.assertIn(pr.RULES["python"], prompt)

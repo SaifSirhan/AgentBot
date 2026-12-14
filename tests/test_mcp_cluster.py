@@ -95,8 +95,8 @@ class MCPWiringTests(unittest.TestCase):
     def test_the_advertised_catalog_does_not_move(self):
         # §5.3 prices the array a turn carries, so an external integration has to
         # stay out of it: reachable on request, never advertised.
-        self.assertEqual(len(agent.TOOL_REGISTRY), 24)
-        self.assertEqual(len(agent.VALID_TOOLS), 138)
+        self.assertEqual(len(agent.TOOL_REGISTRY), 25)
+        self.assertEqual(len(agent.VALID_TOOLS), 139)
         self.assertNotIn("mcp", agent.VALID_TOOLS)
         self.assertFalse([name for name in agent._available_tool_names()
                           if "__" in name])

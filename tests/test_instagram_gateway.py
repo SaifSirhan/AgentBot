@@ -37,6 +37,7 @@ if str(ROOT) not in sys.path:
 
 import gateway
 import kali_bus
+import presence
 
 
 class GatewayTestBase(unittest.TestCase):
@@ -292,6 +293,29 @@ class ReplyPathTests(GatewayTestBase):
         self._inbound()
         self.assertEqual(self.asked, [])
         self.assertEqual(self.sent(), [])
+
+    def test_a_strangers_turn_cannot_read_the_desktop_through_presence(self):
+        # Phase 13's half of the same idea: an inbound DM is attacker-chosen text, and
+        # "the user has been away from the keyboard for two hours" is a fact about their
+        # home. The marker is set around the turn, so this looks from inside it.
+        seen = {}
+
+        def spy(text, hist):
+            seen["untrusted"] = presence._UNTRUSTED_TURN.get()
+            seen["line"] = presence.context_line()
+            return ["Action: chat(x) -> Result: AI: here is your private context"]
+
+        ticks = mock.patch.object(presence, "input_ticks", return_value=(0, 5_000_000))
+        refresh = mock.patch.object(presence, "_refresh", return_value="cached")
+        turn = mock.patch.object(gateway._agent, "run_agent_turn", side_effect=spy)
+        for patch in (ticks, refresh, turn):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.adapter._process_thread(self._thread())
+        self.assertTrue(seen.get("untrusted"))
+        self.assertEqual(seen.get("line", "MISSING"), "")
+        self.assertIn("unattended", presence.context_line(),
+                      "the marker must not outlive the turn it was set for")
 
 
 if __name__ == "__main__":

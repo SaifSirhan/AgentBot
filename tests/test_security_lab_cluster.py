@@ -116,9 +116,13 @@ KEYWORDS_BEFORE, KEYWORDS_AFTER = 25, 26
 # one advertised row and one row in each catalog table added, and no alias row,
 # because it retires no spelling at all.
 # The *_AFTER pair above stays the history `test_the_chain_arithmetic_closes` reads.
-DECLARATIONS_NOW, ALIASES_NOW = 24, 112
-VALID_TOOLS_NOW, ADVERTISED_NOW = 138, 24
-DESCRIPTIONS_NOW, KEYWORDS_NOW = 25, 25
+# `presence` raised the live census to 25 on 2026-12-14: it is the first row a
+# `tools/` file declares, so the census now counts two kinds of site.
+DECLARATIONS_NOW, ALIASES_NOW = 25, 112
+VALID_TOOLS_NOW, ADVERTISED_NOW = 139, 25
+# `presence` added a row to each catalog table and a name to `OS_TOOLS` on
+# 2026-12-14, and retired nothing.
+DESCRIPTIONS_NOW, KEYWORDS_NOW = 26, 26
 # Also live: the `skills` collapse took the two spellings still listed there,
 # `watch_folder` and `stop_watching`, out with its other members, so the set now
 # holds the three members `test_the_chain_arithmetic_closes` never reads.

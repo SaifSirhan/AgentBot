@@ -194,7 +194,12 @@ def _get_service(scopes=SCOPES):
 
 # -- rendering ---------------------------------------------------------------
 
-def _aware(text):
+def aware(text):
+    """An RFC 3339 stamp as an aware datetime, or None when it is not one.
+
+    Public because `presence` compares event stamps: a reader that silently treated
+    an unreadable start as "no meeting" would say the user is free during a call.
+    """
     try:
         return datetime.fromisoformat(str(text).replace("Z", "+00:00"))
     except Exception:
@@ -224,10 +229,10 @@ def describe_when(source):
         single = last == start_raw["date"]
         return f"all day {start_raw['date']}" + ("" if single else f" to {last}")
 
-    start = _aware(start_raw.get("dateTime", ""))
+    start = aware(start_raw.get("dateTime", ""))
     if not start:
         return start_raw.get("dateTime", "?") or "?"
-    end = _aware(end_raw.get("dateTime", ""))
+    end = aware(end_raw.get("dateTime", ""))
     closing = f"-{end.strftime('%H:%M')}" if end else ""
     home = start.astimezone(ZoneInfo(zone))
     text = f"{home.strftime('%Y-%m-%d %H:%M')}{closing} {zone}"
@@ -253,30 +258,49 @@ def _clamp(value, low, high, fallback):
         return fallback
 
 
+def now_local():
+    """The aware current instant in the user's zone.
+
+    The only `now` a calendar value may be compared against: `datetime.now()` is
+    naive-local, and subtracting it from a stamped event offset raises on the first
+    comparison rather than answering quietly wrong.
+    """
+    return datetime.now(ZoneInfo(timezone_name()))
+
+
+def fetch_events(count=10, days=14, query=""):
+    """Raw upcoming event dicts, soonest first. Raises; the caller picks the shape.
+
+    `list_events` and `search_events` render these into lines. `presence` reads the
+    same dicts, because the stamps a formatted line drops are the whole answer there.
+    """
+    service = _get_service(READ_SCOPES)
+    now = now_local()
+    params = {"calendarId": CALENDAR_ID,
+              "timeMin": now.isoformat(),
+              "timeMax": (now + timedelta(days=days)).isoformat(),
+              "maxResults": _clamp(count, 1, MAX_EVENTS, 10),
+              "singleEvents": True, "orderBy": "startTime"}
+    if query:
+        params["q"] = str(query).strip()
+    results = service.events().list(**params).execute()
+    return results.get("items", []) or []
+
+
 def list_events(count=10, days=14):
     """The next `count` events within `days` from now, soonest first."""
     count = _clamp(count, 1, MAX_EVENTS, 10)
     days = _clamp(days, 1, 365, 14)
     try:
-        service = _get_service(READ_SCOPES)
-    except Exception as e:
-        return f"ERROR: {e}"
-
-    now = datetime.now(ZoneInfo(timezone_name()))
-    try:
-        results = service.events().list(
-            calendarId=CALENDAR_ID, timeMin=now.isoformat(),
-            timeMax=(now + timedelta(days=days)).isoformat(),
-            maxResults=count, singleEvents=True, orderBy="startTime").execute()
-        events = results.get("items", [])
-        if not events:
-            return f"Nothing scheduled in the next {days} day(s)."
-        return (f"{len(events)} event(s) in the next {days} day(s), times in "
-                f"{timezone_name()}:\n" + "\n".join(_line(e) for e in events[:count]))
+        events = fetch_events(count=count, days=days)
     except HttpError as e:
         return f"ERROR: Calendar API: {e}"
     except Exception as e:
         return f"ERROR: {e}"
+    if not events:
+        return f"Nothing scheduled in the next {days} day(s)."
+    return (f"{len(events)} event(s) in the next {days} day(s), times in "
+            f"{timezone_name()}:\n" + "\n".join(_line(e) for e in events[:count]))
 
 
 def search_events(query, days=60, count=10):
@@ -286,26 +310,15 @@ def search_events(query, days=60, count=10):
     count = _clamp(count, 1, MAX_EVENTS, 10)
     days = _clamp(days, 1, 365, 60)
     try:
-        service = _get_service(READ_SCOPES)
-    except Exception as e:
-        return f"ERROR: {e}"
-
-    now = datetime.now(ZoneInfo(timezone_name()))
-    try:
-        results = service.events().list(
-            calendarId=CALENDAR_ID, q=str(query).strip(),
-            timeMin=now.isoformat(),
-            timeMax=(now + timedelta(days=days)).isoformat(),
-            maxResults=count, singleEvents=True, orderBy="startTime").execute()
-        events = results.get("items", [])
-        if not events:
-            return f"No upcoming events matching '{query}'."
-        return (f"{len(events)} match(es) for '{query}', times in "
-                f"{timezone_name()}:\n" + "\n".join(_line(e) for e in events[:count]))
+        events = fetch_events(count=count, days=days, query=query)
     except HttpError as e:
         return f"ERROR: Calendar API: {e}"
     except Exception as e:
         return f"ERROR: {e}"
+    if not events:
+        return f"No upcoming events matching '{query}'."
+    return (f"{len(events)} match(es) for '{query}', times in "
+            f"{timezone_name()}:\n" + "\n".join(_line(e) for e in events[:count]))
 
 
 # -- writes ------------------------------------------------------------------

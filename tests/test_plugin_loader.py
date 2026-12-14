@@ -235,10 +235,13 @@ class ScreenToolFileTests(unittest.TestCase):
     def test_the_screen_row_still_shares_the_catalog_place(self):
         # No `mcp` row here: that one enters the registry only when a turn is
         # granted an external tool, so an unconfigured app keeps this inventory.
+        # `presence` joined on 2026-12-14 as the second file-declared row beside
+        # `screen`, which is what this inventory is actually asserting: that the
+        # loader's registry and the catalog agree on which names a file owns.
         self.assertEqual(list(self.agent.TOOL_REGISTRY.names), [
             "calendar", "capability_health", "delegate_task", "desktop", "documents",
             "execute_python", "files", "gmail", "images", "info", "input_control",
-            "kali_scope", "kali_task", "media", "memory", "screen",
+            "kali_scope", "kali_task", "media", "memory", "presence", "screen",
             "screen_copilot", "security_lab", "skills", "sprite_control", "system",
             "tasks", "telegram", "web"])
 
