@@ -3003,22 +3003,52 @@ def _name_matches(name, pattern):
     return pattern in name
 
 
+def _find_matches_in(folder, patterns):
+    matches = []
+    for root, dirs, files in os.walk(folder):
+        for name in files:
+            nl = name.lower()
+            if any(_name_matches(nl, p) for p in patterns):
+                matches.append(os.path.join(root, name))
+    return matches
+
+
+def _format_find_matches(matches, patterns, folder):
+    lines = [
+        f"Found {len(matches)} file(s) matching any of {patterns} in {folder}:"
+    ]
+    for m in matches[:80]:
+        lines.append(f"  - {m}")
+    if len(matches) > 80:
+        lines.append(f"  ... and {len(matches) - 80} more")
+    return "\n".join(lines)
+
+
 def find_files(input_str):
     """Find files by NAME pattern. Format: 'folder|pat1,pat2' OR just 'pat1,pat2'."""
     user = os.environ.get("USERPROFILE", "")
 
-    # Allow bare patterns without a folder — default to Telegram Desktop,
-    # then Downloads, then the whole user profile.
+    # A bare pattern searches the default folders in order and moves on to the
+    # next one only when there are no matches: stopping at the first existing
+    # folder (Telegram Desktop) hid files sitting in Downloads subfolders.
     if "|" not in input_str:
         patterns_only = input_str.strip()
+        default_folders = []
         for default_folder in ("telegram desktop", "downloads"):
-            trial = f"{default_folder}|{patterns_only}"
             folder = _resolve_folder(default_folder)
             if folder and os.path.isdir(folder):
-                input_str = trial
-                break
-        else:
+                default_folders.append(folder)
+        if not default_folders:
             return "ERROR: find_files needs a folder. Try: 'telegram desktop|SPM,CTU'."
+        patterns = _parse_patterns(patterns_only)
+        if not patterns:
+            return "ERROR: find_files needs at least one pattern."
+        for folder in default_folders:
+            matches = _find_matches_in(folder, patterns)
+            if matches:
+                return _format_find_matches(matches, patterns, folder)
+        return (f"No files matching any of {patterns} in "
+                f"{', '.join(default_folders)}.")
 
     folder_name, pattern_field = input_str.split("|", 1)
     folder = _resolve_folder(folder_name)
@@ -3029,24 +3059,11 @@ def find_files(input_str):
     if not patterns:
         return "ERROR: find_files needs at least one pattern."
 
-    matches = []
-    for root, dirs, files in os.walk(folder):
-        for name in files:
-            nl = name.lower()
-            if any(_name_matches(nl, p) for p in patterns):
-                matches.append(os.path.join(root, name))
-
+    matches = _find_matches_in(folder, patterns)
     if not matches:
         return f"No files matching any of {patterns} in {folder}."
 
-    lines = [
-        f"Found {len(matches)} file(s) matching any of {patterns} in {folder}:"
-    ]
-    for m in matches[:80]:
-        lines.append(f"  - {m}")
-    if len(matches) > 80:
-        lines.append(f"  ... and {len(matches) - 80} more")
-    return "\n".join(lines)
+    return _format_find_matches(matches, patterns, folder)
 
 
 def move_files(input_str):
