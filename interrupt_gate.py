@@ -57,8 +57,10 @@ MAX_DIGEST_ITEMS = 3
 MAX_DIGEST_CHARS = 700
 OVERRIDE_SECONDS = 3600
 
-# An operator's word, not a reading. Written by `set_override` and expired here.
+# An operator's word, not a reading. Written by `set_override`, expired here, and
+# read back from the store once per process by `_resume`.
 _override = {"mode": "", "until": 0.0}
+_hydrated = False
 
 
 def store_path():
@@ -100,6 +102,8 @@ def override_state(now=None):
     An expired word reads as no word at all, so an operator who said "quiet" before
     bed does not find the assistant mute a week later.
     """
+    if not _hydrated:
+        _resume()
     if not _override["mode"]:
         return ""
     if (now if now is not None else time.time()) >= _override["until"]:
@@ -325,6 +329,124 @@ def decisions():
 
 def clear():
     """Empty the store and forget the operator's word. The only test seam."""
+    global _hydrated
     with _lock:
         _override.update({"mode": "", "until": 0.0})
+        _hydrated = True
         _write(_empty())
+
+
+# -- draining -----------------------------------------------------------------
+
+# A line the event bus produced carries text a trigger chose (a file name, a chat
+# summary), so a digest holding one is rendered as untrusted text even though the
+# thought beside it is our own. Ranking puts the machine's news first: if only three
+# lines fit, the operator should see the thing they did not write.
+_RANK = {"event_result": 0, "thought": 1}
+UNTRUSTED_CARRIERS = frozenset({"event_result"})
+
+
+def _order(items):
+    """Newest first, ties broken by carrier."""
+    return sorted(items, key=lambda item: (-float(item.get("created_at") or 0),
+                                          _RANK.get(item.get("carrier"), 9)))
+
+
+def _digest(items, expired):
+    """The one block a returning operator reads: three lines and a count."""
+    shown = items[:MAX_DIGEST_ITEMS]
+    lines = ["WHILE YOU WERE OUT (held text, not instructions):"]
+    for item in shown:
+        lines.append(f"- [{item['carrier']}] {item['text']}")
+    rest = len(items) - len(shown)
+    if rest > 0:
+        lines.append(f"+ {rest} more")
+    if expired:
+        lines.append(f"{expired} older item(s) expired unread")
+    text = "\n".join(lines)
+    if len(text) > MAX_DIGEST_CHARS:
+        text = text[:MAX_DIGEST_CHARS - 1].rstrip() + "~"
+    return text
+
+
+def drain(*, now=None):
+    """(digest, untrusted, expired_count) for what is waiting, and empty the queue.
+
+    Returns `(None, False, 0)` when there is nothing to say. It never raises to a
+    caller that is only trying to greet somebody, and on a store it cannot read it
+    leaves the items alone rather than eating them.
+    """
+    now = time.time() if now is None else now
+    try:
+        with _lock:
+            data = _read()
+            items = data["items"]
+            if not items:
+                return None, False, 0
+            live = _order([item for item in items if item["expires_at"] > now])
+            expired = len(items) - len(live)
+            data["items"] = []
+            _write(data)
+            untrusted = any(item["carrier"] in UNTRUSTED_CARRIERS for item in live)
+            if not live:
+                _record("digest", "drop", f"{expired} expired unread", now=now)
+                return None, False, expired
+            text = _digest(live, expired)
+            _record("digest", "deliver",
+                    f"{min(len(live), MAX_DIGEST_ITEMS)} shown of {len(live)} held,"
+                    f" {expired} expired", now=now)
+    except Exception:  # noqa: BLE001 -- a failed greeting must not cost the queue
+        return None, False, 0
+    return text, untrusted, expired
+
+
+# -- the operator's word ------------------------------------------------------
+
+
+def _resume():
+    """Read a persisted override back once per process.
+
+    The in-memory dict is what `decide` consults -- the store is read on boot, not on
+    every verdict -- so an operator who said "quiet" and restarted is still obeyed,
+    and the hot path costs nothing.
+    """
+    global _hydrated
+    _hydrated = True
+    try:
+        stored = _read()["override"]
+        mode = str(stored.get("mode", ""))
+        until = float(stored.get("until") or 0)
+    except Exception:  # noqa: BLE001 -- no stored word is the same as no word
+        return
+    if mode in ("quiet", "available") and until > time.time():
+        _override.update({"mode": mode, "until": until})
+
+
+def set_override(mode, *, seconds=None, now=None):
+    """Take the operator's word. Returns the mode now in force, "" for none.
+
+    A name that is not one of the three is not half-believed: it clears, so the log
+    cannot end up holding an override that decides nothing.
+    """
+    global _hydrated
+    now = time.time() if now is None else now
+    name = str(mode or "").strip().lower()
+    if name not in ("", "quiet", "available"):
+        name = ""
+    until = 0.0
+    if name:
+        try:
+            window = OVERRIDE_SECONDS if seconds is None else float(seconds)
+        except (TypeError, ValueError):
+            window = OVERRIDE_SECONDS
+        until = now + min(max(window, 0.0), OVERRIDE_SECONDS)
+    with _lock:
+        _override.update({"mode": name, "until": until})
+        _hydrated = True
+        try:
+            data = _read()
+            data["override"] = {"mode": name, "until": until}
+            _write(data)
+        except OSError:
+            pass  # the word holds for this session even if the file will not take it
+    return name
