@@ -5341,7 +5341,9 @@ class AgentWindow(QMainWindow):
 
         One cron row serves every goal, and each goal's own interval lives in the
         store. An unused feature must not edit the user's schedule, so boot reads the
-        store first and stays silent when nothing is armed.
+        store first and leaves the cron row alone when nothing is armed. The clock
+        readout is not conditional on that: an operator with no armed goal is exactly
+        the person who needs to be told the clock is idle rather than broken.
         """
         try:
             import standing_goals
@@ -5349,11 +5351,14 @@ class AgentWindow(QMainWindow):
             print(f"[goals] module unavailable: {exc}")
             return
         try:
-            if not standing_goals.default_store().armed_goals():
-                return
-            print(f"[goals] heartbeat: {standing_goals.ensure_heartbeat_job()}")
+            if standing_goals.default_store().armed_goals():
+                print(f"[goals] heartbeat: {standing_goals.ensure_heartbeat_job()}")
         except Exception as exc:
             print(f"[goals] boot check failed: {exc}")
+        try:
+            print("[goals] clock: " + " · ".join(self._clock_status_lines()))
+        except Exception as exc:
+            print(f"[goals] clock readout failed: {exc}")
 
     @staticmethod
     def _is_goal_heartbeat_sentinel(request_text) -> bool:
@@ -5398,6 +5403,7 @@ class AgentWindow(QMainWindow):
                 print("[goals] deferred: a turn holds the lock")
             else:
                 print(f"[goals] pass done, {len(lines)} event(s)")
+            print("[goals] clock: " + " · ".join(self._clock_status_lines()))
 
         threading.Thread(target=beat, daemon=True, name="goal-heartbeat").start()
 
@@ -5452,15 +5458,119 @@ class AgentWindow(QMainWindow):
             + ("may modify files." if allow else "may no longer modify files.")))
         return True
 
-    def _build_goal_consent_tab(self, lay):
-        """One consent checkbox per standing goal, and nothing else.
+    def _clock_status_lines(self):
+        """What the goal clock will do next, and whether it survives a reboot.
 
-        Deliberately not a `checkbox()` entry: those are config keys, and they only take
-        effect when the dialog is saved. A permission that waits for Save is
-        indistinguishable from one the operator declined, so this one applies the moment it
-        is answered -- and the row is re-read from the store each time the dialog opens, so
-        what is ticked is what is on disk.
+        Three sentences, in this order: the schedule, the logon entry, then one line per
+        Startup file that names something that no longer exists. Nothing here writes: the
+        only path into the Startup folder is `_apply_clock_startup_setting`, which the Goals
+        checkbox calls.
         """
+        import standing_goals
+        import startup
+        lines = [standing_goals.clock_line(standing_goals.default_store(), running=True)]
+        state = startup.state()
+        if state == "ours":
+            lines.append("starts at logon: yes")
+        elif state == "other":
+            lines.append(f"starts at logon: unknown -- {startup.ENTRY_NAME} there was not "
+                         "written by Kestrel")
+        else:
+            lines.append("starts at logon: no -- quitting Kestrel stops the clock")
+        for dead in startup.stale_entries():
+            lines.append(f"{dead.name} is in the Startup folder and will not start: it names "
+                         "a file that is gone. Kestrel left it alone.")
+        return lines
+
+    def _apply_clock_startup_setting(self, on):
+        """Install or remove the logon entry. Reached only from the Goals checkbox.
+
+        Returns whether the folder now matches what the operator asked for, so the box can be
+        put back when it cannot. A refusal is reported in full: "not installed" over an entry
+        that is still there is how a dead `Agent.bat` stayed invisible for months.
+        """
+        import startup
+        if on:
+            ok, note = startup.enable()
+        else:
+            ok, note = startup.disable()
+        if not ok:
+            self.chat.add_message(SystemMessage(f"[goals] {note}"))
+            return False, note
+        try:
+            write_config_keys({"GOAL_CLOCK_START_AT_LOGON": bool(on)})
+        except Exception as exc:
+            self.chat.add_message(SystemMessage(
+                f"[goals] {note} -- but the setting could not be saved: {exc}"))
+            return False, note
+        self.chat.add_message(SystemMessage(f"[goals] {note}"))
+        return True, note
+
+    def _build_clock_section(self, lay):
+        """The logon switch and the dead-entry report, at the head of the Goals tab."""
+        import startup
+        head = QLabel("Goal clock")
+        head.setStyleSheet(f'color: {COLOR_TEXT_HI}; font-family: "{FONT_UI}"; '
+                           f"font-size: 11px; font-weight: 600; background: transparent;")
+        lay.addWidget(head)
+        box = QCheckBox("Start Kestrel at logon so the clock survives a reboot")
+        box.setObjectName("clock-start-at-logon")
+        box.setChecked(startup.state() == "ours")
+
+        def on_toggle(on, box=box):
+            ok, _ = self._apply_clock_startup_setting(on)
+            if not ok:
+                box.blockSignals(True)
+                box.setChecked(not on)
+                box.blockSignals(False)
+
+        box.toggled.connect(on_toggle)
+        lay.addWidget(box)
+        for line in self._clock_status_lines()[1:]:
+            label = QLabel(line)
+            label.setWordWrap(True)
+            label.setStyleSheet(f'color: {COLOR_TEXT_LOW}; font-family: "{FONT_UI}"; '
+                                f"font-size: 10px; background: transparent;")
+            lay.addWidget(label)
+
+    def _add_clock_menu_lines(self, menu, before=None):
+        """Read-only tray lines: an answer one click away, without opening the window.
+
+        Disabled on purpose. A menu item that looks clickable and does nothing reads as a
+        bug, and this is a status, not a command. `before` keeps the block above Quit rather
+        than growing downward each time the menu is repainted.
+        """
+        for line in self._clock_status_lines():
+            action = QAction(line, menu)
+            action.setObjectName("tray-clock")
+            action.setEnabled(False)
+            if before is None:
+                menu.addAction(action)
+            else:
+                menu.insertAction(before, action)
+
+    def _repaint_clock_menu(self):
+        """Rewrite the tray's status lines as the menu opens, so they are never a stale copy."""
+        menu = self._tray_menu
+        if menu is None:
+            return
+        for action in [a for a in menu.actions() if a.objectName() == "tray-clock"]:
+            menu.removeAction(action)
+        try:
+            self._add_clock_menu_lines(menu, before=self._tray_quit_action)
+        except Exception as exc:
+            print(f"[goals] clock readout failed: {exc}")
+
+    def _build_goal_consent_tab(self, lay):
+        """The logon switch, then one consent checkbox per standing goal.
+
+        Neither is a `checkbox()` entry: those are config keys, and they only take effect when
+        the dialog is saved. A permission that waits for Save is indistinguishable from one the
+        operator declined, and a logon entry that waits for Save has installed nothing while the
+        box looks ticked -- so both apply the moment they are answered, and the row is re-read
+        from the store each time the dialog opens, so what is ticked is what is on disk.
+        """
+        self._build_clock_section(lay)
         import standing_goals
         try:
             goals = standing_goals.default_store().list_goals()
@@ -9086,6 +9196,11 @@ class AgentWindow(QMainWindow):
             menu.addAction(show_action)
             menu.addSeparator()
             menu.addAction(quit_action)
+            # The clock answer belongs here too: quitting the app stops the standing-goal
+            # clock, and an operator who only ever minimises needs one place to learn that.
+            self._tray_quit_action = quit_action
+            self._add_clock_menu_lines(menu, before=quit_action)
+            menu.aboutToShow.connect(self._repaint_clock_menu)
 
             icon.setContextMenu(menu)
             icon.activated.connect(self._on_tray_activated)

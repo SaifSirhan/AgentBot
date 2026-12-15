@@ -675,6 +675,67 @@ def _disarm_reason(goal):
     return "it is no longer armed"
 
 
+def _due_phrase(then, moment):
+    """How far off a check is, in the units an operator reads rather than a timestamp."""
+    seconds = (then - moment).total_seconds()
+    if seconds <= 0:
+        return "due now"
+    mins = int(round(seconds / 60))
+    if mins < 60:
+        return f"in {mins}m"
+    hours, rest = divmod(mins, 60)
+    if hours < 24:
+        return f"in {hours}h{rest:02d}m" if rest else f"in {hours}h"
+    return f"in {hours // 24}d{hours % 24:02d}h"
+
+
+def clock_line(store, *, running, now=None):
+    """One line: what the goal clock will check next, and whether it is alive to do it.
+
+    `running` says whether a Kestrel process is up to run a beat at all. The clock lives in the
+    GUI's scheduler thread, so it survives minimising to the tray and does not survive quitting
+    the app -- a distinction the operator can only guess at unless something says it out loud.
+
+    The times come from the same stamps `due_goals` compares against and from no other source,
+    so the sentence cannot promise a check the scheduler would skip. This is a reader: it takes
+    no lock beyond `list_goals`, writes nothing, and costs no budget.
+    """
+    moment = _aware(now or _utc_now())
+    try:
+        goals = list(store.list_goals())
+    except Exception:
+        return "clock status unavailable: the goal store could not be read"
+    parts = ["clock running" if running else "clock stopped"]
+    if not goals:
+        parts.append("no standing goals")
+    else:
+        armed = [g for g in goals if g["status"] == "armed"]
+        stamps = []
+        due = 0
+        for goal in armed:
+            then = _parse_stamp(goal.get("next_check_at"))
+            if then is None or then <= moment:
+                due += 1
+            else:
+                stamps.append(then)
+        if due:
+            parts.append("next check due now" + (f" ({due} goals)" if due > 1 else ""))
+        elif stamps:
+            parts.append(f"next check {_due_phrase(min(stamps), moment)}")
+        named = []
+        for status in ("paused", "blocked", "done"):
+            total = sum(1 for x in goals if x["status"] == status)
+            if total:
+                named.append(f"{total} {status}")
+        if named:
+            parts.append(", ".join(named))
+    if running:
+        parts.append("checks only run while Kestrel is running")
+    else:
+        parts.append("nothing will be checked until Kestrel is open again")
+    return " · ".join(parts)
+
+
 # -- module surface ----------------------------------------------------------
 
 
