@@ -5404,6 +5404,108 @@ class AgentWindow(QMainWindow):
     def _show_goal_event(self, text):
         self.chat.add_message(SystemMessage(f"[goals] {text}"))
 
+    def _set_goal_write_consent(self, goal_id, allow):
+        """Apply the consent checkbox: ask first, write second, report third.
+
+        Returns whether the store changed, so the caller can put the box back after a
+        decline. Nothing here is a config key: `via="human"` is accepted by exactly two
+        callers -- this one, and `goals[consent]` after a dialog -- which is what keeps both
+        ways in crossing a keyboard.
+
+        The dialog names the goal rather than the capability. "Allow writes?" with four
+        commitments on the list is not consent to any one of them, and the default button is
+        No so that pressing Enter by reflex costs the operator nothing.
+        """
+        import standing_goals
+        try:
+            store = standing_goals.default_store()
+            goal = store.get_goal(goal_id)
+        except Exception as exc:
+            self.chat.add_message(SystemMessage(f"[goals] consent failed: {exc}"))
+            return False
+        name = goal["name"]
+        if allow:
+            ask = (f'Let the standing goal "{name}" modify files?\n\n'
+                   "Its heartbeat passes will be able to move, overwrite and delete things "
+                   "on this machine while nobody is watching the pass run. Revoke it here "
+                   "when you are done.")
+        else:
+            ask = (f'Take write permission away from "{name}"?\n\n'
+                   "Its next pass refuses every call that modifies anything and reports that "
+                   "it did.")
+        reply = QMessageBox.question(
+            self,
+            "Standing goal write consent",
+            ask,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return False
+        try:
+            store.set_write_consent(goal_id, allow, via="human")
+        except Exception as exc:
+            self.chat.add_message(SystemMessage(f"[goals] consent failed: {exc}"))
+            return False
+        self.chat.add_message(SystemMessage(
+            f"[goals] '{name}' "
+            + ("may modify files." if allow else "may no longer modify files.")))
+        return True
+
+    def _build_goal_consent_tab(self, lay):
+        """One consent checkbox per standing goal, and nothing else.
+
+        Deliberately not a `checkbox()` entry: those are config keys, and they only take
+        effect when the dialog is saved. A permission that waits for Save is
+        indistinguishable from one the operator declined, so this one applies the moment it
+        is answered -- and the row is re-read from the store each time the dialog opens, so
+        what is ticked is what is on disk.
+        """
+        import standing_goals
+        try:
+            goals = standing_goals.default_store().list_goals()
+        except Exception as exc:
+            bad = QLabel(f"could not read the goal store: {exc}")
+            bad.setWordWrap(True)
+            lay.addWidget(bad)
+            return
+        note = QLabel(
+            "Write consent lets a heartbeat modify files while no turn is open. Every goal "
+            "starts off, and a goal with no consent can still read, analyse and take notes.")
+        note.setWordWrap(True)
+        note.setStyleSheet(
+            f'color: {COLOR_TEXT_LOW}; font-family: "{FONT_UI}"; '
+            f"font-size: 10px; background: transparent;"
+        )
+        lay.addWidget(note)
+        if not goals:
+            empty = QLabel("no standing goals yet.")
+            lay.addWidget(empty)
+            return
+        for goal in goals:
+            row = QWidget()
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(0, 0, 0, 0)
+            lab = QLabel(goal["name"])
+            lab.setFixedWidth(210)
+            lab.setToolTip(f"[{goal['status']}] stop condition: "
+                           f"{goal['stop_condition'] or '(none)'}")
+            box = QCheckBox()
+            box.setObjectName(f"goal-consent:{goal['id']}")
+            box.setChecked(bool(goal["allow_writes"]))
+
+            def on_toggle(on, box=box, goal_id=goal["id"]):
+                if not self._set_goal_write_consent(goal_id, on):
+                    box.blockSignals(True)
+                    box.setChecked(not on)
+                    box.blockSignals(False)
+
+            box.toggled.connect(on_toggle)
+            rl.addWidget(lab)
+            rl.addWidget(box)
+            rl.addStretch(1)
+            lay.addWidget(row)
+
     def _refresh_media(self):
         # Skip polling (and its thread) while the panel is hidden or minimized.
         if not self._right_panel_visible or self._minimized:
@@ -7131,6 +7233,11 @@ class AgentWindow(QMainWindow):
         section(lay, "Other")
         dropdown(lay, "Check for updates", "CHECK_UPDATES", ["true", "false"])
         dropdown(lay, "Log level", "LOG_LEVEL", ["info", "debug", "off"])
+        lay.addStretch(1)
+
+        # --- Goals ---
+        page, lay = make_tab("Goals")
+        self._build_goal_consent_tab(lay)
         lay.addStretch(1)
 
         # --- Bottom buttons ---

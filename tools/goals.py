@@ -12,6 +12,12 @@ goal is worked on; this row owns what the operator can say about it.
 Group turns never reach here: `goals` is not in `agent.SAFE_GROUP_TOOLS`, so the gate
 refuses the name before the dispatcher sees it. Whether a commitment is overdue is
 personal context, and a stranger's message does not get to create one.
+
+`consent` is declared `write`, not `system_control`, and that is a deliberate understatement.
+The dialog it opens is unconditional inside the handler -- the same shape as the Typefully
+publish ask -- so the louder label buys no safety, while `effect_class` is the worst act in
+the cluster: promoting the row would make `goals|list` unspeakable inside a forced read-only
+pass, which is exactly the pass that has to be able to report what it is blocked on.
 """
 
 # agent.py's namespace, injected by plugin_loader.discover(host=globals()).
@@ -23,6 +29,7 @@ EFFECTS = {
     "add": "write",
     "pause": "write",
     "resume": "write",
+    "consent": "write",
     "done": "write",
     "drop": "write",
 }
@@ -42,7 +49,9 @@ TOOL = {
         "every goal with its status and budget, show = one goal's body, stop condition "
         "and last notes, add = 'name | body | stop condition' (the last two parts are "
         "optional), pause = the goal's name, resume = the goal's name, done = the goal's "
-        "name to close it by hand, drop = the goal's name to delete it. Names match "
+        "name to close it by hand, drop = the goal's name to delete it, consent = the "
+        "goal's name to ask the person at the machine whether it may modify files (it may "
+        "not until they say yes). Names match "
         "exactly first, then by one unambiguous substring. A goal is not a reminder and "
         "not a task: it is a commitment the machine revisits, so give the stop condition "
         "as something a check can answer."),
@@ -88,6 +97,8 @@ def _act(action, argument, store):
     if action == "add":
         return _add(store, argument)
     goal = _find(store, argument)
+    if action == "consent":
+        return _consent(store, goal)
     if action == "pause":
         store.pause_goal(goal["id"])
         return f"paused '{goal['name']}'. The heartbeat will skip it until you resume it."
@@ -100,6 +111,30 @@ def _act(action, argument, store):
         return f"closed '{goal['name']}'. Nothing more will be checked for it."
     store.delete_goal(goal["id"])
     return f"deleted '{goal['name']}' and its notes. This one is not recoverable."
+
+
+def _consent(store, goal):
+    """Ask the person at the machine to lift one goal's ban on modifying anything.
+
+    The listener is checked before the dialog opens, not after: `request_action_approval`
+    blocks to its timeout and answers false on a timeout, so an ask that nobody is there to
+    see is indistinguishable from an operator who read it and refused. Silently reporting that
+    as "not approved" would be a lie about what a permission means, so this row declines the
+    question outright.
+    """
+    import kali_bus
+    if not kali_bus.is_attached():
+        return ("no approval listener: nothing can be granted while no window is open to be "
+                f"asked. Open Kestrel and use the consent checkbox for '{goal['name']}', or "
+                "run the goal from a turn you are watching.")
+    if not kali_bus.request_action_approval(
+            f'Let goal "{goal["name"]}" modify files',
+            [["goals", "consent", goal["id"]]], kind="goals"):
+        return (f"not approved: '{goal['name']}' still touches nothing outside its own "
+                "records.")
+    store.set_write_consent(goal["id"], True, via="human")
+    return (f"approved: '{goal['name']}' may modify files. Revoke it from Settings > Goals, "
+            "and note that a pass only writes while a window is listening to be told no.")
 
 
 def _add(store, argument):

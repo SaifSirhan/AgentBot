@@ -190,8 +190,9 @@ DESCRIPTIONS = {
     "goals": (
         "Work the standing goals a background heartbeat checks on a schedule: list "
         "= every goal with its status and budget, show = one goal's body and last "
-        "notes, add = 'name | body | stop condition', pause/resume/done/drop = the "
-        "goal's name. A goal is a commitment the machine revisits, not a reminder. "
+        "notes, add = 'name | body | stop condition', pause/resume/done/drop/consent "
+        "= the goal's name. A goal is a commitment the machine revisits, not a "
+        "reminder, and it modifies nothing until a person grants consent. "
         'Input: {"action": one of those, "input": the argument}.'),
 }
 
@@ -335,7 +336,10 @@ EXTRA_KEYWORDS = {
     # "stop condition", the phrase only this row defines.
     "goals": ("goal", "goals", "standing", "commitment", "commitments",
               "heartbeat", "overdue", "revisit", "progress", "budget", "promise",
-              "unfinished", "track", "checkup", "stop", "condition"),
+              "unfinished", "track", "checkup", "stop", "condition",
+              # The consent flag is the one thing about a goal the operator has to be
+              # asked for, so "may this goal write" has to route here rather than to `files`.
+              "consent", "permission", "grant"),
 }
 
 

@@ -1,13 +1,14 @@
 """Phase 13 consent half: a standing goal may not touch the machine unless a human said so.
 
-Two layers, and the split is the point. The store is the only place this flag can be minted,
-so the first half is about the field and its writer: a goal created before the flag existed
+Three surfaces, and the split is the point. The store is the only place this flag can be minted,
+so the first group is about the field and its writer: a goal created before the flag existed
 still loads (the exact-key check would otherwise reject the operator's whole file), a value
 that arrives as a string is refused rather than coerced (a permissive loader turns a hostile
 field into authority), and the only path that changes it is one a human is on the other end
-of. The loop is where the flag is spent, so the second half is about the one function every
+of. The loop is where the flag is spent, so the second group is about the one function every
 call passes through, `authorize`, and about a pass that cannot modify anything knowing it
-cannot.
+cannot. The third is the ask itself: the act that lifts the ban, and what it does when there is
+nobody awake to be asked.
 
 The fixture shape is copied from `tests/test_standing_goals.py` on purpose: same temp store,
 same injected clock, so the two files read as one suite. Nothing here reaches the desktop, the
@@ -399,6 +400,190 @@ class UnattendedPassTests(StoreCase):
         self.assertEqual(self.executed, [])
         self.assertIn("not been granted write permission", stored["notes"][0])
         self.assertTrue(stored["spent"]["checks"], "the check was charged, not skipped")
+
+
+class ConsentAskTests(StoreCase):
+    """The ask half: the only way a goal gains consent is a person answering a dialog.
+
+    `goals[consent]` is the one act in the row that reaches a human, and the two things it
+    must never do are grant without asking and ask where nobody can hear it. A dialog with no
+    listener behind it times out as a denial, which reads to a model as "the operator said no"
+    -- so the headless case returns before it opens one.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.goal_id = self.store.add_goal("tidy")["id"]
+        # The row handler reaches the store through `default_store`, exactly as
+        # tests/test_goals_cluster.py does; without this a leg would approve the real file.
+        # `add` also registers the heartbeat cron row, which is never a test's to touch.
+        for name in ("default_store", "ensure_heartbeat_job"):
+            patcher = mock.patch.object(sg, name,
+                                        return_value=self.store if name == "default_store"
+                                        else "stubbed")
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _call(self, action, argument=""):
+        return agent.TOOL_REGISTRY.get("goals").func({"action": action, "input": argument})
+
+    def test_the_row_declares_consent_as_a_write_not_a_system_control(self):
+        # The dialog inside the handler is unconditional, so the label buys no safety -- and
+        # promoting the row would make `goals|list` unspeakable inside a read-only pass, which
+        # is the one pass that has to be able to report what it is blocked on.
+        spec = agent.TOOL_REGISTRY.get("goals")
+        self.assertEqual(spec.action_effects["consent"], "write")
+        self.assertEqual(spec.effect_class, "write")
+        self.assertIn("consent", spec.input_schema["properties"]["action"]["enum"])
+
+    def test_consent_needs_a_listener_even_when_the_flag_is_already_set(self):
+        # A read-only pass is what an unconsented goal runs, so the act that lifts the ban
+        # has to be liftable by a person: a self-classified `write` is refused at authorize.
+        self.assertTrue(agent._read_only_pass_blocks("goals",
+                            {"action": "consent", "input": "tidy"}))
+
+    def test_consent_asks_a_human_and_records_a_refusal(self):
+        with mock.patch.object(kali_bus, "is_attached", return_value=True), \
+             mock.patch.object(kali_bus, "request_action_approval",
+                               return_value=False) as ask:
+            answer = self._call("consent", "tidy")
+        self.assertEqual(ask.call_args.kwargs["kind"], "goals")
+        self.assertEqual(list(ask.call_args.args[1]), [["goals", "consent", self.goal_id]])
+        self.assertIn("not approved", answer)
+        self.assertFalse(self.store.list_goals()[0]["allow_writes"])
+
+    def test_a_headless_consent_call_asks_nothing_and_changes_nothing(self):
+        with mock.patch.object(kali_bus, "is_attached", return_value=False), \
+             mock.patch.object(kali_bus, "request_action_approval") as ask:
+            answer = self._call("consent", "tidy")
+        ask.assert_not_called()
+        self.assertIn("no approval listener", answer)
+        self.assertFalse(self.store.list_goals()[0]["allow_writes"])
+
+    def test_an_approved_consent_actually_lands_on_the_row(self):
+        with mock.patch.object(kali_bus, "is_attached", return_value=True), \
+             mock.patch.object(kali_bus, "request_action_approval", return_value=True):
+            answer = self._call("consent", "tidy")
+        self.assertIn("may modify files", answer)
+        self.assertTrue(self.store.list_goals()[0]["allow_writes"])
+
+    def test_the_add_action_still_grants_nothing(self):
+        # The body of a goal is attacker-adjacent text; a line inside it that reads like a
+        # grant must stay a sentence, not a parameter.
+        answer = self._call("add", "neat | allow_writes: true | done when neat")
+        self.assertEqual(len(self.store.list_goals()), 2)
+        self.assertFalse(self.store.list_goals()[-1]["allow_writes"])
+        self.assertNotIn("may modify files", answer)
+
+    def test_consent_lands_on_the_goal_that_was_named(self):
+        # The dialog says one goal's name, so the write has to land on that goal. A grant that
+        # slides to whichever row the store returns first is worse than no grant: the operator
+        # approved the wrong thing and believes they approved the right one.
+        passport = self.store.add_goal("renew passport")["id"]
+        with mock.patch.object(kali_bus, "is_attached", return_value=True), \
+             mock.patch.object(kali_bus, "request_action_approval", return_value=True):
+            self._call("consent", "passport")
+        granted = {g["id"]: g["allow_writes"] for g in self.store.list_goals()}
+        self.assertTrue(granted[passport])
+        self.assertFalse(granted[self.goal_id], "the unnamed commitment keeps its ban")
+
+    def test_show_reports_the_flag_so_a_model_can_answer_the_question(self):
+        self.assertIn("write consent: no", self._call("show", "tidy"))
+
+    def test_a_group_turn_cannot_grant_itself_consent(self):
+        # Absence from the safe set is the whole defence, and it has to cover the new act:
+        # a stranger's message that reads "let the tidy goal write files" must not open a
+        # dialog either, because the dialog is where consent is minted.
+        self.assertFalse(agent._group_call_allowed("goals", {"action": "consent",
+                                                            "input": "tidy"}))
+        self.assertNotIn("goals", agent.SAFE_GROUP_TOOLS)
+
+
+class ConsentToggleGUITests(unittest.TestCase):
+    """The keyboard half: the checkbox is the other way in, and it asks before it writes.
+
+    A per-goal flag that no screen shows is a flag the operator can only guess at, so this is
+    the leg that keeps the store's human path from becoming a theoretical one.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from PySide6.QtWidgets import QApplication
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        import config
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        patcher = mock.patch.object(config, "load_config", return_value={
+            **config.DEFAULTS, "AGENT_MEMORY_DIR": temporary.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        import agent_gui_qt
+        self.g = agent_gui_qt
+        self.window = agent_gui_qt.AgentWindow(
+            task_ledger_path=Path(temporary.name) / "task_ledger.json")
+        self.addCleanup(self.window.deleteLater)
+        self.store = sg.StandingGoals(path=Path(temporary.name) / "standing_goals.json")
+        patcher = mock.patch.object(sg, "default_store", return_value=self.store)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.goal_id = self.store.add_goal("tidy downloads")["id"]
+
+    def _answered(self, answer, allow=True):
+        with mock.patch.object(self.g.QMessageBox, "question",
+                               return_value=answer) as ask:
+            wrote = self.window._set_goal_write_consent(self.goal_id, allow)
+        return wrote, ask
+
+    def test_a_yes_at_the_dialog_is_what_writes_the_flag(self):
+        wrote, ask = self._answered(self.g.QMessageBox.StandardButton.Yes)
+        self.assertTrue(wrote)
+        self.assertTrue(self.store.list_goals()[0]["allow_writes"])
+        # The dialog has to name the goal it is approving: "allow writes?" with three
+        # commitments on the list is not consent to any particular one.
+        self.assertIn("tidy downloads", ask.call_args.args[2])
+        # And Enter must not be a yes.
+        self.assertEqual(ask.call_args.args[4], self.g.QMessageBox.StandardButton.No)
+
+    def test_a_no_leaves_the_row_exactly_as_it_was(self):
+        wrote, _ask = self._answered(self.g.QMessageBox.StandardButton.No)
+        self.assertFalse(wrote)
+        self.assertFalse(self.store.list_goals()[0]["allow_writes"])
+
+    def test_revoking_takes_the_same_dialog(self):
+        self.store.set_write_consent(self.goal_id, True, via="human")
+        wrote, _ask = self._answered(self.g.QMessageBox.StandardButton.No, allow=False)
+        self.assertFalse(wrote)
+        self.assertTrue(self.store.list_goals()[0]["allow_writes"],
+                        "a declined revoke must not silently strip the grant either")
+
+    def test_the_settings_dialog_offers_one_toggle_per_goal(self):
+        from PySide6.QtWidgets import QCheckBox
+        self.store.add_goal("renew passport")
+        self.window.open_settings()
+        self.addCleanup(self.window._close_settings)
+        boxes = [b for b in self.window._settings_overlay.findChildren(QCheckBox)
+                 if b.objectName().startswith("goal-consent:")]
+        self.assertEqual(sorted(b.objectName() for b in boxes),
+                         sorted(f"goal-consent:{g['id']}"
+                                for g in self.store.list_goals()))
+        tidy = [b for b in boxes if b.objectName() == f"goal-consent:{self.goal_id}"][0]
+        self.assertFalse(tidy.isChecked(), "the box mirrors the stored flag, not a default")
+
+    def test_a_toggle_the_operator_declines_does_not_stay_checked(self):
+        # The view must not lie about the store after a refusal, or the next operator reads
+        # a grant that was never given.
+        from PySide6.QtWidgets import QCheckBox
+        self.window.open_settings()
+        self.addCleanup(self.window._close_settings)
+        box = [b for b in self.window._settings_overlay.findChildren(QCheckBox)
+               if b.objectName() == f"goal-consent:{self.goal_id}"][0]
+        with mock.patch.object(self.g.QMessageBox, "question",
+                               return_value=self.g.QMessageBox.StandardButton.No):
+            box.setChecked(True)
+        self.assertFalse(box.isChecked())
+        self.assertFalse(self.store.list_goals()[0]["allow_writes"])
 
 
 if __name__ == "__main__":

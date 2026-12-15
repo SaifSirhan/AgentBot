@@ -1284,7 +1284,7 @@ this repo already uses rather than inventing a second one.
 - Modify: `tools/goals.py:20-63` (add `consent`), `agent_gui_qt.py` (the goals panel)
 - Test: `tests/test_goal_write_consent.py`, `tests/test_goals_cluster.py`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Same call convention the goals suite already uses (`tests/test_goals_cluster.py:410`:
 `_spec().func({"action": ..., "input": ...})`), and the relay's real shape is
@@ -1354,10 +1354,10 @@ class ConsentAskTests(StoreCase):
         self.assertNotIn("goals", agent.SAFE_GROUP_TOOLS)
 ```
 
-- [ ] **Step 2: Verify red** — `python -m unittest tests.test_goal_write_consent -v </dev/null`
+- [x] **Step 2: Verify red** — `python -m unittest tests.test_goal_write_consent -v </dev/null`
   Expected: `ERROR: unknown goals action 'consent'` for the four action legs.
 
-- [ ] **Step 3: Implement** — add `consent` to `tools/goals.py` `EFFECTS` as **`write`**, not
+- [x] **Step 3: Implement** — add `consent` to `tools/goals.py` `EFFECTS` as **`write`**, not
 `system_control`, and say why in the row's docstring: the dialog is unconditional inside the
 handler, exactly like the Typefully publish ask at `agent.py:8832`, so the label buys no extra
 safety while costing the row dearly — `effect_class` is the worst act in the cluster
@@ -1379,7 +1379,7 @@ to the goals panel wired straight to the store behind a confirm dialog; its leg 
 Task 4 Step 5 into `docs/reports/tool-payload-2026-12-15-post-goals-consent.json` — the second
 row widening has to be measured too, not folded into the first number.
 
-- [ ] **Step 4: Commit** — `git commit -m "feat(goals): ask a human before a goal may modify files"`
+- [x] **Step 4: Commit** — `git commit -m "feat(goals): ask a human before a goal may modify files"`
 
 ---
 
@@ -1756,4 +1756,45 @@ handoff. Focus it on the new trust boundary: untrusted event text now lands on d
     asserting the refusal there would assert nothing. The legs use the exact call `run_due`
     makes (`objective_text` + `on_step`), and a separate leg pins that the sentence reaches the
     stored goal note an operator reads back.
+
+### Task 9
+
+20. **There is no goals panel in this GUI.** The settings dialog has six tabs -- API Keys, Chat,
+    Voice, Appearance, Telegram, Advanced -- and none of them lists commitments, so the plan's
+    "add the labelled checkbox to the goals panel" had no host. Shipped as a seventh **Goals**
+    tab that renders one consent checkbox per goal, plus `AgentWindow._set_goal_write_consent`
+    as the single writer the tab calls.
+21. **The checkbox is deliberately not a `checkbox()` settings entry.** That helper registers a
+    config key and only takes effect when the dialog is saved. Write consent lives in the goal
+    store, and a permission that waits for Save is indistinguishable from one the operator
+    declined -- so it writes the moment it is answered, and a decline puts the box back.
+22. **The plan's `show` leg cannot run as written.** `{"action": "show"}` with no argument
+    reaches `_find`, which raises "name the goal", so the leg passes the goal's name. Same for
+    the `add` leg's phrase: it asserted `assertNotIn("consent granted", ...)`, a string no
+    version of this row ever emitted; it now pins the sentence the grant actually returns.
+23. **The ask legs patch `ensure_heartbeat_job` as well as `default_store`.** The plan's
+    `test_the_add_action_still_grants_nothing` calls the `add` act, and `add` registers the
+    heartbeat cron row through `scheduler.add_cron_job` -- a unit test writing the operator's
+    real schedule. `tests/test_goals_cluster.py` patches the scheduler everywhere for exactly
+    this reason; the new class does too.
+24. **Two legs beyond the plan's six, and one of them is load-bearing.** Consent must be
+    refused inside a read-only pass (the act that lifts the ban cannot be self-service), and a
+    grant must land on the goal that was *named* rather than the first row the store returns.
+    The second is what makes the "the name selects nothing" mutant red; without that leg the
+    mutant survives, which is how it was found.
+25. **The GUI legs live in `tests/test_goal_write_consent.py`, not the heartbeat suite.** All
+    write-consent evidence -- store, loop, ask, checkbox -- sits in one file behind one probe
+    target. The cost is real and measured: the module went from 13 s to 19 s because five legs
+    build a genuine offscreen `AgentWindow`.
+26. **The measured widening is 11 characters, not the ~110 the row's description grew by.**
+    `docs/reports/tool-payload-2026-12-15-post-goals-consent.json`: `goals` 802 -> 813 chars in
+    the native array, default scenario 19,174 -> 19,185 (4,794 -> 4,797 est tokens), autonomous
+    loop 20,135 -> 20,146, tool count unchanged at 29 / 32. The advertised description is
+    capped, so the new sentence displaced the tail rather than lengthening the row. The routed
+    catalog row itself grew 350 -> 413 chars and gained three keywords (`consent`, `permission`,
+    `grant`), none of which any other row claims.
+27. **Two mutation rows were widened rather than dropped.** Both GUI anchors matched other
+    confirm dialogs in the same file, so the probe reported SKIP, which is no evidence at all.
+    Each row now includes the consent dialog's own lines and both go RED, so the batch stands at
+    29 mutants with 29 caught.
 
