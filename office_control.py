@@ -103,8 +103,56 @@ def _clean_text(text):
     return "\n".join(line.rstrip() for line in text.split("\n")).strip()
 
 
+def _docx_text_with_python(path):
+    """Extract a .docx's text (paragraphs and tables) without launching Word."""
+    try:
+        from docx import Document
+        from docx.table import Table
+        from docx.text.paragraph import Paragraph
+    except ImportError:
+        return None
+    try:
+        document = Document(path)
+    except Exception:
+        return None
+    chunks = []
+    for child in document.element.body.iterchildren():
+        tag = child.tag if isinstance(child.tag, str) else ""
+        if tag.endswith("}p"):
+            text = Paragraph(child, document).text
+            if text.strip():
+                chunks.append(text)
+        elif tag.endswith("}tbl"):
+            table = Table(child, document)
+            for row in table.rows:
+                cells = []
+                seen = set()
+                for cell in row.cells:
+                    if cell._tc in seen:
+                        continue
+                    seen.add(cell._tc)
+                    cells.append(cell.text.strip())
+                if any(cells):
+                    chunks.append("\t".join(cells))
+    return "\n".join(chunks)
+
+
+def _finalize_text(text):
+    text = _clean_text(text)
+    if len(text) > MAX_TEXT_CHARS:
+        text = (text[:MAX_TEXT_CHARS]
+                + f"\n[... truncated at {MAX_TEXT_CHARS} characters]")
+    return text or "(the document contains no text)"
+
+
 def read_word_doc(filepath):
-    """Return all text from a Word file through Word's COM API."""
+    """Return all text from a Word file.
+
+    .docx files go through python-docx first: driving a hidden Word over COM
+    raised native RPC exceptions while tearing the proxy down after Quit, and
+    that took the GUI down with it. Word COM stays the fallback for formats
+    python-docx cannot read (.doc, .rtf) and for .docx it rejects.
+    """
     if not PYWIN32_AVAILABLE:
         return _MISSING
     raw = (filepath or "").strip().strip('"')
@@ -113,6 +161,11 @@ def read_word_doc(filepath):
     path = os.path.abspath(os.path.expanduser(raw))
     if not os.path.isfile(path):
         return f"ERROR: file not found: {path}"
+
+    if os.path.splitext(path)[1].lower() == ".docx":
+        text = _docx_text_with_python(path)
+        if text is not None:
+            return _finalize_text(text)
 
     pythoncom.CoInitialize()
     word = None
@@ -139,13 +192,11 @@ def read_word_doc(filepath):
                     doc.Close(_WD_DO_NOT_SAVE)
                 except Exception:
                     pass
+                doc = None
+                gc.collect()
     finally:
         if word is not None:
             _release_word(word, launched)
         pythoncom.CoUninitialize()
 
-    text = _clean_text(text)
-    if len(text) > MAX_TEXT_CHARS:
-        text = (text[:MAX_TEXT_CHARS]
-                + f"\n[... truncated at {MAX_TEXT_CHARS} characters]")
-    return text or "(the document contains no text)"
+    return _finalize_text(text)

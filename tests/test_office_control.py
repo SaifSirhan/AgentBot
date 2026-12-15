@@ -163,6 +163,30 @@ class OfficeControlTests(unittest.TestCase):
         self.assertIn("locked for editing", reply)
         self.assertEqual(word.Documents.doc.close_calls, [])
 
+    def test_docx_is_read_without_running_word(self):
+        import tempfile
+        try:
+            import docx
+        except ImportError:
+            self.skipTest("python-docx not installed")
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "note.docx"
+        document = docx.Document()
+        document.add_paragraph("Hello from paragraph")
+        table = document.add_table(rows=1, cols=2)
+        table.cell(0, 0).text = "Cell A"
+        table.cell(0, 1).text = "Cell B"
+        document.save(str(path))
+
+        with mock.patch.object(oc, "_connect_word") as connect:
+            reply = oc.read_word_doc(str(path))
+
+        connect.assert_not_called()
+        self.assertIn("Hello from paragraph", reply)
+        self.assertIn("Cell A", reply)
+        self.assertIn("Cell B", reply)
+
     def test_launched_word_is_quit_after_read(self):
         word = FakeWord()
         with mock.patch.object(oc, "_connect_word", return_value=(word, True)), \

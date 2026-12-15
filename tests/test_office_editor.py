@@ -291,5 +291,62 @@ class SafeDocxDispatchTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), self.original)
 
 
+class DocxNeverLaunchesWordTests(unittest.TestCase):
+    """No documents action may reach Word over COM.
+
+    Reading a .docx through a hidden Word instance raised native RPC faults while
+    COM tore itself down after Quit, and the fault took the GUI with it
+    (crash.log, 2026-12-14). The whole document path runs on the file itself, so
+    both doors to Word are tripwired here: an edit that launched Word fails.
+    """
+
+    def setUp(self):
+        try:
+            import win32com.client
+        except ImportError:
+            self.skipTest("pywin32 is not installed")
+        import agent
+        self.agent = agent
+        self.launch = mock.Mock()
+        for patch in (
+            mock.patch.object(win32com.client, "Dispatch", self.launch),
+            mock.patch.object(win32com.client, "GetActiveObject", self.launch),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+        directory = tempfile.TemporaryDirectory(prefix="no_word_")
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "Log Intern.docx"
+        doc = Document()
+        doc.add_paragraph("Week 1")
+        doc.save(self.path)
+
+    def test_edit_safe_appends_text_without_word(self):
+        reply = self.agent.documents_tool({
+            "action": "edit_safe",
+            "input": {"filepath": str(self.path), "action": "append_paragraph",
+                      "data": {"text": "Week 2"}},
+        })
+        self.assertIs(json.loads(reply)["ok"], True, reply)
+        self.assertEqual([p.text for p in Document(self.path).paragraphs],
+                         ["Week 1", "Week 2"])
+        self.launch.assert_not_called()
+
+    def test_plain_language_edit_appends_text_without_word(self):
+        reply = self.agent.documents_tool({
+            "action": "edit",
+            "input": f"{self.path}|add paragraph: Week 2",
+        })
+        self.assertFalse(reply.startswith("ERROR:"), reply)
+        self.assertEqual([p.text for p in Document(self.path).paragraphs],
+                         ["Week 1", "Week 2"])
+        self.launch.assert_not_called()
+
+    def test_read_returns_document_text_without_word(self):
+        reply = self.agent.documents_tool({"action": "read", "input": str(self.path)})
+        self.assertEqual(reply, "Week 1")
+        self.launch.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
