@@ -10619,6 +10619,9 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
     try:
         _set_turn_route(goal)
         _ROUTED.protected_user_message = protected
+        # Bound before the branch: a router failure takes the other arm and never reaches the
+        # loop, and the refusal note below is read on both paths.
+        consent_refused = []
         if getattr(_ROUTED, "allowed", None) is None:
             _ROUTED.allowed = set()
             result = autonomous_engine.LoopResult(
@@ -10647,8 +10650,6 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
             descriptions = {name: _autonomous_tool_spec(name) for name in allowed}
             descriptions["request_tool"] = (
                 'Add a tool to this turn. args: {"input": "tool_name"}')
-
-            consent_refused = []
 
             def authorize(tool, args):
                 if not isinstance(args, dict):
