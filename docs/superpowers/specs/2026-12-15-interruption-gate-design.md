@@ -1,8 +1,9 @@
 # The Interruption Gate — "A sense is only worth what it stops"
 
 Date: 2026-12-15
-Status: Approved design, not yet built. Where the build departs from this file,
-`docs/KESTREL_AUTONOMY_ROADMAP.md` §Phase 13 **Landed** is authoritative.
+Status: Built 2026-12-15 on the `interruption-gate` branch. Where this file and the build
+disagree, the **As built (2026-12-15)** notes in §1, §2, §3, §4, §5, §6 and §7 are the
+correction, and `docs/KESTREL_AUTONOMY_ROADMAP.md` §Phase 13 **Landed** is authoritative.
 Scope: roadmap Phase 13's unbuilt half (the gate, its three carriers, the suppression
 record, the `quiet`/`available` actions) + Phase 15's two honest limits (unattended goal
 write authority, and a clock that only runs while the app runs). No paid eval run. No
@@ -88,6 +89,13 @@ Gating a direct answer is a bug, not a policy: if the operator is typing and the
 withholds its reply until they "return", the feature reads as a hang. `speech` is a
 modifier, not a source — suppressing speech never suppresses the text underneath it.
 
+**As built (2026-12-15), one carrier row changed shape.** `thought` is not "generated, then
+held": the gate is consulted *before* the screenshot and the vision call, so while the
+operator is away no thought exists to queue. The table still describes the verdict, but the
+hold happens at the top of the path and a second `offer("thought", text)` after generation
+catches somebody leaving mid-capture. The reason is cost, not tidiness — a thought about a
+screen from two hours ago is worth neither the metered call nor the queue slot.
+
 ### The table
 
 The decision reads `presence.snapshot()` and the operator override, never a timer.
@@ -129,6 +137,15 @@ Bounds, all module constants enforced in code:
   lazily, because nothing wakes this process for them.
 - `MAX_ITEM_CHARS = 220`, one line per item, produced by `presence._scrub`.
 - `MAX_DIGEST_CHARS = 700` for the rendered digest.
+
+**As built (2026-12-15), the first pair moved to `MAX_HELD = 10` / `MAX_PER_CARRIER = 6`, and
+two bounds were added.** 12/4 made the total unreachable: with two gated carriers the store
+can never hold more than eight items, so `queue full` was dead code that no leg could enter
+and no mutant could kill. 10/6 keeps the file bound, keeps one trigger type from crowding out
+thoughts, and lets each cap be pinned by its own leg. `MAX_DIGEST_ITEMS = 3` and
+`MAX_DECISIONS = 50` are additions the rendering forced — a digest that reads as five stacked
+alerts is the interruption this gate exists to soften, and a decision record with no ceiling is
+a store that grows forever to answer a question nobody asks.
 
 ### Drain: you showing up, not a poller
 
@@ -193,6 +210,19 @@ The module must not import `agent`, `standing_goals`, or Qt. `presence` is impor
 inside the decision function so a broken calendar chain cannot take the prompt builder down
 with it (the `agent.py:79` boot-path rule).
 
+**As built (2026-12-15), `presence` is a module-level import and the rule it was guarding
+still holds.** The lazy import was protecting against `presence` pulling in the Google API
+chain, and it does not: `presence.py` imports nothing but stdlib and `ctypes` at module level,
+and reaches `calendar_tool` lazily inside its own refresh — which is the fix that took
+`context_line()` from 1.281 s to 0.0012 s on the hot path. Importing the module is therefore
+free, and importing it at the top is better, because `ACTIVE_MAX_SECONDS` and
+`IDLE_MAX_SECONDS` are re-exported as module constants so the gate and the prompt line cannot
+disagree about what "away" means. `config` stays lazy (`store_path()` and `_enabled()` import it
+inside the function), because *that* is the module whose read can fail. The existing
+`test_presence` leg that runs a fresh interpreter and fails if `calendar_tool` or `google.*`
+appear in `sys.modules` is what keeps this honest, and `scratch/presence_mutation_probe.py`
+still aims at that file, so the import shape cannot rot quietly.
+
 ## 4. Wiring, and the threading rules that come with it
 
 Four edit sites, each one-line-ish in effect:
@@ -215,6 +245,22 @@ Four edit sites, each one-line-ish in effect:
 A fifth, smaller rule: the gate is inert when `INTERRUPT_GATE_ENABLED` is false, and inert
 means deliver — the kill switch must not become a mute switch.
 
+**As built (2026-12-15), three shape notes on this section.**
+
+- `quiet` and `available` landed on the `presence` row as **`write`**, exactly as §0's rejected
+  row said, and `interrupt` as `read_only` — the row stays `read_only`-shaped in effect for
+  everything the model can do unattended. `tools/presence.py`'s `EFFECTS` map is the single
+  place that is decided, and the module docstring records *why* the classification differs from
+  the roadmap's original paragraph, so the next reader does not "correct" it back to
+  `system_control` and reintroduce a modal dialog whose only purpose is to be ignored.
+- Site 1 gained a second check rather than losing the first: `decide` before the screenshot so
+  an absent operator costs nothing, `offer` after the model call in case presence changed
+  during it. Both fail open with a printed reason, because a thought path that quietly always
+  delivers is indistinguishable from a gate that is switched off.
+- Site 4's "window-shown path" has exactly one caller today — the tray. The comment there says
+  so instead of claiming coverage the file does not have, and the drain leg pins the
+  `_on_turn_completed` route only.
+
 ## 5. Standing-goal write consent (non-negotiable)
 
 ### Store
@@ -222,6 +268,17 @@ means deliver — the kill switch must not become a mute switch.
 `standing_goals.py:232-254` `add_goal` gains `allow_writes=False`, persisted per goal.
 Loading a store written before this change treats a missing key as `False` — default-deny on
 migration, never default-allow.
+
+**As built (2026-12-15), the schema was bumped anyway, against this plan's own instruction.**
+The plan argued — correctly — that a defaultable key needs no stamp, and said do not bump. The
+operator then asked for one, so a file written by this build names the shape it holds:
+`SCHEMA_VERSION = 2` with `SUPPORTED_SCHEMA_VERSIONS = frozenset({1, 2})`, and a leg pins that
+a reader accepting only version 2 would make the operator's existing file unreadable. The
+default-deny migration rule above is unchanged and is what actually protects the old store; the
+stamp is provenance, not a gate. The relaxed shape check is two clauses rather than the one
+shorthand written here — `set(goal) - GOAL_KEYS` for foreign keys and
+`GOAL_KEYS - set(goal) - {"allow_writes"}` for the one permitted absence — because the shorthand
+only ever talked about *missing* keys and an extra `granted_by` would have sailed through.
 
 ### Enforcement — two conditions, both in code
 
@@ -264,6 +321,29 @@ tell the operator *how* to grant it, without being able to grant it.
   nothing, and `due_goals` compares wall clock so missed fires collapse into one catch-up
   rather than queueing up five.
 
+**As built (2026-12-15), four shape notes — and the premise moved.**
+
+- The key is `GOAL_CLOCK_START_AT_LOGON`, prefixed like every other goals key in
+  `config.DEFAULTS`, and still **default `False`**.
+- The entry is a `.bat` file the module renders, not a shell `.lnk`: writing a real shortcut
+  needs the COM linker, which is a dependency and an elevation-shaped side effect for something
+  that has to be removable from the same checkbox. It is marked with a `rem Installed by
+  Kestrel` line so `state()` can tell ours from somebody else's, and **it names
+  `agent_gui_qt.py` with absolute paths** — no `%~dp0`, because a Startup folder's working
+  directory is the Startup folder. That is precisely how the pre-existing `Agent.bat` broke: it
+  pointed at `agent_gui.py`, which `1ffee78` deleted, so the clock had not survived a reboot for
+  months and nothing said so. `stale_entries()` is the scanner that now reports it, and reports
+  rather than deletes, because the dead file is not ours.
+- The readout is a printed line, not a status-bar mode: `[goals] clock: clock running · next
+  check in 40m · checks only run while Kestrel is running` at boot and after every fire, plus a
+  **disabled** `QAction` in the tray menu repainted on `aboutToShow`, plus the Goals tab. A
+  heartbeat that logged into the chat transcript every thirty minutes would fill the transcript
+  with a feature that is working correctly.
+- `standing_goals.clock_line(store, running=...)` is the single formatter, and its times come
+  from the same stamps `due_goals()` compares against. Idle and broken are different sentences —
+  `no standing goals` is not `clock stopped`, and an unreadable store says it could not be read
+  rather than taking the boot with it.
+
 ## 7. Registration surface and measured payload
 
 Widening `presence` touches, in the established order: `EFFECTS` and the `TOOL` enum in
@@ -282,6 +362,14 @@ after, with the `[LEARNED LESSONS]` block suppressed identically on both sides, 
 result lands in `docs/reports/tool-payload-2026-12-15-presence-gate.json`. The guards are
 6,100 est tokens static / 6,500 full-profile, asserted as `len(prompt) / 4`; the delta is
 quoted from the file, never from memory.
+
+**As built (2026-12-15), one report per slice rather than one for the batch, on the
+`-post-<feature>` naming the repo already uses.** The writes are
+`tool-payload-2026-12-15-post-interrupt-gate.json` (commit `0a09b5f`, +326 chars on the default
+turn) and `tool-payload-2026-12-15-post-goals-consent.json` (commit `c95ae63`, +11 on top of
+that), each against `tool-payload-2026-12-15.json` (`1f4bef8`) as the before. A single
+batch-level file would have made the two costs inseparable, and they are different decisions:
+one is description text on an existing row, the other is a new act on an existing row.
 
 ## 8. Testing
 

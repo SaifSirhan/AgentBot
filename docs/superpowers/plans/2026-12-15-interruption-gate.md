@@ -1605,7 +1605,7 @@ GUI never writes the Startup folder at boot — only from that checkbox.
 
 ### Task 12: Evidence, sweep, review, push
 
-- [ ] **Step 1: Mutation sweep.** Write `scratch/gate_mutation_probe.py`,
+- [x] **Step 1: Mutation sweep.** Write `scratch/gate_mutation_probe.py`,
 `scratch/consent_mutation_probe.py` and `scratch/clock_mutation_probe.py` following
 `scratch/presence_mutation_probe.py` exactly — each mutant is a `(file, old, new, suites)`
 tuple, anchors normalised to the file's own newline (the tree is CRLF, HEAD blobs are LF), the
@@ -1634,7 +1634,7 @@ and a leg is missing, not that the guard is unnecessary.
 | 17 | `clock_line` reporting "clock running" while `running=False` | `tests.test_standing_goals` |
 | 18 | `startup.stale_entries` returning `[]` always | `tests.test_startup` |
 
-- [ ] **Step 2: Whole-tree sweep.** Every module, one process at a time, `</dev/null`, cap
+- [x] **Step 2: Whole-tree sweep.** Every module, one process at a time, `</dev/null`, cap
 900 s, against the recorded baseline population; count reds by unittest headers; re-run each
 red solo before attributing; log known contention flakes (`test_execute_python`,
 `test_autonomous_task_integration`) rather than chasing them; state the denominator and the
@@ -1795,8 +1795,9 @@ handoff. Focus it on the new trust boundary: untrusted event text now lands on d
     `grant`), none of which any other row claims.
 27. **Two mutation rows were widened rather than dropped.** Both GUI anchors matched other
     confirm dialogs in the same file, so the probe reported SKIP, which is no evidence at all.
-    Each row now includes the consent dialog's own lines and both go RED, so the batch stands at
-    29 mutants with 29 caught.
+    Each row now includes the consent dialog's own lines and both go RED, so the consent probe
+    stands at 33 mutants with 33 caught (its count at the time of this note was 29; the batch
+    total is in Task 12).
 
 
 ### Task 10
@@ -1874,3 +1875,29 @@ handoff. Focus it on the new trust boundary: untrusted event text now lands on d
     when the folder says `off`. Both legs now exist and both rows go red. Slice 5 stands at
     **35 mutants with 35 caught** (`scratch/clock_probe.txt`), against `startup` 19,
     `standing_goals` 92 and `goals_gui_heartbeat` 31 legs.
+
+### Task 12
+
+42. **The whole-tree sweep found a shipped crash that no batch suite could see.** Task 8 bound
+    `consent_refused = []` inside the arm of `_run_autonomous_goal` that builds the loop, and
+    Task 8's refusal note reads it *after* the branch, so a turn whose router failed closed raised
+    `UnboundLocalError` on its way to reporting a refusal. `git log -S` names `c95ae63`; the leg
+    that catches it is from `927f470`, and the consent suite's 48 legs never enter that arm. The
+    fix binds the list before the branch. `tests.test_autonomous_task_integration` is the red
+    record (it errored before the fix, `Ran 38 … OK` after), and a 33rd row in
+    `scratch/consent_mutation_probe.py` deletes the binding so the crash cannot return
+    unnoticed — that row goes RED on the integration module.
+43. **A sweep row is a question, not a verdict.** Both anomalies were re-run solo:
+    `test_verification_adapter` passed its 37 legs in 485.7 s against the sweep's 900 s cap, so
+    its timeout row is loop contention and the module stays on the recorded-slow list rather than
+    becoming a defect, and `test_autonomous_task_integration` reproduced solo, which is what
+    promoted it from "known flake" to item 42. The Phase 10 sweep had both names in its anomaly
+    list, and reading that history as permission to skip the solo re-run is how a real crash gets
+    filed under contention.
+44. **The mutation runner was hardened before its output was trusted.** A chained probe cut by
+    its own time limit leaves the mutant in the source and writes nothing, because the driver
+    captured child output and saved it only after the child returned. The runner now streams each
+    probe to its own log, checks `git status` for the ten files a probe can touch before and after
+    every probe, aborts loudly on residue, and takes an index or name argument so a resume reruns
+    one probe instead of the chain. One earlier reading was already poisoned this way: a baseline
+    that came back `FAILED (failures=3)` belonged to a killed neighbour's mutant, not to the suite.
