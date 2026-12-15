@@ -1657,7 +1657,7 @@ drift apart, and commit the spec change with the roadmap change.
 - [x] **Step 4: L3 security review** (settings first), present findings, remediate before the
 handoff. Focus it on the new trust boundary: untrusted event text now lands on disk.
 
-- [ ] **Step 5: Push**, then stop. Report per the user's three-part plain-language format.
+- [x] **Step 5: Push**, then stop. Report per the user's three-part plain-language format.
 
 ---
 
