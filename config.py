@@ -93,6 +93,10 @@ DEFAULTS = {
 # Option A — proactive thoughts. Off by default: when enabled, a screenshot
 # is sent to the vision model every two hours.
 "SPONTANEOUS_THOUGHTS_ENABLED": False,
+# The standing-goal clock only runs while the GUI process is alive, so a reboot stops it.
+# Off by default: turning it on writes a per-user Startup entry, which is persistence and
+# should be an explicit request. Unchecking it removes that entry again.
+"GOAL_CLOCK_START_AT_LOGON": False,
 # Phase 6c — GUI motion (pulses, fades, transitions). When false, every
 # animated element renders in its final state immediately.
 "ANIMATIONS_ENABLED": True,
