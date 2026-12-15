@@ -23,7 +23,11 @@ class GuiEventBusTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         patcher = mock.patch.object(config, "load_config", return_value={
-            **config.DEFAULTS, "AGENT_MEMORY_DIR": self.tmp.name})
+            **config.DEFAULTS, "AGENT_MEMORY_DIR": self.tmp.name,
+            # Same reason as `tests/test_event_bus.py`: a trigger's answer now asks the
+            # interruption gate, which reads the real keyboard. These legs test the hand-off
+            # into the window, so the gate is switched off rather than left to the hour.
+            "INTERRUPT_GATE_ENABLED": False})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.window = gui.AgentWindow(

@@ -19,6 +19,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 
 import agent_gui_qt as g  # noqa: E402
 import config  # noqa: E402
+import presence  # noqa: E402
 
 
 class FakeControl:
@@ -52,6 +53,14 @@ class SpontaneousUiTests(unittest.TestCase):
         # store that tearDown's close() -> hide_to_tray() writes.
         patcher = mock.patch.object(config, "load_config", return_value={
             **config.DEFAULTS, "AGENT_MEMORY_DIR": temporary.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # Since the interruption gate, `_spontaneous_work` asks the desktop before it
+        # spends a capture. This suite is about the timer and the message, so presence is
+        # pinned to "somebody is here" rather than left to whatever this machine was doing.
+        patcher = mock.patch.object(presence, "snapshot", lambda: {
+            "idle_seconds": 1, "state": "active", "unreadable": "",
+            "meeting": None, "calendar": "not read"})
         patcher.start()
         self.addCleanup(patcher.stop)
         self.window = g.AgentWindow(

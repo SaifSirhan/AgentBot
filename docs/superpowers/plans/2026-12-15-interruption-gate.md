@@ -577,36 +577,6 @@ git commit -m "feat(gate): drain one bounded digest and keep it out of every pro
 
 ---
 
-## Slice 1 departures (recorded while executing, for Task 12)
-
-1. **Both queue bounds were retuned.** The planned `MAX_HELD = 12` / `MAX_PER_CARRIER = 4`
-   pair made the total unreachable: with two gated carriers the store can never hold more
-   than eight items, so a `queue full` verdict was dead code the tests could not reach.
-   Shipped `MAX_HELD = 10` / `MAX_PER_CARRIER = 6`, which keeps the file bound, keeps one
-   trigger type from crowding out thoughts, and lets each cap be pinned by a leg.
-2. **`decide` keeps its policy when the config cannot be read.** The leg was first written
-   to expect `deliver`, which quietly reads an unreadable `config.json` as the operator
-   pulling the kill switch. It now asserts `hold`: only an explicit
-   `INTERRUPT_GATE_ENABLED: false` disarms the gate, and the anti-mute guarantee is the
-   drain plus deliver-on-unwritable-store, not a decision made from missing data.
-3. **Prompt isolation runs the real presence line.** The plan's harness blanks
-   `presence.context_line`, which is the one surface held text could ride in on
-   (`agent.py:2225`); a leg that asserts about a stub proves nothing. The class restores the
-   genuine builder with `presence.snapshot` stubbed, so the desktop tick stays untouched and
-   the mutant "the queue leaks into the prompt" goes RED.
-4. **`store_path()`, the threshold re-exports, and caseless carrier names landed in Task 1**
-   rather than Task 2, because the legs that pin them were written in Task 1's test block.
-   `override_state` also reads wall-clock `time.time()`, not `monotonic`: the value is
-   persisted so a restart can honour it, and a monotonic number is meaningless in a file.
-5. **The bus seam is one method on the real class.** The plan's harness wrote
-   `event_bus._EventBus(settings=[], ...)`. The class is `EventBus`, and it takes a settings
-   mapping with a `TRIGGERS` key; the legs pass `{"TRIGGERS": []}` so no watcher is built.
-6. **The error-path leg drives the worker thread.** It first called `bus._emit` directly,
-   which asserted a shape rather than a route: routing the exception branch through
-   `_emit_result` left it green. The leg now queues a job whose runner raises and runs
-   `_work` on a thread it stops itself, so "an error is never held" is a claim about the
-   branch that produces it.
-
 ### Task 4: `quiet`, `available`, and `interrupt` on the presence row
 
 **Files:**
@@ -861,7 +831,7 @@ capture — a thought about the screen they were looking at five seconds ago is 
 Record this as a departure in the roadmap. Event results keep the plain hold-then-deliver
 behaviour: a file changing at 03:00 is still true at 09:00.
 
-- [ ] **Step 1: Write the harness** — copy the shape from
+- [x] **Step 1: Write the harness** — copy the shape from
 `tests/test_goals_gui_heartbeat.py`: `os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")`,
 class-level `QApplication.instance() or QApplication([])`, `import agent_gui_qt as g`, a real
 `g.AgentWindow(task_ledger_path=...)` under a patched `config.load_config` whose
@@ -898,7 +868,7 @@ object rather than its text. In `setUp`, point `config.load_config`'s `AGENT_MEM
 temp dir, build the window, call `_record_messages()`, and `gate.clear()`; in `tearDown`,
 `deleteLater()` the window and clear the gate again so no override leaks into the next class.
 
-- [ ] **Step 2: Write the failing legs**
+- [x] **Step 2: Write the failing legs**
 
 ```python
 def test_a_proactive_thought_is_not_generated_while_the_operator_is_away(self):
@@ -989,10 +959,10 @@ def test_a_broken_gate_cannot_take_a_turn_down_with_it(self):
         self.window._deliver_deferred()      # must not raise
 ```
 
-- [ ] **Step 3: Run to verify red** —
+- [x] **Step 3: Run to verify red** —
   `python -m unittest tests.test_interrupt_gate_gui -v </dev/null`
 
-- [ ] **Step 4: Implement.**
+- [x] **Step 4: Implement.**
 
 `interrupt_gate.note(carrier, verdict, reason)` appends one decision row under the same cap and
 lock as `_record`, storing no item. `speech_allowed(*, data=None, now=None)`: gate disabled →
@@ -1013,11 +983,11 @@ Call it at the end of `_on_turn_completed` (`:6266`, after the reply renders) an
 `show_window` (`:8964`) so every restoration path drains, not only the tray double-click at
 `:8946`.
 
-- [ ] **Step 5: Run the new suite, then `test_goals_gui_heartbeat`, `test_instagram_gateway`
+- [x] **Step 5: Run the new suite, then `test_goals_gui_heartbeat`, `test_instagram_gateway`
 and `test_presence`** (all three touch the presence seam or this window) — one module per
 process, `</dev/null`.
 
-- [ ] **Step 6: Commit** — `git commit -m "feat(gate): route the four paths that reach a human through one decision"`
+- [x] **Step 6: Commit** — `git commit -m "feat(gate): route the four paths that reach a human through one decision"`
 
 ---
 
@@ -1688,3 +1658,52 @@ drift apart, and commit the spec change with the roadmap change.
 handoff. Focus it on the new trust boundary: untrusted event text now lands on disk.
 
 - [ ] **Step 5: Push**, then stop. Report per the user's three-part plain-language format.
+
+---
+
+## Departures and retargets (recorded while executing, for Task 12)
+
+1. **Both queue bounds were retuned.** The planned `MAX_HELD = 12` / `MAX_PER_CARRIER = 4`
+   pair made the total unreachable: with two gated carriers the store can never hold more
+   than eight items, so a `queue full` verdict was dead code the tests could not reach.
+   Shipped `MAX_HELD = 10` / `MAX_PER_CARRIER = 6`, which keeps the file bound, keeps one
+   trigger type from crowding out thoughts, and lets each cap be pinned by a leg.
+2. **`decide` keeps its policy when the config cannot be read.** The leg was first written
+   to expect `deliver`, which quietly reads an unreadable `config.json` as the operator
+   pulling the kill switch. It now asserts `hold`: only an explicit
+   `INTERRUPT_GATE_ENABLED: false` disarms the gate, and the anti-mute guarantee is the
+   drain plus deliver-on-unwritable-store, not a decision made from missing data.
+3. **Prompt isolation runs the real presence line.** The plan's harness blanks
+   `presence.context_line`, which is the one surface held text could ride in on
+   (`agent.py:2225`); a leg that asserts about a stub proves nothing. The class restores the
+   genuine builder with `presence.snapshot` stubbed, so the desktop tick stays untouched and
+   the mutant "the queue leaks into the prompt" goes RED.
+4. **`store_path()`, the threshold re-exports, and caseless carrier names landed in Task 1**
+   rather than Task 2, because the legs that pin them were written in Task 1's test block.
+   `override_state` also reads wall-clock `time.time()`, not `monotonic`: the value is
+   persisted so a restart can honour it, and a monotonic number is meaningless in a file.
+5. **The bus seam is one method on the real class.** The plan's harness wrote
+   `event_bus._EventBus(settings=[], ...)`. The class is `EventBus`, and it takes a settings
+   mapping with a `TRIGGERS` key; the legs pass `{"TRIGGERS": []}` so no watcher is built.
+6. **The error-path leg drives the worker thread.** It first called `bus._emit` directly,
+   which asserted a shape rather than a route: routing the exception branch through
+   `_emit_result` left it green. The leg now queues a job whose runner raises and runs
+   `_work` on a thread it stops itself, so "an error is never held" is a claim about the
+   branch that produces it.
+7. **`_speak_reply` has no `carrier` argument.** The plan gave it one, but this GUI has
+   exactly one caller and it is always an answer the operator asked for, so the argument
+   would have been read by nothing. Audibility is `speech_allowed()`'s question alone.
+8. **A broken gate is logged, not swallowed.** Both fail-open fallbacks in
+   `_spontaneous_work` print why, because a thought path that quietly always delivers is
+   indistinguishable from a gate that is switched off.
+9. **Two bus suites switched the gate off, and the thoughts suite pinned the sensor.**
+   `tests/test_event_bus.py` and `tests/test_gui_event_bus.py` now patch
+   `INTERRUPT_GATE_ENABLED: false` into their config, and `tests/test_spontaneous_ui.py`
+   patches `presence.snapshot` to an active reading. All three reached the desktop through
+   the new seams, which would make them pass or fail depending on whether anybody was
+   sitting at this keyboard at that hour. The gate's own suites cover the behaviour they
+   opt out of.
+10. **The drain is called from two places, not one.** `_on_turn_completed` and
+    `show_window`, per the plan; `show_window` has a single caller today (the tray), and the
+    comment there says so rather than claiming coverage the file does not have.
+

@@ -195,6 +195,34 @@ def decide(carrier, *, data=None, now=None):
     return "hold", f"{state} for {_age(data.get('idle_seconds'))}"
 
 
+def speech_allowed(*, data=None, now=None):
+    """Whether a speaker may be turned on right now. Audibility, and nothing else.
+
+    No caller may use this to withhold text. A reply the operator asked for is owed to
+    them whether or not anybody is in the room; what an empty room makes wasteful is the
+    speaking, and what a meeting makes rude. So this answers a narrower question than
+    `decide` does, which is why it is a separate function rather than a fifth carrier:
+    an answer arrives either way, it is simply said aloud or not.
+
+    An unreadable sensor says True. A mute assistant because a ctypes call failed is the
+    one failure the operator would notice least and blame most.
+    """
+    if not _enabled():
+        return True
+    mode = override_state(now=now)
+    if mode == "quiet":
+        return False
+    if mode == "available":
+        return True
+    data = presence.snapshot() if data is None else (data or {})
+    if str(data.get("state", "unknown")) == "unknown":
+        return True
+    meeting = data.get("meeting")
+    if meeting and meeting.get("starts_in") is None:
+        return False
+    return str(data.get("state")) == "active"
+
+
 # -- the store ----------------------------------------------------------------
 #
 # One JSON file with two lists and the operator's word in it. The queue is what a

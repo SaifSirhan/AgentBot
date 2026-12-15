@@ -6277,6 +6277,29 @@ class AgentWindow(QMainWindow):
         self._end_turn()
         if not cancelled:
             self._schedule_continuous_listen()
+        self._deliver_deferred()
+
+    def _deliver_deferred(self):
+        """Say the quiet hours back in one line, if there was anything to say.
+
+        The gate holds what it refuses; this is the only place it hands any of it back.
+        One message rather than one per item: five thoughts from an empty afternoon
+        arrive as a summary of the afternoon, not as five interruptions in a row.
+        """
+        try:
+            import interrupt_gate
+            text, untrusted, _expired = interrupt_gate.drain()
+        except Exception as exc:  # noqa: BLE001 - a lost digest beats a lost turn
+            print(f"[gate] digest skipped: {exc}")
+            return
+        if not text:
+            return
+        if untrusted:
+            # Held bus text kept its provenance across the wait, so it still enters the
+            # view marked as data and not as something Kestrel believes.
+            self.chat.add_message(UntrustedTextMessage(text, source="DEFERRED"))
+        else:
+            self.chat.add_message(SystemMessage(text))
 
     def _on_turn_failed(self, error_text):
         cancelled = self._stop_requested
@@ -6311,6 +6334,16 @@ class AgentWindow(QMainWindow):
             self._set_voice_state("idle")
             return
         if not self._tts_ready:
+            self._set_voice_state("idle")
+            return
+        # After the config and readiness guards on purpose: a voice that is switched off
+        # has no reason to open a JSON file or ask the desktop whether anyone is home.
+        try:
+            import interrupt_gate
+            allowed = interrupt_gate.speech_allowed()
+        except Exception:  # noqa: BLE001 - a broken gate speaks rather than goes quiet
+            allowed = True
+        if not allowed:
             self._set_voice_state("idle")
             return
         try:
@@ -8328,6 +8361,19 @@ class AgentWindow(QMainWindow):
         """Capture the screen, ask the vision model, emit one observation."""
         path = None
         try:
+            import interrupt_gate
+            try:
+                verdict, reason = interrupt_gate.decide("thought")
+            except Exception as exc:  # noqa: BLE001 - a broken gate must not mute
+                verdict, reason = "deliver", "gate unreadable (fail open)"
+                print(f"[thoughts] gate unreadable: {type(exc).__name__}: {exc}")
+            if verdict != "deliver":
+                # Nobody is here to read it. Skipping the capture rather than queueing
+                # the result is the point: a thought about a screen from two hours ago
+                # is not worth the screenshot, the call, or the slot in the queue.
+                interrupt_gate.note("thought", "hold", reason)
+                print(f"[thoughts] skipped: {reason}")
+                return
             result = self._os_control.screenshot_background()
             if not result.startswith("Screenshot saved:"):
                 print(
@@ -8338,7 +8384,14 @@ class AgentWindow(QMainWindow):
                 "Screenshot saved:", 1)[1].strip()
             text = get_agent().spontaneous_thought(path)
             if text:
-                self._spontaneous_message.emit(text)
+                # Somebody may have left during the capture. Held here means the digest
+                # says it later; emitted here means it lands while the room is empty.
+                try:
+                    deliver = interrupt_gate.offer("thought", text)[0] == "deliver"
+                except Exception:  # noqa: BLE001 - same reason as the check above
+                    deliver = True
+                if deliver:
+                    self._spontaneous_message.emit(text)
         except Exception as exc:
             print(f"[thoughts] failed: {exc}")
         finally:
@@ -8968,6 +9021,9 @@ class AgentWindow(QMainWindow):
         self.show()
         self.raise_()
         self.activateWindow()
+        # The tray is the only caller today. The drain belongs here rather than on that
+        # one mouse gesture because "the window is visible again" is the event.
+        self._deliver_deferred()
 
     def _live_agent_workers(self):
         workers = list(self._retired_workers)

@@ -23,7 +23,12 @@ class EventBusTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         patcher = mock.patch.object(config, "load_config", return_value={
-            **config.DEFAULTS, "AGENT_MEMORY_DIR": self.tmp.name})
+            **config.DEFAULTS, "AGENT_MEMORY_DIR": self.tmp.name,
+            # The interruption gate sits between a trigger's answer and this listener, and
+            # it decides by reading the desktop. These legs are about routing, not about
+            # presence, so the switch is off: otherwise a run at an unattended hour would
+            # hold the very result the leg is waiting to see.
+            "INTERRUPT_GATE_ENABLED": False})
         patcher.start()
         self.addCleanup(patcher.stop)
 
