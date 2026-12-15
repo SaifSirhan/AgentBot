@@ -63,6 +63,57 @@ _override = {"mode": "", "until": 0.0}
 _hydrated = False
 
 
+# -- readouts -----------------------------------------------------------------
+#
+# Both sentences live here so the `presence` row stays a dispatcher. A row that
+# formats a queue has gate logic in two places, and the two drift.
+
+def summary_line(now=None):
+    """One line for the `state` answer: what the gate is doing, and how much it kept."""
+    now = time.time() if now is None else now
+    if not _enabled():
+        return "gate: switched off in config, everything delivers"
+    with _lock:
+        held_count = len(_read()["items"])
+    mode = override_state(now=now)
+    if mode:
+        minutes = max(1, int(round((_override["until"] - now) / 60.0)))
+        return (f"gate: {mode} by your word for ~{minutes} min, {held_count} held")
+    return f"gate: reading presence, {held_count} held"
+
+
+def status_text(now=None):
+    """The `interrupt` answer -- what is waiting, whose word is in force, and the log.
+
+    A digest is for a human who just came back; this is for the one who is asking why
+    nothing was said. Reading it must not empty the queue, so nothing here drains.
+    """
+    now = time.time() if now is None else now
+    with _lock:
+        data = _read()
+    items = _order([item for item in data["items"] if item["expires_at"] > now])
+    expired = len(data["items"]) - len(items)
+    mode = override_state(now=now) or "none"
+    lines = [f"interrupt gate: {'on' if _enabled() else 'off'}, override: {mode},"
+             f" {len(items)} held ({expired} expired unread)"]
+    if not items:
+        lines.append("held: nothing waiting")
+    else:
+        lines.append("held, newest first:")
+        for item in items[:MAX_DIGEST_ITEMS]:
+            lines.append(f"- [{item['carrier']}] {item['text']}")
+        if len(items) > MAX_DIGEST_ITEMS:
+            lines.append(f"+ {len(items) - MAX_DIGEST_ITEMS} more")
+    rows = data["decisions"][-5:]
+    if rows:
+        lines.append("last decisions:")
+        for row in rows:
+            lines.append(f"- {row['verdict']} {row['carrier']}: {row['reason']}")
+    else:
+        lines.append("last decisions: none recorded")
+    return "\n".join(_line(row) for row in lines)
+
+
 def store_path():
     """Where held interruptions live -- beside the other AgentMemory stores."""
     import config

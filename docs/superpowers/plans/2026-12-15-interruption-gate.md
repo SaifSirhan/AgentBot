@@ -87,7 +87,7 @@ unnecessary — `presence.py` imports `calendar_tool` only inside functions (`:1
   `"deliver"|"hold"|"drop"` plus a reason string; the `LEVELS` table; the constants listed
   below; `clear()` as the only test seam (added in Task 2 with the store it empties).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `tests/test_interrupt_gate.py` with the harness the repo already uses
 (`ROOT = Path(__file__).resolve().parents[1]`, `sys.path.insert`), a
@@ -169,12 +169,12 @@ def _snapshot(state, *, meeting=None, seconds=None):
             "meeting": meeting, "calendar": "not read"}
 ```
 
-- [ ] **Step 2: Run them and watch them fail**
+- [x] **Step 2: Run them and watch them fail**
 
 Run: `python -m unittest tests.test_interrupt_gate -v </dev/null`
 Expected: `ModuleNotFoundError: No module named 'interrupt_gate'`
 
-- [ ] **Step 3: Write the module**
+- [x] **Step 3: Write the module**
 
 Create `interrupt_gate.py`. Docstring must say what it is *not*: it never speaks, never
 sends, never builds a prompt, and never decides from message content.
@@ -268,12 +268,12 @@ lives in the gate rather than reaching for `presence._span`, because a private h
 sensor is not this module's to depend on. Reasons are telemetry a human reads; keep them
 under 80 characters so the decision log stays scannable.
 
-- [ ] **Step 4: Run the suite**
+- [x] **Step 4: Run the suite**
 
 Run: `python -m unittest tests.test_interrupt_gate -v </dev/null`
 Expected: all legs pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add interrupt_gate.py tests/test_interrupt_gate.py
@@ -295,7 +295,7 @@ git commit -m "feat(gate): decide whether an interruption reaches the operator"
   `carrier`, `text`, `created_at`, `expires_at`, `reason`. Decision row keys: `at`, `carrier`,
   `verdict`, `reason`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Add `class HoldTests(unittest.TestCase)` with `setUp` patching
 `config.load_config` to a temp dir (the `NightlyBootSeamTests` shape) and calling
@@ -366,12 +366,12 @@ Also add `import json` to the test header for that leg, and assert in `setUp` th
 through it, and one leg that silently hits the real `%LOCALAPPDATA%\AgentMemory` would poison
 the rest of the sweep.
 
-- [ ] **Step 2: Run to verify red**
+- [x] **Step 2: Run to verify red**
 
 Run: `python -m unittest tests.test_interrupt_gate.HoldTests -v </dev/null`
 Expected: `AttributeError: module 'interrupt_gate' has no attribute 'offer'`
 
-- [ ] **Step 3: Implement the store**
+- [x] **Step 3: Implement the store**
 
 Mirror the repo's atomic-write convention (`task_ledger.py:568-591`): `tempfile.mkstemp` in
 the target directory, write, `flush`+`os.fsync`, `os.replace`. A `threading.RLock` guards
@@ -413,12 +413,12 @@ decision to report and no text to store (Task 6 skips a thought instead of writi
 cap fired. Both bounds are measured against the file's current contents rather than a cached
 count, so a second process cannot push the queue past `MAX_HELD`.
 
-- [ ] **Step 4: Run the suite**
+- [x] **Step 4: Run the suite**
 
 Run: `python -m unittest tests.test_interrupt_gate -v </dev/null`
 Expected: green.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add interrupt_gate.py tests/test_interrupt_gate.py
@@ -437,7 +437,7 @@ git commit -m "feat(gate): hold refused interruptions in a bounded store"
   line came from an untrusted carrier, and how many items expired unread;
   `set_override(mode, *, seconds=None, now=None)`, `override_state(*, now=None)`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 class DrainTests(unittest.TestCase):
@@ -540,9 +540,9 @@ comparison are built under identical conditions. `_build_plan_prompt(user_reques
 correction=None, native=False)` is at `agent.py:2187`. Lessons and memory blocks must be
 suppressed identically on both sides or the diff measures jitter instead of the queue.
 
-- [ ] **Step 2: Run to verify red** — `python -m unittest tests.test_interrupt_gate.DrainTests -v </dev/null`
+- [x] **Step 2: Run to verify red** — `python -m unittest tests.test_interrupt_gate.DrainTests -v </dev/null`
 
-- [ ] **Step 3: Implement `drain`, `set_override`, `override_state`**
+- [x] **Step 3: Implement `drain`, `set_override`, `override_state`**
 
 Ordering rule, in one helper so the digest and the count can't disagree:
 
@@ -562,9 +562,9 @@ then renders; it never raises to a caller. `set_override` persists
 describes — but a failure to *store* a held item is not swallowed, because that is the case
 `offer` turns into `"deliver"`.
 
-- [ ] **Step 4: Run the suite** — expect green, and note the leg count for the roadmap.
+- [x] **Step 4: Run the suite** — expect green, and note the leg count for the roadmap.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add interrupt_gate.py tests/test_interrupt_gate.py
@@ -574,6 +574,30 @@ git commit -m "feat(gate): drain one bounded digest and keep it out of every pro
 ---
 
 ## Slice 2 — The operator's half of the sensor
+
+---
+
+## Slice 1 departures (recorded while executing, for Task 12)
+
+1. **Both queue bounds were retuned.** The planned `MAX_HELD = 12` / `MAX_PER_CARRIER = 4`
+   pair made the total unreachable: with two gated carriers the store can never hold more
+   than eight items, so a `queue full` verdict was dead code the tests could not reach.
+   Shipped `MAX_HELD = 10` / `MAX_PER_CARRIER = 6`, which keeps the file bound, keeps one
+   trigger type from crowding out thoughts, and lets each cap be pinned by a leg.
+2. **`decide` keeps its policy when the config cannot be read.** The leg was first written
+   to expect `deliver`, which quietly reads an unreadable `config.json` as the operator
+   pulling the kill switch. It now asserts `hold`: only an explicit
+   `INTERRUPT_GATE_ENABLED: false` disarms the gate, and the anti-mute guarantee is the
+   drain plus deliver-on-unwritable-store, not a decision made from missing data.
+3. **Prompt isolation runs the real presence line.** The plan's harness blanks
+   `presence.context_line`, which is the one surface held text could ride in on
+   (`agent.py:2225`); a leg that asserts about a stub proves nothing. The class restores the
+   genuine builder with `presence.snapshot` stubbed, so the desktop tick stays untouched and
+   the mutant "the queue leaks into the prompt" goes RED.
+4. **`store_path()`, the threshold re-exports, and caseless carrier names landed in Task 1**
+   rather than Task 2, because the legs that pin them were written in Task 1's test block.
+   `override_state` also reads wall-clock `time.time()`, not `monotonic`: the value is
+   persisted so a restart can honour it, and a monotonic number is meaningless in a file.
 
 ### Task 4: `quiet`, `available`, and `interrupt` on the presence row
 
@@ -589,7 +613,7 @@ git commit -m "feat(gate): drain one bounded digest and keep it out of every pro
   `quiet` / `available` (write), `interrupt` (read_only — reports held count and the last
   decisions, so "what did you not tell me" is answerable from the tool).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 The row's handler is reached through the registry spec, not a dispatcher function: the
 existing convention in `tests/test_presence.py:569-579` is
@@ -637,12 +661,12 @@ def test_the_group_turn_still_cannot_touch_any_of_it(self):
     self.assertNotIn("presence", self.agent.SAFE_GROUP_TOOLS)
 ```
 
-- [ ] **Step 2: Run to verify red** — `python -m unittest tests.test_presence -v </dev/null`
+- [x] **Step 2: Run to verify red** — `python -m unittest tests.test_presence -v </dev/null`
   Expect the action-map leg to fail with the old single-key dict, and the existing
   `test_the_dispatcher_refuses_an_action_this_row_does_not_have` to fail because `quiet` is no
   longer an unknown action.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `tools/presence.py` — the row stays a thin dispatcher; the sentences it returns carry the
 expiry, because an override that silently sticks is the bug the operator cannot see later:
@@ -678,7 +702,7 @@ action names to the row's `input_schema` enum and `TOOL` description, refresh
 python gen_tool_briefs.py
 ```
 
-- [ ] **Step 4: Retarget the existing legs, then run every suite that counts**
+- [x] **Step 4: Retarget the existing legs, then run every suite that counts**
 
 Retarget `test_the_row_is_read_only_through_and_through` (`:540`) — the row is no longer
 read-only through and through; rename it to cover `state` alone and let the new
@@ -696,7 +720,7 @@ means any gate that consults the row-level class instead of the per-action map w
 and Task 8's consent check. Both must read `spec.action_effects[action]`, so add a leg asserting
 `presence` with `{"action": "state"}` still classifies as `read_only` through that map.
 
-- [ ] **Step 5: Measure the payload, do not estimate it**
+- [x] **Step 5: Measure the payload, do not estimate it**
 
 `tools_payload.py` writes to a date-derived path with no `--out`
 (`main()` at `tools_payload.py:189-197`), so on 2026-12-15 it overwrites the committed
@@ -718,7 +742,7 @@ convention (`tool-payload-2026-12-14-post-presence.json`) rather than the name w
 rather than eyeballed: `python -m unittest tests.test_tool_budget tests.test_user_model -v
 </dev/null`.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add tools/presence.py prompt_catalog.py tool_briefs.py tests docs/reports
