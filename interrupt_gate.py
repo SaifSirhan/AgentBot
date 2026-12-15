@@ -18,6 +18,11 @@ cost of guessing wrong there leaves the machine.
 """
 from __future__ import annotations
 
+import contextlib
+import json
+import os
+import tempfile
+import threading
 import time
 
 import presence
@@ -40,8 +45,11 @@ IDLE_MAX_SECONDS = presence.IDLE_MAX_SECONDS
 
 # Queue bounds. A gate that holds without limit turns a weekend away into an
 # unbounded file, and a digest nobody can read in one screen is not a digest.
-MAX_HELD = 12
-MAX_PER_CARRIER = 4
+# The two numbers have to agree: a carrier cap times the number of gated carriers is
+# the most the queue can ever hold, so a total above that product is a bound nothing
+# can reach. Ten slots, no carrier over six, means either cap can actually fire.
+MAX_HELD = 10
+MAX_PER_CARRIER = 6
 MAX_ITEM_CHARS = 220
 MAX_DECISIONS = 50
 HOLD_EXPIRE_SECONDS = 8 * 3600
@@ -86,12 +94,15 @@ def _age(seconds):
 def override_state(now=None):
     """The active override: "" | "quiet" | "available".
 
+    Wall clock, not `monotonic`: this value is written to the store so an operator's
+    word survives a restart, and a monotonic number is meaningless in a file.
+
     An expired word reads as no word at all, so an operator who said "quiet" before
     bed does not find the assistant mute a week later.
     """
     if not _override["mode"]:
         return ""
-    if (now if now is not None else time.monotonic()) >= _override["until"]:
+    if (now if now is not None else time.time()) >= _override["until"]:
         return ""
     return _override["mode"]
 
@@ -127,3 +138,193 @@ def decide(carrier, *, data=None, now=None):
     if state == "active":
         return "deliver", "user is at the keyboard"
     return "hold", f"{state} for {_age(data.get('idle_seconds'))}"
+
+
+# -- the store ----------------------------------------------------------------
+#
+# One JSON file with two lists and the operator's word in it. The queue is what a
+# returning human reads; the decision log is what makes "was this worth it" an
+# answerable question. Neither is allowed to grow, and neither is allowed to raise
+# at a caller that asked a yes/no question.
+
+_lock = threading.RLock()
+
+ITEM_KEYS = ("carrier", "text", "created_at", "expires_at", "reason")
+DECISION_KEYS = ("at", "carrier", "verdict", "reason")
+
+
+def _empty():
+    return {"items": [], "decisions": [], "override": {}}
+
+
+def _line(text):
+    """One printable line, hard-bounded -- the shape everything here stores in."""
+    cleaned = "".join(ch if ch.isprintable() else " " for ch in str(text))
+    return " ".join(cleaned.split())[:MAX_ITEM_CHARS]
+
+
+def _clean_item(row):
+    """A stored item, or None if the file has something that is not one."""
+    if not isinstance(row, dict):
+        return None
+    try:
+        item = {k: row[k] for k in ITEM_KEYS}
+        item["expires_at"] = float(item["expires_at"])
+        item["created_at"] = float(item["created_at"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    item["carrier"] = str(item["carrier"])
+    item["text"] = _line(item["text"])
+    item["reason"] = _line(item["reason"])
+    return item
+
+
+def _clean_decision(row):
+    if not isinstance(row, dict):
+        return None
+    try:
+        at = float(row["at"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return {"at": at, "carrier": str(row.get("carrier", "")),
+            "verdict": str(row.get("verdict", "")),
+            "reason": _line(row.get("reason", ""))}
+
+
+def _read():
+    """The whole store, or the empty shape for anything unreadable.
+
+    A corrupt queue is a gap in telemetry. It is never an exception at a caller that
+    asked whether something should interrupt a human, and never a reason to stay
+    silent: the next write starts the file over.
+    """
+    path = store_path()
+    try:
+        with open(path, encoding="utf-8") as handle:
+            raw = json.load(handle)
+    except (OSError, ValueError):
+        return _empty()
+    if not isinstance(raw, dict):
+        return _empty()
+    override = raw.get("override")
+    return {
+        "items": [row for row in (_clean_item(r) for r in _as_list(raw.get("items")))
+                  if row is not None][-MAX_HELD:],
+        "decisions": [row for row in
+                      (_clean_decision(r) for r in _as_list(raw.get("decisions")))
+                      if row is not None][-MAX_DECISIONS:],
+        "override": override if isinstance(override, dict) else {},
+    }
+
+
+def _as_list(value):
+    return value if isinstance(value, list) else []
+
+
+def _write(data):
+    """Replace the file, atomically: a crash mid-write cannot truncate the queue."""
+    path = store_path()
+    directory = os.path.dirname(path)
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix="interruptions.", suffix=".tmp", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False, indent=1)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def _record(carrier, verdict, reason, *, now=None):
+    """Append one decision row, keeping the log a window."""
+    row = {"at": time.time() if now is None else now, "carrier": str(carrier),
+           "verdict": str(verdict), "reason": _line(reason)}
+    try:
+        with _lock:
+            data = _read()
+            data["decisions"] = (data["decisions"] + [row])[-MAX_DECISIONS:]
+            _write(data)
+    except OSError:
+        pass  # telemetry is not worth failing a turn over
+
+
+def _append(carrier, line, reason, *, now):
+    """Store one refused interruption, or refuse it against the bounds.
+
+    Returns `(stored, why)`. The drop row is written here and not by `offer` because
+    only this function knows which of the two caps fired, and the reason a human
+    reads later should name it.
+    """
+    with _lock:
+        data = _read()
+        items = data["items"]
+        same = sum(1 for item in items if item["carrier"] == carrier)
+        if len(items) >= MAX_HELD:
+            why = f"queue full at {MAX_HELD} held"
+        elif same >= MAX_PER_CARRIER:
+            why = f"carrier cap: {carrier} already holds {same}"
+        else:
+            items.append({"carrier": str(carrier), "text": line, "created_at": now,
+                          "expires_at": now + HOLD_EXPIRE_SECONDS, "reason": reason})
+            data["items"] = items
+            _write(data)
+            return True, ""
+        data["decisions"] = (data["decisions"]
+                             + [{"at": now, "carrier": str(carrier), "verdict": "drop",
+                                 "reason": _line(why)}])[-MAX_DECISIONS:]
+        _write(data)
+        return False, why
+
+
+def offer(carrier, text, *, data=None, now=None):
+    """Ask the gate, and store what it refuses. Returns `(verdict, reason)`."""
+    now = time.time() if now is None else now
+    verdict, reason = decide(carrier, data=data, now=now)
+    if verdict != "hold":
+        _record(carrier, verdict, reason, now=now)
+        return verdict, reason
+    try:
+        stored, why = _append(carrier, _line(text), reason, now=now)
+    except OSError:
+        # A queue that cannot be written is worse than a bad interruption: the
+        # operator would see silence with no record that anything was owed them.
+        reason = reason + " (queue unwritable)"
+        _record(carrier, "deliver", reason, now=now)
+        return "deliver", reason
+    if not stored:
+        return "drop", why
+    _record(carrier, "hold", reason, now=now)
+    return "hold", reason
+
+
+def note(carrier, verdict, reason, *, now=None):
+    """Record a decision that has no item behind it.
+
+    For the caller that skipped the work instead of producing it (Task 6 does not
+    generate a thought for an empty room): the count stays answerable from the file
+    without the file holding text that was never written.
+    """
+    _record(carrier, verdict, reason, now=now)
+
+
+def held():
+    """What is waiting, oldest first -- including anything past its deadline."""
+    with _lock:
+        return [dict(item) for item in _read()["items"]]
+
+
+def decisions():
+    """Recent verdicts, oldest first."""
+    with _lock:
+        return [dict(row) for row in _read()["decisions"]]
+
+
+def clear():
+    """Empty the store and forget the operator's word. The only test seam."""
+    with _lock:
+        _override.update({"mode": "", "until": 0.0})
+        _write(_empty())
