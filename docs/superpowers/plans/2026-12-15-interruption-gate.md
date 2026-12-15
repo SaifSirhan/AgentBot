@@ -1422,7 +1422,7 @@ closing, not adding.
   `ENTRY_NAME`. Every function takes `folder` so a test can point it at a temp dir; the default
   is the real Startup folder and no leg uses the default except the one that patches it away.
 
-- [ ] **Step 1: Write the failing tests** — every leg passes a temp folder; none may touch the
+- [x] **Step 1: Write the failing tests** — every leg passes a temp folder; none may touch the
 real Startup directory, and one leg asserts that the real one is never written without an
 explicit call.
 
@@ -1485,10 +1485,10 @@ class StartupEntryTests(unittest.TestCase):
         self.assertIn("missing", note)
 ```
 
-- [ ] **Step 2: Verify red** — `python -m unittest tests.test_startup -v </dev/null`
+- [x] **Step 2: Verify red** — `python -m unittest tests.test_startup -v </dev/null`
   Expected: `ModuleNotFoundError: No module named 'startup'`.
 
-- [ ] **Step 3: Implement** — `startup.py`, standard library only:
+- [x] **Step 3: Implement** — `startup.py`, standard library only:
 
 ```python
 ENTRY_NAME = "Kestrel.bat"
@@ -1514,7 +1514,7 @@ stale entries when there are any. `state(folder=None)` is `"off" | "ours" | "oth
 registry write, no COM, no elevation, no `schtasks`. Nothing in this module runs at import, and
 nothing calls `enable()` without the operator's checkbox — the default stays `False`.
 
-- [ ] **Step 4: Commit** — `git commit -m "feat(startup): install a logon entry that names the Qt GUI"`
+- [x] **Step 4: Commit** — `git commit -m "feat(startup): install a logon entry that names the Qt GUI"`
 
 ### Task 11: Say what the clock is doing, on screen
 
@@ -1798,3 +1798,37 @@ handoff. Focus it on the new trust boundary: untrusted event text now lands on d
     Each row now includes the consent dialog's own lines and both go RED, so the batch stands at
     29 mutants with 29 caught.
 
+
+### Task 10
+
+28. **`enable()` refuses a missing Startup folder instead of creating it.** The plan's leg hands
+    `enable()` a path two levels deep under a temp dir and then asserts the path was *not*
+    created, which only holds if the function never calls `makedirs`. Creating directories in
+    the operator's profile to satisfy a checkbox is the kind of quiet side effect this batch
+    exists to remove, so the refusal is the shipped behaviour -- and the note has to say
+    "not found", because a write error further down the same path would name it too and read
+    like a permissions problem. Proven by a mutant, not by intent: replacing the guard with a
+    pass left the suite green until that phrase was pinned.
+29. **The plan's `%~dp0` leg tested the wrong half of the file.** `assertNotIn("%~dp0",
+    text.split("start", 1)[1])` splits on the first occurrence of "start", and the entry's own
+    absolute paths can contain that word; the assertion now covers the whole file, since every
+    token in it must be absolute.
+30. **`Kestrel.bat` in the repo root is not the thing installed.** `Kestrel.bat` is a
+    double-click launcher that depends on `%~dp0` to find the repo, which is exactly what
+    breaks in a Startup folder whose working directory is the Startup folder. So `render()`
+    builds its own text with `__file__`-relative absolute paths and shares nothing with the
+    checked-in file.
+31. **A foreign file under our own name is refused, not overwritten.** The plan only guarded
+    against deleting other entries. Installing an entry means the app wrote that exact path,
+    so `state()` distinguishes `ours` (marker line present) from `other`, and both `enable` and
+    `disable` decline on `other`. A `disable()` that unconditionally unlinks would have removed
+    the operator's hand-written `Kestrel.bat`.
+32. **The stale scanner skips what it cannot resolve.** A bare `pythonw.exe` is found through
+    `PATH` and a `%LOCALAPPDATA%` token cannot be expanded here, so guessing at either reports
+    a healthy launcher as dead; `.lnk` files are skipped by extension because reading their
+    binary metadata as text finds a target path that no longer parses. Two legs pin this, and
+    one `%~dp0`-relative leg pins the opposite direction -- a launcher beside the Startup
+    folder *is* resolvable and a dead one there must still be reported.
+33. **Suite stands at 19 legs, 15 mutants with 15 caught** (`scratch/clock_probe.txt`), plus the
+    live read-only report against the real folder: `state() == "off"` and
+    `stale_entries() == ["Agent.bat"]`, listing unchanged afterwards.
