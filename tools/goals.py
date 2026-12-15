@@ -150,6 +150,9 @@ def _detail(goal):
         f"id: {goal['id']}",
         f"body: {goal['body'] or '(none)'}",
         f"stop condition: {goal['stop_condition'] or '(none: stops on budget)'}",
+        # Readable before it is grantable: a per-goal permission the operator cannot see
+        # is a permission they cannot audit, and `list` is how they check what they said yes to.
+        f"write consent: {'yes' if goal['allow_writes'] else 'no'}",
         f"budget: {_progress(goal)}",
         f"task reference: {goal['task_id'] or '(none)'}",
         f"stalled checks: {goal['stall']}",
