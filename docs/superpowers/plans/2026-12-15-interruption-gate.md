@@ -1531,7 +1531,7 @@ nothing calls `enable()` without the operator's checkbox — the default stays `
 - Produces: `standing_goals.clock_line(store, *, running, now=None) -> str`,
   `AgentWindow._clock_status_lines() -> list[str]`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 class ClockLineTests(StoreCase):
@@ -1584,10 +1584,10 @@ def test_the_setting_is_only_ever_written_from_the_checkbox(self):
     enable.assert_not_called()
 ```
 
-- [ ] **Step 2: Verify red** — `python -m unittest tests.test_standing_goals -v </dev/null`, then
+- [x] **Step 2: Verify red** — `python -m unittest tests.test_standing_goals -v </dev/null`, then
 the GUI module in its own process.
 
-- [ ] **Step 3: Implement** — `clock_line` is a pure formatter with no I/O, built from
+- [x] **Step 3: Implement** — `clock_line` is a pure formatter with no I/O, built from
 `store.list_goals()`: it reports the soonest `next_check_at` among `armed` goals, the stopped
 state, the blocked state, the quit gap, and nothing alarming when there are no goals. Render it
 where the boot line already prints (`agent_gui_qt.py:5404`), refresh it after each heartbeat fire
@@ -1597,7 +1597,7 @@ checkbox wired to `startup.enable()` / `startup.disable()`; on a `(False, note)`
 the note instead of pretending success, and it reports `startup.stale_entries()` there too. The
 GUI never writes the Startup folder at boot — only from that checkbox.
 
-- [ ] **Step 4: Commit** — `git commit -m "feat(goals): show the next check and whether the clock is alive"`
+- [x] **Step 4: Commit** — `git commit -m "feat(goals): show the next check and whether the clock is alive"`
 
 ---
 
@@ -1832,3 +1832,45 @@ handoff. Focus it on the new trust boundary: untrusted event text now lands on d
 33. **Suite stands at 19 legs, 15 mutants with 15 caught** (`scratch/clock_probe.txt`), plus the
     live read-only report against the real folder: `state() == "off"` and
     `stale_entries() == ["Agent.bat"]`, listing unchanged afterwards.
+
+### Task 11
+
+34. **The plan's blocked-goal leg cannot spend a budget that way.** `charge_check` bounds
+    `steps` at `MAX_BUDGET_STEPS * 4` (120) and raises above it, so the plan's
+    `steps=10_000` leg fails before it tests anything. It now spends `MAX_BUDGET_STEPS` and
+    asserts the goal really reached `blocked` first, so the leg cannot pass on a goal that was
+    never blocked.
+35. **No public write leaves an armed goal without a stamp, so the unplaced-time leg had to be
+    built by hand.** `resume_goal(goal_id, now=None)` takes no `rearm` argument -- `rearm` lives
+    on the private `_retarget` -- so the plan-shaped call raised `TypeError`. The reachable
+    state is a v1 row carrying `next_check_at: null` on an armed goal, which `_validate`
+    accepts and `due_goals` treats as due; the leg writes that row and requires the line to
+    agree with the scheduler instead of reporting an idle clock.
+36. **A "soonest" leg needs two charged goals.** A fresh goal is due immediately, and a due
+    goal wins the line before any stamp is compared, so the plan's single-goal version passes
+    whether the formatter reads the earliest stamp, the latest, or the first row. Both goals
+    are now charged, the far one added first, which is what makes `max(stamps)` go red.
+37. **The readout is rendered in three places and refreshed in a fourth.** The plan named the
+    boot line, the tray and the settings dialog; the tray turned out to need `_repaint_clock_menu`
+    on `aboutToShow`, because a disabled line computed once at boot is the same lie in a new
+    place. Boot and each heartbeat fire print one joined `[goals] clock:` line -- printed, not
+    chat, so an idle feature cannot fill the transcript every thirty minutes.
+38. **The config key is written only after the folder actually changed.** On a
+    `(False, note)` return `_apply_clock_startup_setting` shows the note, writes no key, and
+    the box puts itself back. A tick that survives a refused install claims a reboot that will
+    not happen -- the exact condition `Agent.bat` sat in for months.
+39. **The plan's first GUI leg tested the formatter, not the boot line.**
+    `assertIn("clock running", self.window._clock_status_lines()[0])` stays green if boot never
+    prints anything; the leg now pins the printed line and its `[goals] clock:` prefix, and a
+    sibling leg requires the line even when nothing is armed, because that is the case the
+    heartbeat report hides.
+40. **The heartbeat fixture became a shared base.** `GoalHeartbeatSeamTests` holds a window seam
+    that the clock legs need too; inheriting from it would re-run its fifteen legs, so the
+    fixture moved to `GoalSeam` and both classes derive from it. Existing leg count and names are
+    unchanged (15 before, 15 after; the module now runs 31).
+41. **Two mutants survived until legs existed for them, and both were real holes.** The
+    sub-hour `_due_phrase` branch was untested -- every planned leg used a 60-minute interval,
+    which takes the hours path -- and the logon box had no leg asserting it starts *unticked*
+    when the folder says `off`. Both legs now exist and both rows go red. Slice 5 stands at
+    **35 mutants with 35 caught** (`scratch/clock_probe.txt`), against `startup` 19,
+    `standing_goals` 92 and `goals_gui_heartbeat` 31 legs.
