@@ -1640,7 +1640,7 @@ red solo before attributing; log known contention flakes (`test_execute_python`,
 `test_autonomous_task_integration`) rather than chasing them; state the denominator and the
 tree it counted.
 
-- [ ] **Step 3: Roadmap and spec.** Phase 13 **Landed** gets the gate, the measured payload
+- [x] **Step 3: Roadmap and spec.** Phase 13 **Landed** gets the gate, the measured payload
 delta quoted from the report files, the carrier table, the fail-open ruling, and what remains
 unbuilt (`where`, device presence). Phase 15's known-limits list gets the consent gate replacing
 the two admissions it now closes, **and the clock finding in its true form**: the logon entry
@@ -1654,7 +1654,7 @@ generated while the operator is away rather than generated and queued (§1 carri
 `docs/superpowers/specs/2026-12-15-interruption-gate-design.md` so the two documents do not
 drift apart, and commit the spec change with the roadmap change.
 
-- [ ] **Step 4: L3 security review** (settings first), present findings, remediate before the
+- [x] **Step 4: L3 security review** (settings first), present findings, remediate before the
 handoff. Focus it on the new trust boundary: untrusted event text now lands on disk.
 
 - [ ] **Step 5: Push**, then stop. Report per the user's three-part plain-language format.
@@ -1901,3 +1901,12 @@ handoff. Focus it on the new trust boundary: untrusted event text now lands on d
     every probe, aborts loudly on residue, and takes an index or name argument so a resume reruns
     one probe instead of the chain. One earlier reading was already poisoned this way: a baseline
     that came back `FAILED (failures=3)` belonged to a killed neighbour's mutant, not to the suite.
+45. **The deep review came back with no findings, and the trust boundary it was aimed at is the
+    one the batch opened.** Untrusted text now leaves the model's context and lands on disk in
+    `AgentMemory/interruptions.json`, so the review was pointed there rather than at the diff's
+    size. What holds it down is measured by rows, not by intent: an unbounded line, a line whose
+    newlines survive, a bound that is one character too wide, bus text treated as trusted, and a
+    digest that shows everything held each go RED on their own legs. The store path is built from
+    `config.memory_path()` and never from carrier text, and nothing in the queue is interpolated
+    into the system prompt — pinned by the two isolation legs rather than by the absence of a
+    finding.
