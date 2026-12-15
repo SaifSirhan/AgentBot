@@ -21,8 +21,10 @@ What the module promises, and therefore what is pinned:
 """
 from __future__ import annotations
 
+import contextlib
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -532,14 +534,106 @@ class ToolRowTests(unittest.TestCase):
         cls.agent = agent
         cls.spec = agent.TOOL_REGISTRY.get("presence")
 
+    @contextlib.contextmanager
+    def _isolated_gate(self):
+        """Point the gate store at a throwaway dir, hand back a clean gate, pin the tick.
+
+        The override is process-wide state, and the store is the operator's real
+        AgentMemory file: a leg that asked for `quiet` without this would leave them
+        muted and leave a queue behind on their machine. The tick is pinned because two
+        of these legs render `tool_text`, and this suite never reads the real desktop --
+        the temp memory dir also means no calendar token is configured, so the answer
+        cannot stall on a fetch either.
+        """
+        import config
+        import interrupt_gate
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        patcher = mock.patch.object(config, "load_config", return_value={
+            **config.DEFAULTS, "AGENT_MEMORY_DIR": tmp.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        ticking = mock.patch.object(presence, "input_ticks", return_value=(0, 5_000))
+        ticking.start()
+        self.addCleanup(ticking.stop)
+        presence.clear_cache()
+        interrupt_gate.clear()
+        try:
+            yield interrupt_gate
+        finally:
+            interrupt_gate.set_override("")
+            interrupt_gate.clear()
+
     def test_the_file_landed_one_row_not_a_namespace(self):
         self.assertIsNotNone(self.spec)
         self.assertIn("presence", self.agent.TOOL_REGISTRY.names)
         self.assertEqual(self.agent.TOOL_REGISTRY.names.count("presence"), 1)
 
-    def test_the_row_is_read_only_through_and_through(self):
-        self.assertEqual(self.spec.effect_class, "read_only")
-        self.assertEqual(self.spec.action_effects, {"state": "read_only"})
+    def test_the_read_actions_stay_read_only_in_the_action_map(self):
+        # The row's own class is its most effectful act, so a caller that reads only
+        # `effect_class` would refuse `presence|state` too. Every per-action gate has to
+        # go through this map instead -- Task 8's write-consent check reads it.
+        self.assertEqual(self.spec.action_effects["state"], "read_only")
+        self.assertEqual(self.spec.action_effects["interrupt"], "read_only")
+        self.assertEqual(self.spec.action_effects["quiet"], "write")
+        self.assertEqual(self.spec.effect_class, "write")
+
+    def test_the_row_now_carries_the_operators_override_actions(self):
+        self.assertEqual(self.spec.action_effects,
+                         {"state": "read_only", "interrupt": "read_only",
+                          "quiet": "write", "available": "write"})
+
+    def test_the_action_enum_and_the_effects_map_agree(self):
+        # Registration validates this, but a row whose schema lags its EFFECTS answers
+        # native calls with "unknown action" while text calls work.
+        listed = self.spec.input_schema["properties"]["action"]["enum"]
+        self.assertEqual(sorted(listed), sorted(self.spec.action_effects))
+
+    def test_an_override_asked_through_the_row_actually_takes_effect(self):
+        with self._isolated_gate() as gate:
+            self.assertIn("quiet", str(self.spec.func({"action": "quiet"})))
+            self.assertEqual(gate.override_state(), "quiet")
+            self.spec.func({"action": "available"})
+            self.assertEqual(gate.override_state(), "available")
+            self.assertEqual(gate.decisions(), [],
+                             "an override is the operator's word, not an interruption")
+
+    def test_quiet_never_opens_the_approval_dialog(self):
+        # system_control would raise a modal to be told to stop interrupting, which is a
+        # worse interruption than the one being suppressed. That is why the row is write.
+        import interrupt_gate
+        import kali_bus
+        with self._isolated_gate():
+            with mock.patch.object(kali_bus, "request_action_approval") as ask:
+                self.spec.func({"action": "quiet"})
+            ask.assert_not_called()
+            self.assertEqual(interrupt_gate.override_state(), "quiet")
+
+    def test_the_state_answer_carries_one_gate_line(self):
+        with self._isolated_gate() as gate:
+            answer = str(self.spec.func({"action": "state"}))
+        self.assertIn(presence.tool_text().splitlines()[0], answer)
+        self.assertEqual(len(answer.splitlines()),
+                         len(presence.tool_text().splitlines()) + 1)
+        self.assertIn("gate:", answer)
+        self.assertIn("0 held", answer)
+
+    def test_the_interrupt_answer_reports_what_was_withheld(self):
+        # "What did you not tell me" has to be answerable from the tool, not from the log.
+        with self._isolated_gate() as gate:
+            gate.offer("thought", "the roof looks wet",
+                       data={"idle_seconds": 9_000, "state": "away", "unreadable": "",
+                             "meeting": None, "calendar": "not read"})
+            answer = str(self.spec.func({"action": "interrupt"}))
+        self.assertIn("the roof looks wet", answer)
+        self.assertIn("hold", answer)
+
+    def test_the_group_turn_still_cannot_touch_any_of_it(self):
+        for action in ("state", "quiet", "available", "interrupt"):
+            with self.subTest(action=action):
+                self.assertFalse(self.agent._group_call_allowed(
+                    "presence", {"action": action}))
+        self.assertNotIn("presence", self.agent.SAFE_GROUP_TOOLS)
 
     def test_the_row_has_a_brief_under_the_cap(self):
         self.assertTrue(self.spec.brief)
@@ -573,10 +667,13 @@ class ToolRowTests(unittest.TestCase):
                                          log=lambda _m: None, host={})
         self.assertEqual(skipped, [])
         spec = registry.get("presence")
+        # `where` is the action still waiting on a device signal. `quiet` was this
+        # leg's second example until the gate arrived, and is now a real act.
         self.assertIn("unknown presence action 'where'",
                       spec.func({"action": "where"}))
-        self.assertIn("unknown presence action 'quiet'",
-                      spec.func({"action": "quiet", "input": "30"}))
+        with self._isolated_gate():
+            self.assertNotIn("unknown presence action",
+                             str(spec.func({"action": "quiet", "input": "30"})))
 
     def test_a_string_input_is_not_mistaken_for_an_action(self):
         spec = self.agent.TOOL_REGISTRY.get("presence")

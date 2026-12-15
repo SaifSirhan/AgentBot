@@ -181,9 +181,12 @@ DESCRIPTIONS = {
         "one or more argv steps."),
     "kali_scope": "Show the Kali lab's allowed targets, expiry, and public setting.",
     "presence": (
-        "Ask whether a human is at this machine before interrupting them. state "
-        "returns keyboard/mouse idle time as active/idle/away, plus any meeting in "
-        'progress or starting within ten minutes. Input: {"action": "state"}.'),
+        "Ask whether a human is at this machine, and tell the assistant how to use "
+        "that. state returns keyboard/mouse idle time as active/idle/away, plus any "
+        "meeting in progress or starting within ten minutes, plus what the "
+        "interruption gate is doing; interrupt returns what was withheld; quiet / "
+        'available is the operator\'s own word about being interrupted. Input: '
+        '{"action": one of those, "input": optional minutes for quiet}.'),
     "goals": (
         "Work the standing goals a background heartbeat checks on a schedule: list "
         "= every goal with its status and budget, show = one goal's body and last "
@@ -325,7 +328,7 @@ EXTRA_KEYWORDS = {
     "presence": ("presence", "idle", "away", "unattended", "busy", "free",
                  "interrupt", "disturb", "notification", "quiet", "keyboard",
                  "mouse", "locked", "desk", "meeting", "calendar", "schedule",
-                 "status", "asleep"),
+                 "status", "asleep", "deferred", "withheld", "muted", "digest"),
     # `tasks` keeps the reminder words: "remind me at six" is still a one-shot alarm
     # and the ledger answers it. These are the words a commitment asks with instead --
     # "am I still on track", "what is unfinished", "keep working on this" -- and

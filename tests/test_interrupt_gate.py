@@ -445,6 +445,43 @@ class PromptIsolationTests(AgentCase):
         self.assertNotIn("anything", prompt)
 
 
+class ReadoutTests(_StoreCase):
+    """The two sentences the `presence` row prints, so the row keeps no gate logic."""
+
+    def test_the_summary_is_one_line_about_the_gate_not_the_sensor(self):
+        line = gate.summary_line(now=self.now)
+        self.assertNotIn("\n", line)
+        self.assertIn("gate:", line)
+        self.assertIn("0 held", line)
+
+    def test_the_summary_names_the_override_and_when_it_ends(self):
+        # An override that silently sticks is the bug nobody can see later, so the
+        # expiry rides on the same line as the mode.
+        gate.set_override("quiet", seconds=600, now=self.now)
+        line = gate.summary_line(now=self.now)
+        self.assertIn("quiet", line)
+        self.assertIn("10 min", line)
+
+    def test_the_status_answer_lists_what_is_waiting(self):
+        gate.offer("thought", "the roof looks wet",
+                   data=_snapshot("away", seconds=9_000), now=self.now)
+        text = gate.status_text(now=self.now + 1)
+        self.assertIn("the roof looks wet", text)
+        self.assertIn("hold thought", text)
+        self.assertIn("override: none", text)
+
+    def test_the_status_answer_says_so_when_nothing_was_held(self):
+        self.assertIn("held: nothing", gate.status_text(now=self.now))
+
+    def test_the_status_answer_does_not_hold_up_the_readout(self):
+        for i in range(gate.MAX_HELD):
+            gate.offer("thought" if i % 2 else "event_result", f"item {i}",
+                       data=_snapshot("away", seconds=9_000), now=self.now + i)
+        text = gate.status_text(now=self.now + 100)
+        self.assertEqual(text.count("\n- ["), gate.MAX_DIGEST_ITEMS)
+        self.assertIn("more", text)
+
+
 class ModuleShapeTests(unittest.TestCase):
     def test_the_gate_pulls_in_no_gui_and_no_agent_at_import(self):
         # A gate that imports the GUI cannot be exercised offscreen, and one that imports
