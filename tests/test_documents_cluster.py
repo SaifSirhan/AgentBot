@@ -95,7 +95,7 @@ DECLARATIONS_BEFORE = 22
 # `news` carried into one cluster row, `skills` added a cluster row of its own to
 # reach 23 and the Phase 6b `calendar` cluster added one more, so the AST count this
 # suite reads is 24. `presence` raised it to 25 on 2026-12-14.
-DECLARATIONS_AFTER = 25
+DECLARATIONS_AFTER = 26
 ALIASES_BEFORE = 74
 # Read live, so it tracks the collapses after this one: 79 where `documents`
 # stopped, 82 once the three `desktop` names joined the table, 89 once the seven
@@ -118,7 +118,7 @@ STATIC_BEFORE = 54
 # once `skills` took its ten members out and put one back (32 - 10 + 1) and 24 once
 # `calendar` added a row without taking any spelling out. `presence` adds a name and
 # retires none: 25.
-STATIC_AFTER = 25
+STATIC_AFTER = 26
 
 # The keyword rows exactly as `bb40d84`-and-later HEAD carried them, transcribed
 # from `git show c1bbfef:prompt_catalog.py`. The collapse must reproduce this

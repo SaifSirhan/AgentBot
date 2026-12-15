@@ -165,8 +165,8 @@ BUILT_KEYWORDS_AFTER = 28
 # `test_the_chain_arithmetic_closes` reads.
 # `presence` raised the live census to 25 on 2026-12-14: it is the first row a
 # `tools/` file declares, so the census now counts two kinds of site.
-DECLARATIONS_NOW, VALID_TOOLS_NOW = 25, 139
-ADVERTISED_NOW, DESCRIPTIONS_NOW, KEYWORDS_NOW = 25, 26, 26
+DECLARATIONS_NOW, VALID_TOOLS_NOW = 26, 140
+ADVERTISED_NOW, DESCRIPTIONS_NOW, KEYWORDS_NOW = 26, 27, 27
 
 # The pre-collapse read-only statement, recorded here because the live set no
 # longer holds it once the spec states the act.

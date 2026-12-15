@@ -184,6 +184,12 @@ DESCRIPTIONS = {
         "Ask whether a human is at this machine before interrupting them. state "
         "returns keyboard/mouse idle time as active/idle/away, plus any meeting in "
         'progress or starting within ten minutes. Input: {"action": "state"}.'),
+    "goals": (
+        "Work the standing goals a background heartbeat checks on a schedule: list "
+        "= every goal with its status and budget, show = one goal's body and last "
+        "notes, add = 'name | body | stop condition', pause/resume/done/drop = the "
+        "goal's name. A goal is a commitment the machine revisits, not a reminder. "
+        'Input: {"action": one of those, "input": the argument}.'),
 }
 
 EXTRA_KEYWORDS = {
@@ -320,6 +326,13 @@ EXTRA_KEYWORDS = {
                  "interrupt", "disturb", "notification", "quiet", "keyboard",
                  "mouse", "locked", "desk", "meeting", "calendar", "schedule",
                  "status", "asleep"),
+    # `tasks` keeps the reminder words: "remind me at six" is still a one-shot alarm
+    # and the ledger answers it. These are the words a commitment asks with instead --
+    # "am I still on track", "what is unfinished", "keep working on this" -- and
+    # "stop condition", the phrase only this row defines.
+    "goals": ("goal", "goals", "standing", "commitment", "commitments",
+              "heartbeat", "overdue", "revisit", "progress", "budget", "promise",
+              "unfinished", "track", "checkup", "stop", "condition"),
 }
 
 

@@ -4892,6 +4892,7 @@ class AgentWindow(QMainWindow):
     _command_done = Signal(str)      # background slash-command result
     _scheduled_triggered = Signal(str)  # scheduler fired (from its own thread)
     _nightly_report = Signal(str)      # cycle summary (from the cycle's own thread)
+    _goal_event = Signal(str)          # standing-goal heartbeat line (worker thread)
     _event_result = Signal(str)
     _reminder_result = Signal(str, str)  # (result, reminder_text)
     _hotkey_changed = Signal(bool)   # F9 pressed/released (from keyboard thread)
@@ -5026,9 +5027,16 @@ class AgentWindow(QMainWindow):
         self._media_timer = None
         self._media_poller = None
         self._gpu_unavailable = True
+        # Phase 15: one heartbeat pass at a time. The guard is here rather than inside
+        # `agent.run_goal_heartbeat` because that function answers None and walks away
+        # when a turn holds the lock, which is the right answer for a busy machine and
+        # the wrong reason to spawn a second worker behind it.
+        self._goal_beat_guard = threading.Lock()
+        self._goal_beat_running = False
         self._command_done.connect(self._on_command_done)
         self._scheduled_triggered.connect(self._on_scheduled_trigger)
         self._nightly_report.connect(self._show_nightly_report)
+        self._goal_event.connect(self._show_goal_event)
         self._event_result.connect(self._show_event_result)
         QApplication.instance().aboutToQuit.connect(self._on_about_to_quit)
         self._reminder_result.connect(self._reminder_done)
@@ -5324,6 +5332,77 @@ class AgentWindow(QMainWindow):
 
     def _show_nightly_report(self, text):
         self.chat.add_message(SystemMessage(f"[nightly] {text}"))
+
+    # ------------------------------------------------------------------
+    # Phase 15 — the standing-goal heartbeat: claim the row, run the bounded pass
+    # ------------------------------------------------------------------
+    def start_goal_heartbeat_boot(self):
+        """Claim the heartbeat row only when the operator has a goal that needs it.
+
+        One cron row serves every goal, and each goal's own interval lives in the
+        store. An unused feature must not edit the user's schedule, so boot reads the
+        store first and stays silent when nothing is armed.
+        """
+        try:
+            import standing_goals
+        except Exception as exc:
+            print(f"[goals] module unavailable: {exc}")
+            return
+        try:
+            if not standing_goals.default_store().armed_goals():
+                return
+            print(f"[goals] heartbeat: {standing_goals.ensure_heartbeat_job()}")
+        except Exception as exc:
+            print(f"[goals] boot check failed: {exc}")
+
+    @staticmethod
+    def _is_goal_heartbeat_sentinel(request_text) -> bool:
+        """Whether a cron payload is the goal clock rather than a prompt to run.
+
+        The literal is the fallback for the same reason the nightly one is: an
+        unreadable module must not turn a clock into a metered turn.
+        """
+        text = str(request_text or "").strip()
+        try:
+            import standing_goals
+            return standing_goals.is_heartbeat_sentinel(text)
+        except Exception:
+            return text == "STANDING GOAL HEARTBEAT"
+
+    def _start_goal_heartbeat(self):
+        """Run one bounded pass off the GUI thread, never two at once.
+
+        The pass takes the same turn lock an ordinary turn takes and can hold it for
+        two minutes, so it cannot run in this slot. It is also not cancellable by the
+        stop button, whose flag is thread-local to the turn that started it.
+        """
+        with self._goal_beat_guard:
+            if self._goal_beat_running:
+                print("[goals] a pass is already running; this fire was skipped")
+                return
+            self._goal_beat_running = True
+
+        def beat():
+            try:
+                import agent
+                lines = agent.run_goal_heartbeat(
+                    on_event=lambda line: self._goal_event.emit(line))
+            except Exception as exc:
+                print(f"[goals] pass failed: {exc}")
+                self._goal_event.emit(f"the check did not run: {exc}")
+                return
+            finally:
+                with self._goal_beat_guard:
+                    self._goal_beat_running = False
+            if lines is None:
+                print("[goals] deferred: a turn holds the lock")
+            else:
+                print(f"[goals] pass done, {len(lines)} event(s)")
+
+        threading.Thread(target=beat, daemon=True, name="goal-heartbeat").start()
+
+    def _show_goal_event(self, text):
+        self.chat.add_message(SystemMessage(f"[goals] {text}"))
 
     def _refresh_media(self):
         # Skip polling (and its thread) while the panel is hidden or minimized.
@@ -8497,6 +8576,14 @@ class AgentWindow(QMainWindow):
         except Exception as e:
             print(f"[nightly] boot wiring failed: {e}")
 
+        # Phase 15 — claim the standing-goal heartbeat row, but only for a goal that
+        # exists. `start_goal_heartbeat_boot` touches the schedule of its own accord,
+        # so it stays behind the same guard as the nightly trio above.
+        try:
+            self.start_goal_heartbeat_boot()
+        except Exception as e:
+            print(f"[goals] boot wiring failed: {e}")
+
         # Phase 6c — ambient motion (status pulse, card entrance).
         try:
             self.start_motion()
@@ -9210,6 +9297,12 @@ class AgentWindow(QMainWindow):
             # The nightly row is a clock, not a prompt. It must never reach
             # _start_agent_turn, which is the full tool surface the cycle is banned from.
             self._start_nightly_cycle("cron")
+            return
+        if self._is_goal_heartbeat_sentinel(request_text):
+            # Same reasoning as the nightly row one branch above: the payload is a
+            # clock, and running it as a prompt would spend a metered turn on words
+            # that describe a schedule. The pass gets its own thread, not this slot.
+            self._start_goal_heartbeat()
             return
         # A scheduled task or watcher event runs a full agent turn. If one is
         # already running, queue it (the old GUI overlapped two racing turns

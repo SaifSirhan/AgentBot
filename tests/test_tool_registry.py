@@ -370,6 +370,8 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         # `tools/presence.py` carries its own spec and dispatcher, so this inventory is
         # the only place in the suite that says the row exists at all.
         "presence",
+        # Phase 15: the same shape for the standing-goal surface (`tools/goals.py`).
+        "goals",
     }
 
     def setUp(self):

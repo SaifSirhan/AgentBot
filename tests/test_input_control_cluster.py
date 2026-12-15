@@ -130,10 +130,10 @@ SAMPLE = {
 # `security_lab`, `info`, `skills` and `calendar` collapses: 138 valid names,
 # 112 alias rows, 24 advertised names.
 VALID_TOOLS_BEFORE = 132
-VALID_TOOLS_AFTER = 139
+VALID_TOOLS_AFTER = 140
 ALIASES_BEFORE = 82
 ALIASES_AFTER = 112
-STATIC_AFTER = 25
+STATIC_AFTER = 26
 # `agent.py` carried 24 ToolSpec declarations; four members had one and three did
 # not, so the collapse removes four and adds one. `images` and `security_lab` then
 # each added a cluster row of their own, `info` merged the two specs `weather`
@@ -141,7 +141,7 @@ STATIC_AFTER = 25
 # Phase 6b `calendar` cluster added one more, so the live AST count is 24.
 # `presence` raised the live census to 25 on 2026-12-14: it is the first row a
 # `tools/` file declares, so the census now counts two kinds of site.
-DECLARATIONS_AFTER = 25
+DECLARATIONS_AFTER = 26
 
 
 def _call(action, text=None):

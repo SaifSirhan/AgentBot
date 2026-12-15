@@ -100,8 +100,9 @@ DECLARATIONS_AFTER = 22
 # `calendar` cluster added one more to reach 24. The one-row delta credited to
 # gmail stays recorded in the pair above.
 # `presence` raised the live census to 25 on 2026-12-14: it is the first row a
-# `tools/` file declares, so the census now counts two kinds of site.
-DECLARATIONS_NOW = 25
+# `tools/` file declares, so the census now counts two kinds of site. `goals`
+# made it 26 the same day.
+DECLARATIONS_NOW = 26
 
 
 def _call(action, text=None):
@@ -866,9 +867,10 @@ class GmailPromptTests(unittest.TestCase):
         # to 36 the same way with its four (39 - 4 + 1), `info` to 32 the same
         # way with its five (36 - 5 + 1) and `skills` to 23 the same way with its
         # ten (32 - 10 + 1) and `calendar` to 24 by adding a row that retires
-        # nothing.
+        # nothing. `presence` and `goals` each add an advertised row that retires
+        # nothing: 25, then 26.
         names = [n.strip() for n in agent._PROMPT_TOOL_NAMES.split(",")]
-        self.assertEqual(len(names), 25)
+        self.assertEqual(len(names), 26)
         self.assertIn("gmail", names)
         for old in RETIRED:
             self.assertNotIn(old, names, old)

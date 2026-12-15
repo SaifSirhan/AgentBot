@@ -54,7 +54,8 @@ class GuiEventBusTests(unittest.TestCase):
             stack.enter_context(mock.patch.object(gui, "scheduler"))
             stack.enter_context(mock.patch.object(gui, "get_agent"))
             stack.enter_context(mock.patch.object(gui, "get_voice_output"))
-            for name in ("_setup_global_hotkey", "start_nightly_boot", "start_motion", "_start_tray",
+            for name in ("_setup_global_hotkey", "start_nightly_boot",
+                         "start_goal_heartbeat_boot", "start_motion", "_start_tray",
                          "_start_telegram_doc_service", "_start_wake_word_service",
                          "_start_continuous_if_configured", "_start_spontaneous_thoughts",
                          "_start_background_preload"):

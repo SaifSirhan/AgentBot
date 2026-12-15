@@ -57,6 +57,7 @@ import copilot_tool
 import security_tools
 import air_quality as air_quality_tool
 import presence
+import standing_goals
 import threading as _threading
 import importlib
 import autonomous_loop as autonomous_engine
@@ -2227,6 +2228,16 @@ def _build_plan_prompt(user_request, context, correction=None, native=False):
         if line:
             presence_block = f"\n{line}\n"
 
+    # Phase 15: the operator's own commitments, so the same two suppressions as
+    # presence -- no group chat, no inbound DM. `prompt_block` owns the character cap
+    # (names and statuses only once a second goal is armed) and swallows a store it
+    # cannot read, because a broken JSON file must not cost every turn from here on.
+    goals_block = ""
+    if not GROUP_MODE:
+        line = standing_goals.prompt_block()
+        if line:
+            goals_block = f"\n{line}\n"
+
     persona_lines = []
     mood_line = get_mood_directive()
     if mood_line:
@@ -2299,7 +2310,7 @@ def _build_plan_prompt(user_request, context, correction=None, native=False):
             if native else
             "Your response (plain text or one JSON tool call):")
     prompt = f"""{skill_catalog}{skill_directive}{instructions}
-{CORE_PERSONA}{learned_block}{group_block}{time_block}{presence_block}{persona_block}{user_model_block}{facts_block}
+{CORE_PERSONA}{learned_block}{group_block}{time_block}{presence_block}{goals_block}{persona_block}{user_model_block}{facts_block}
 Context (recent conversation and tool results):
 {context}
 
@@ -6869,7 +6880,9 @@ VALID_TOOLS = {
     # Phase 13: the first tool that landed as a file (`tools/presence.py`) rather than
     # a row in `_build_tool_registry`. The name is listed here all the same -- this set
     # is what the text protocol and the skill manual accept, not what is registered.
+    # `goals` is the second such row, from `tools/goals.py` (Phase 15).
     "presence",
+    "goals",
 }
 
 
@@ -9970,7 +9983,7 @@ OBJECT_INPUT_TOOLS = frozenset({
     "screen_copilot", "screen", "files", "system", "web", "tasks", "memory",
     "telegram", "delegate_task", "gmail", "calendar", "media", "documents",
     "desktop", "input_control", "images", "security_lab", "info", "skills",
-    "presence",
+    "presence", "goals",
 })
 
 
@@ -10100,6 +10113,10 @@ class _StepLog(list):
     def __init__(self, on_step=None):
         super().__init__()
         self._on_step = on_step
+        # The `LoopResult` the turn produced, for the one caller that needs the machine
+        # answer rather than the printed lines: a standing-goal check charges its budget
+        # from the steps and history this carries. `None` until a loop has actually run.
+        self.loop_result = None
 
     def append(self, item):
         super().append(item)
@@ -10502,7 +10519,16 @@ def _macro_learn_lines(goal, history):
 
 
 def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_history=None,
-                         *, explicit_resume=False):
+                         *, explicit_resume=False, max_steps=None,
+                         wall_clock_seconds=None):
+    # Both bounds are clamped here rather than trusted from a caller: the loop raises
+    # outside 1..30, and the one non-turn caller -- a standing-goal check -- is built
+    # from numbers a user typed into a goal.
+    steps = (MAX_STEPS_PER_TURN if max_steps is None
+             else max(1, min(int(max_steps), MAX_STEPS_PER_TURN)))
+    clock = (autonomous_engine.DEFAULT_WALL_CLOCK_TIMEOUT
+             if wall_clock_seconds is None
+             else max(1.0, float(wall_clock_seconds)))
     step_log = _StepLog(on_step)
     if GROUP_MODE:
         step_log.append("Action: chat(autonomous) -> Result: AI: Autonomous tasks are blocked in group chats.")
@@ -10678,7 +10704,8 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
                 verify_goal=_autonomous_judge,
                 authorize=authorize,
                 tool_descriptions=descriptions,
-                max_steps=MAX_STEPS_PER_TURN,
+                max_steps=steps,
+                wall_clock_timeout=clock,
                 stop_event=stop_event,
                 tool_registry=TOOL_REGISTRY,
                 # system_status is AgentBot's get_status equivalent, and the
@@ -10694,6 +10721,7 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
                 goal, memory=memory_notes, initial_history=tuple(initial_history),
                 initial_notes=resume["initial_notes"] if resume else None,
                 on_checkpoint=checkpoint)
+        step_log.loop_result = result
         checkpoint(result)
         # Previously recorded actions are context, not newly executed UI activity.
         for record in result.history[len(initial_history):]:
@@ -10716,6 +10744,84 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
     finally:
         _clear_stop_event()
         _clear_turn_route()
+
+
+# A heartbeat fires when nobody is watching the window, so it is bounded twice: once in
+# steps, by the goal's own budget, and once in seconds, by this clock. The loop's default
+# is five minutes a run, which is right for a turn the operator is reading and wrong for
+# a check they asked for at 3am.
+GOAL_HEARTBEAT_WALL_CLOCK_SECONDS = 120.0
+GOAL_HEARTBEAT_GOALS_PER_FIRE = 1
+
+
+def _goal_report(result):
+    """Turn a `LoopResult` into the charge `standing_goals` accepts."""
+    history = tuple(getattr(result, "history", ()) or ())
+    # `LoopResult` carries no provider usage, so this is the same estimate the prompt
+    # budget runs on: characters over four. The field is named `est_tokens` because that
+    # is what it is; a token budget that implied a receipt would be a number that only
+    # looked like a guard.
+    chars = 0
+    for record in history:
+        chars += len(str(getattr(record, "observation", "") or ""))
+        chars += len(str(getattr(record, "arguments", "") or ""))
+    return {
+        "steps": int(getattr(result, "steps", 0) or 0),
+        "est_tokens": chars // 4,
+        "note": str(getattr(result, "message", "") or ""),
+        # `success` is the verifier's word for the goal being met, and the objective
+        # carries the goal's own stop condition, so this is the condition firing.
+        "met": getattr(result, "status", "") == "success",
+        # Progress is judged on recorded calls, not on the step count: a loop that spent
+        # its steps reading files moved the goal, and a goal disarmed for that would
+        # never survive its second check.
+        "progress": any(bool(getattr(rec, "ok", False)) for rec in history),
+    }
+
+
+def _run_standing_goal(goal, objective=None, run=None, on_step=None):
+    """One bounded autonomous pass at one standing goal; returns the store's charge.
+
+    Every bound comes from the stored record rather than from the model, because the
+    repo's ruling is that a prompt-only limit is advice. `run` is injectable so the
+    arithmetic is testable without a provider, exactly like the heartbeat's own runner.
+    """
+    budget, spent = goal["budget"], goal["spent"]
+    steps_left = min(budget["max_steps"] - spent["steps"], MAX_STEPS_PER_TURN)
+    if steps_left < 1:
+        # `standing_goals` blocks a spent goal before it is ever due, so reaching here
+        # means the store and the caller disagree. Saying so beats spending a turn.
+        raise RuntimeError("this goal has no steps left in its budget")
+    if objective is None:
+        objective = standing_goals.objective_text(goal)
+    runner = _run_autonomous_goal if run is None else run
+    log = runner(objective, max_steps=steps_left,
+                 wall_clock_seconds=GOAL_HEARTBEAT_WALL_CLOCK_SECONDS,
+                 on_step=on_step)
+    result = getattr(log, "loop_result", None)
+    if result is None:
+        # A turn that refused before the loop existed is not a check that found nothing.
+        # Raising sends it to `standing_goals.miss`, which costs no budget but does stop
+        # an outage from retrying forever.
+        raise RuntimeError("the goal check never reached the loop")
+    return _goal_report(result)
+
+
+def run_goal_heartbeat(store=None, runner=None, on_event=None, now=None):
+    """One heartbeat pass, serialized against turns the way a turn is.
+
+    Returns the lines the operator should see, or None when a turn already holds the
+    lock. Deferring charges nothing and counts no stall: a busy machine is not a goal
+    that has stopped making progress, and the next cron minute asks again.
+    """
+    if not _TURN_LOCK.acquire(blocking=False):
+        return None
+    try:
+        return standing_goals.run_due(
+            store=store, runner=runner or _run_standing_goal, on_event=on_event,
+            limit=GOAL_HEARTBEAT_GOALS_PER_FIRE, now=now)
+    finally:
+        _TURN_LOCK.release()
 
 
 def _auto_route_complex_request(user_input, on_step=None, stop_event=None, conversation_history=None):

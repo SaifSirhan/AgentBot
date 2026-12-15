@@ -68,10 +68,10 @@ HANDLERS = {
 # is a new declaration, 23 to 24. The `gmail` pair at
 # tests/test_gmail_cluster.py:93 records the earlier one. `presence` took it to 25
 # on 2026-12-14: the first row a `tools/` file declared rather than an inline one,
-# so the census now counts two kinds of site.
+# so the census now counts two kinds of site. `goals` made it 26 the same day.
 DECLARATIONS_BEFORE = 23
 DECLARATIONS_AFTER = 24
-DECLARATIONS_NOW = 25
+DECLARATIONS_NOW = 26
 
 # What the library answers, so a leg can name the difference between a write that
 # happened and one that was only shown.

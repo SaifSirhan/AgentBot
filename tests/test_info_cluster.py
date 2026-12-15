@@ -116,12 +116,12 @@ BUILT_KEYWORDS_AFTER = 21
 # table, because it retires no spelling at all.
 # `presence` raised the live census to 25 on 2026-12-14: it is the first row a
 # `tools/` file declares, so the census now counts two kinds of site.
-DECLARATIONS_NOW, ALIASES_NOW = 25, 112
-VALID_TOOLS_NOW, ADVERTISED_NOW = 139, 25
+DECLARATIONS_NOW, ALIASES_NOW = 26, 112
+VALID_TOOLS_NOW, ADVERTISED_NOW = 140, 26
 # `presence` added a row to each catalog table and a name to `OS_TOOLS` on
 # 2026-12-14, and retired nothing.
-DESCRIPTIONS_NOW = 26
-KEYWORDS_NOW = 26
+DESCRIPTIONS_NOW = 27
+KEYWORDS_NOW = 27
 
 
 def _call(action, text=None):

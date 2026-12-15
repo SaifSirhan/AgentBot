@@ -134,10 +134,10 @@ ADVERTISED_AFTER = 39
 # below are what the legs that read the tree now assert.
 # `presence` raised the live census to 25 on 2026-12-14: it is the first row a
 # `tools/` file declares, so the census now counts two kinds of site.
-DECLARATIONS_NOW = 25
+DECLARATIONS_NOW = 26
 ALIASES_NOW = 112
-VALID_TOOLS_NOW = 139
-ADVERTISED_NOW = 25
+VALID_TOOLS_NOW = 140
+ADVERTISED_NOW = 26
 
 
 def _call(action, text=None):

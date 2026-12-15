@@ -117,7 +117,7 @@ class TelegramRegistryTests(unittest.TestCase):
         # `info` collapse merged the two specs `weather` and `news` carried, the
         # `skills` collapse added a cluster row of its own (spec §9.22) and the
         # Phase 6b `calendar` cluster added one more.
-        self.assertEqual(len(agent.TOOL_REGISTRY), 25)
+        self.assertEqual(len(agent.TOOL_REGISTRY), 26)
         self.assertEqual([name for name in agent.TOOL_REGISTRY.names
                           if "telegram" in name], ["telegram"])
 
@@ -730,7 +730,7 @@ class TelegramPromptTests(unittest.TestCase):
         # after `skills` took its ten out and put one back (32 - 10 + 1) and 24
         # after `calendar` added a row that retires nothing.
         names = [n.strip() for n in agent._PROMPT_TOOL_NAMES.split(",")]
-        self.assertEqual(len(names), 25)
+        self.assertEqual(len(names), 26)
         self.assertIn("telegram", names)
         for old in RETIRED:
             self.assertNotIn(old, names, old)
