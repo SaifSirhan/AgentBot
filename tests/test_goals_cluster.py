@@ -7,7 +7,7 @@ The first is the boundary between saying and doing. `tools/goals.py` has no `run
 two minutes -- and a tool call that blocked that long is taken *inside* the turn that
 already holds `_TURN_LOCK`. So the row is creation and inspection only. Every leg here
 patches `standing_goals.run_due` and `agent.run_goal_heartbeat` to raise on contact, and
-a leg pins that the seven acts never reach either one.
+a leg pins that the eight acts never reach either one.
 
 The second is that this row writes the operator's real cron file. `add` is the only
 path in the suite that reaches `scheduler.add_cron_job`, so the scheduler is patched
@@ -55,8 +55,8 @@ ROW_FILE = ROOT / "tools" / "goals.py"
 # The row's own ceiling, read off the module the loader exec'd rather than repeated
 # here as a number that can go stale.
 MAX_TOOL_CHARS = sys.modules["kestrel_tool_goals"].MAX_TOOL_CHARS
-ACTIONS = ("add", "done", "drop", "list", "pause", "resume", "show")
-WRITES = ("add", "done", "drop", "pause", "resume")
+ACTIONS = ("add", "consent", "done", "drop", "list", "pause", "resume", "show")
+WRITES = ("add", "consent", "done", "drop", "pause", "resume")
 T0 = datetime(2026, 12, 14, 9, 0, tzinfo=timezone.utc)
 
 
@@ -133,6 +133,9 @@ class GoalsRowTests(unittest.TestCase):
         # A row that could import `telegram_tools` or `input_control` is a row that
         # could send a message from a bookkeeping call. The AST is the cheapest
         # proof that it cannot, and it does not depend on what is patched.
+        # `kali_bus` is the one addition, and it is the approval relay: the row is
+        # allowed to ask a person, which is the whole point of `consent`, and is not
+        # allowed to reach the VM -- `request_action_approval` only opens a dialog.
         tree = ast.parse(ROW_FILE.read_text(encoding="utf-8"))
         names = set()
         for node in ast.walk(tree):
@@ -140,7 +143,7 @@ class GoalsRowTests(unittest.TestCase):
                 names.update(alias.name.split(".")[0] for alias in node.names)
             elif isinstance(node, ast.ImportFrom) and node.module:
                 names.add(node.module.split(".")[0])
-        self.assertEqual(names, {"standing_goals", "datetime"}, names)
+        self.assertEqual(names, {"standing_goals", "datetime", "kali_bus"}, names)
 
 
 class GroupGateTests(unittest.TestCase):

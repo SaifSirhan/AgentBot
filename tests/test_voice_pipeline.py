@@ -21,8 +21,20 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 
 import agent_gui_qt as g  # noqa: E402
 import config  # noqa: E402
+import presence  # noqa: E402
 import voice  # noqa: E402
 import voice_output  # noqa: E402
+
+
+def _at_the_keyboard():
+    """A presence reading that says somebody is home.
+
+    `_speak_reply` asks the interruption gate whether anything may be audible now, and a
+    leg about speech state must not pass or fail depending on whether this machine was
+    touched while the suite ran.
+    """
+    return {"idle_seconds": 1, "state": "active", "unreadable": "",
+            "meeting": None, "calendar": "not read"}
 
 
 class ConfigVoiceDefaultsTests(unittest.TestCase):
@@ -1140,6 +1152,7 @@ class GuiVoicePipelineTests(unittest.TestCase):
                 g, "read_config_file_raw",
                 return_value={"TTS_AUTO_SPEAK": "true"}), \
                 mock.patch.object(g, "get_voice_output", return_value=tts), \
+                mock.patch.object(presence, "snapshot", _at_the_keyboard), \
                 mock.patch.object(
                     g, "_tts_is_speaking", side_effect=lambda: tts.speaking):
             self.window._speak_reply("hello")
@@ -1157,7 +1170,8 @@ class GuiVoicePipelineTests(unittest.TestCase):
         with mock.patch.object(
                 g, "read_config_file_raw",
                 return_value={"TTS_AUTO_SPEAK": "true"}), \
-                mock.patch.object(g, "get_voice_output", return_value=tts):
+                mock.patch.object(g, "get_voice_output", return_value=tts), \
+                mock.patch.object(presence, "snapshot", _at_the_keyboard):
             self.window._speak_reply("hello")
             self.window._interrupt_speech()
         self.assertTrue(callable(tts.error_callback))

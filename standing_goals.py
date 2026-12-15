@@ -25,11 +25,14 @@ import config as _cfg
 import presence
 
 
-SCHEMA_VERSION = 1
-SUPPORTED_SCHEMA_VERSIONS = frozenset({1})
+SCHEMA_VERSION = 2
+# Version 1 is still readable, and the only thing a v1 file lacks is `allow_writes`, which
+# `_validate` defaults to false. Reading the old shape is not a privilege grant: a goal that
+# predates the flag is a goal that cannot write, which is what the default already means.
+SUPPORTED_SCHEMA_VERSIONS = frozenset({1, 2})
 STATUSES = frozenset({"armed", "paused", "done", "blocked"})
 GOAL_KEYS = frozenset({
-    "id", "name", "body", "status", "stop_condition", "task_id",
+    "id", "name", "body", "status", "stop_condition", "task_id", "allow_writes",
     "budget", "spent", "stall", "notes",
     "created_at", "updated_at", "last_check_at", "next_check_at", "completed_at",
 })
@@ -248,6 +251,9 @@ class StandingGoals:
                     allow_empty=True),
                 "task_id": (None if task_id is None else
                             _typed_text(task_id, MAX_TASK_ID_CHARS, "task id")),
+                # Off, and not a parameter: a goal that runs while nobody is watching
+                # gets no authority to touch files unless a person grants it afterwards.
+                "allow_writes": False,
                 "budget": _budget(max_steps, max_checks, max_tokens,
                                   interval_minutes),
                 "spent": {"steps": 0, "checks": 0, "est_tokens": 0},
@@ -365,6 +371,30 @@ class StandingGoals:
             if interval_minutes is not None:
                 goal["budget"]["interval_minutes"] = _interval(interval_minutes)
             _push_note(goal, _flatten(note, MAX_NOTE_CHARS) if note else "")
+            goal["updated_at"] = _stamp(moment)
+            self._commit(list(self._goals))
+            return dict(goal)
+
+    def set_write_consent(self, goal_id, allow, *, via):
+        """Grant or revoke one goal's authority to modify anything outside its own records.
+
+        `via` is matched exactly and case-sensitively and the only accepted value is
+        `"human"`; anything else raises before the file is even opened. That single line is
+        what makes the flag ungrantable from a tool call, because a model that can name its
+        own caller can name itself a person. The GUI checkbox is the only caller allowed to
+        say it, so consent always crosses a keyboard somewhere.
+
+        `allow` is stored as given rather than coerced, so a caller that passes the string
+        `"yes"` gets the store's own validation error instead of a quietly granted flag.
+        """
+        if via != "human":
+            raise StandingGoalsError(
+                "write consent is granted only by a human at the GUI")
+        moment = _aware(_utc_now())
+        with self._lock:
+            self._load()
+            goal = self._find(goal_id)
+            goal["allow_writes"] = allow
             goal["updated_at"] = _stamp(moment)
             self._commit(list(self._goals))
             return dict(goal)
@@ -490,8 +520,15 @@ def _validate(payload):
 
     validated, seen = [], set()
     for goal in goals:
-        if not isinstance(goal, dict) or set(goal) != GOAL_KEYS:
+        # One key may be absent: `allow_writes` arrived after the store existed, and a
+        # record written before it is a legitimate file, not a corrupt one. Everything
+        # else about the shape is still checked exactly, so this stays a closed record.
+        if (not isinstance(goal, dict)
+                or set(goal) - GOAL_KEYS
+                or GOAL_KEYS - set(goal) - {"allow_writes"}):
             raise StandingGoalsError("Standing goal record is not the stored shape")
+        if "allow_writes" in goal and type(goal["allow_writes"]) is not bool:
+            raise StandingGoalsError("Standing goal write consent is not a boolean")
         for key in ("id", "name", "status"):
             value = goal[key]
             if not isinstance(value, str) or not value.strip():
@@ -542,7 +579,12 @@ def _validate(payload):
         if goal["status"] != "armed" and goal["next_check_at"] is not None:
             raise StandingGoalsError("Only an armed goal keeps a schedule")
         seen.add(goal["id"])
-        validated.append(copy.deepcopy(goal))
+        row = copy.deepcopy(goal)
+        # The migration is applied to the row a reader gets back, not to the file on disk:
+        # an old record keeps its own version stamp, and the key is filled where every
+        # downstream shape check and every caller can see it.
+        row.setdefault("allow_writes", False)
+        validated.append(row)
     return {"version": version, "goals": validated}
 
 
@@ -631,6 +673,67 @@ def _disarm_reason(goal):
     if goal["stall"] >= MAX_STALL_CHECKS:
         return f"{MAX_STALL_CHECKS} checks in a row changed nothing"
     return "it is no longer armed"
+
+
+def _due_phrase(then, moment):
+    """How far off a check is, in the units an operator reads rather than a timestamp."""
+    seconds = (then - moment).total_seconds()
+    if seconds <= 0:
+        return "due now"
+    mins = int(round(seconds / 60))
+    if mins < 60:
+        return f"in {mins}m"
+    hours, rest = divmod(mins, 60)
+    if hours < 24:
+        return f"in {hours}h{rest:02d}m" if rest else f"in {hours}h"
+    return f"in {hours // 24}d{hours % 24:02d}h"
+
+
+def clock_line(store, *, running, now=None):
+    """One line: what the goal clock will check next, and whether it is alive to do it.
+
+    `running` says whether a Kestrel process is up to run a beat at all. The clock lives in the
+    GUI's scheduler thread, so it survives minimising to the tray and does not survive quitting
+    the app -- a distinction the operator can only guess at unless something says it out loud.
+
+    The times come from the same stamps `due_goals` compares against and from no other source,
+    so the sentence cannot promise a check the scheduler would skip. This is a reader: it takes
+    no lock beyond `list_goals`, writes nothing, and costs no budget.
+    """
+    moment = _aware(now or _utc_now())
+    try:
+        goals = list(store.list_goals())
+    except Exception:
+        return "clock status unavailable: the goal store could not be read"
+    parts = ["clock running" if running else "clock stopped"]
+    if not goals:
+        parts.append("no standing goals")
+    else:
+        armed = [g for g in goals if g["status"] == "armed"]
+        stamps = []
+        due = 0
+        for goal in armed:
+            then = _parse_stamp(goal.get("next_check_at"))
+            if then is None or then <= moment:
+                due += 1
+            else:
+                stamps.append(then)
+        if due:
+            parts.append("next check due now" + (f" ({due} goals)" if due > 1 else ""))
+        elif stamps:
+            parts.append(f"next check {_due_phrase(min(stamps), moment)}")
+        named = []
+        for status in ("paused", "blocked", "done"):
+            total = sum(1 for x in goals if x["status"] == status)
+            if total:
+                named.append(f"{total} {status}")
+        if named:
+            parts.append(", ".join(named))
+    if running:
+        parts.append("checks only run while Kestrel is running")
+    else:
+        parts.append("nothing will be checked until Kestrel is open again")
+    return " · ".join(parts)
 
 
 # -- module surface ----------------------------------------------------------

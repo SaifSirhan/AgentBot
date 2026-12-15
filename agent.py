@@ -2146,6 +2146,51 @@ def _tool_allowed(tool):
     return resolve_alias(tool) in allowed
 
 
+WRITE_CONSENT_REFUSAL = (
+    "This goal has not been granted write permission by the user. Ask the user to "
+    "enable write consent for this goal.")
+
+# The loop's own bookkeeping. None of these touch the machine, and a pass that cannot
+# report what it found or keep a note would be a pass that cannot finish.
+_LOOP_PLUMBING = frozenset({"done", "chat", "scratchpad_read", "scratchpad_write"})
+
+
+def _call_effect(name, args):
+    """The effect class of one call, read from the (domain, action) pair it resolves to.
+
+    `call_action` is the repo's one resolver for the three ways a call is spelled: a
+    sibling `action` key, an action nested inside `input`, and a retired alias whose action
+    lives in ALIASES. Re-deriving the pair here would put a second answer to the same
+    question next to the first, and the gap between two answers is where a write hides.
+    """
+    domain, action = call_action(name, args)
+    spec = TOOL_REGISTRY.get(domain)
+    if spec is None:
+        return None
+    if not spec.action_effects:
+        return spec.effect_class
+    return spec.action_effects.get(action, spec.effect_class)
+
+
+def _read_only_pass_blocks(tool, args):
+    """True when a pass that may modify nothing has to refuse this call.
+
+    Unknown is a refusal: a name with no registry row, an action a cluster does not declare,
+    and a bare cluster verb are all read as writes. The asymmetry is deliberate -- guessing
+    wrong this way costs an unattended goal one step, and guessing wrong the other way costs
+    the operator a file.
+    """
+    if tool in _LOOP_PLUMBING:
+        return False
+    if tool == "request_tool":
+        # The one call whose effect belongs to something else. Judging it on its own name
+        # would let a read-only pass grant itself a sender.
+        name = str((args or {}).get("input", "")).strip()
+        effect = _call_effect(name, {}) if name else None
+        return effect != "read_only"
+    return _call_effect(tool, args) != "read_only"
+
+
 def _not_allowed_error(tool):
     if tool == copilot_tool.SCREEN_COPILOT_TOOL and not _copilot_available():
         return _SCREEN_COPILOT_UNAVAILABLE
@@ -10520,7 +10565,7 @@ def _macro_learn_lines(goal, history):
 
 def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_history=None,
                          *, explicit_resume=False, max_steps=None,
-                         wall_clock_seconds=None):
+                         wall_clock_seconds=None, read_only_pass=False):
     # Both bounds are clamped here rather than trusted from a caller: the loop raises
     # outside 1..30, and the one non-turn caller -- a standing-goal check -- is built
     # from numbers a user typed into a goal.
@@ -10574,6 +10619,9 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
     try:
         _set_turn_route(goal)
         _ROUTED.protected_user_message = protected
+        # Bound before the branch: a router failure takes the other arm and never reaches the
+        # loop, and the refusal note below is read on both paths.
+        consent_refused = []
         if getattr(_ROUTED, "allowed", None) is None:
             _ROUTED.allowed = set()
             result = autonomous_engine.LoopResult(
@@ -10605,6 +10653,13 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
 
             def authorize(tool, args):
                 if not isinstance(args, dict):
+                    return False
+                if read_only_pass and _read_only_pass_blocks(tool, args):
+                    # The stored flag and the loop's gate meet here, at the one place every
+                    # call passes through. A rule kept in a prompt is advice, and a rule kept
+                    # in a handler is skippable by every other handler; this is neither.
+                    consent_refused.append(tool)
+                    step_log.append(f"[blocked] {tool}: {WRITE_CONSENT_REFUSAL}")
                     return False
                 if GROUP_MODE and not _group_call_allowed(tool, args):
                     return False
@@ -10722,6 +10777,11 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
                 initial_notes=resume["initial_notes"] if resume else None,
                 on_checkpoint=checkpoint)
         step_log.loop_result = result
+        if consent_refused and getattr(result, "status", "") == "denied":
+            # The loop's own line is "Permission denied for files; no retry", which is true
+            # but useless: it reads as a misconfiguration to both the operator and the
+            # verifier. The reason is the actionable part -- somebody has to grant this.
+            result.message = WRITE_CONSENT_REFUSAL
         checkpoint(result)
         # Previously recorded actions are context, not newly executed UI activity.
         for record in result.history[len(initial_history):]:
@@ -10795,9 +10855,15 @@ def _run_standing_goal(goal, objective=None, run=None, on_step=None):
     if objective is None:
         objective = standing_goals.objective_text(goal)
     runner = _run_autonomous_goal if run is None else run
+    # Consent needs two things to mean anything: the operator having said yes, and somebody
+    # awake to notice the surprise. A granted flag on a machine with no GUI listening is
+    # still a read-only pass, because the one approval that would justify a write cannot be
+    # asked for while nobody can answer it.
+    reachable = bool(kali_bus.is_attached())
+    read_only_pass = not (bool(goal.get("allow_writes")) and reachable)
     log = runner(objective, max_steps=steps_left,
                  wall_clock_seconds=GOAL_HEARTBEAT_WALL_CLOCK_SECONDS,
-                 on_step=on_step)
+                 on_step=on_step, read_only_pass=read_only_pass)
     result = getattr(log, "loop_result", None)
     if result is None:
         # A turn that refused before the loop existed is not a check that found nothing.

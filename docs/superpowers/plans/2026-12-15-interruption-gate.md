@@ -87,7 +87,7 @@ unnecessary — `presence.py` imports `calendar_tool` only inside functions (`:1
   `"deliver"|"hold"|"drop"` plus a reason string; the `LEVELS` table; the constants listed
   below; `clear()` as the only test seam (added in Task 2 with the store it empties).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `tests/test_interrupt_gate.py` with the harness the repo already uses
 (`ROOT = Path(__file__).resolve().parents[1]`, `sys.path.insert`), a
@@ -169,12 +169,12 @@ def _snapshot(state, *, meeting=None, seconds=None):
             "meeting": meeting, "calendar": "not read"}
 ```
 
-- [ ] **Step 2: Run them and watch them fail**
+- [x] **Step 2: Run them and watch them fail**
 
 Run: `python -m unittest tests.test_interrupt_gate -v </dev/null`
 Expected: `ModuleNotFoundError: No module named 'interrupt_gate'`
 
-- [ ] **Step 3: Write the module**
+- [x] **Step 3: Write the module**
 
 Create `interrupt_gate.py`. Docstring must say what it is *not*: it never speaks, never
 sends, never builds a prompt, and never decides from message content.
@@ -268,12 +268,12 @@ lives in the gate rather than reaching for `presence._span`, because a private h
 sensor is not this module's to depend on. Reasons are telemetry a human reads; keep them
 under 80 characters so the decision log stays scannable.
 
-- [ ] **Step 4: Run the suite**
+- [x] **Step 4: Run the suite**
 
 Run: `python -m unittest tests.test_interrupt_gate -v </dev/null`
 Expected: all legs pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add interrupt_gate.py tests/test_interrupt_gate.py
@@ -295,7 +295,7 @@ git commit -m "feat(gate): decide whether an interruption reaches the operator"
   `carrier`, `text`, `created_at`, `expires_at`, `reason`. Decision row keys: `at`, `carrier`,
   `verdict`, `reason`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Add `class HoldTests(unittest.TestCase)` with `setUp` patching
 `config.load_config` to a temp dir (the `NightlyBootSeamTests` shape) and calling
@@ -366,12 +366,12 @@ Also add `import json` to the test header for that leg, and assert in `setUp` th
 through it, and one leg that silently hits the real `%LOCALAPPDATA%\AgentMemory` would poison
 the rest of the sweep.
 
-- [ ] **Step 2: Run to verify red**
+- [x] **Step 2: Run to verify red**
 
 Run: `python -m unittest tests.test_interrupt_gate.HoldTests -v </dev/null`
 Expected: `AttributeError: module 'interrupt_gate' has no attribute 'offer'`
 
-- [ ] **Step 3: Implement the store**
+- [x] **Step 3: Implement the store**
 
 Mirror the repo's atomic-write convention (`task_ledger.py:568-591`): `tempfile.mkstemp` in
 the target directory, write, `flush`+`os.fsync`, `os.replace`. A `threading.RLock` guards
@@ -413,12 +413,12 @@ decision to report and no text to store (Task 6 skips a thought instead of writi
 cap fired. Both bounds are measured against the file's current contents rather than a cached
 count, so a second process cannot push the queue past `MAX_HELD`.
 
-- [ ] **Step 4: Run the suite**
+- [x] **Step 4: Run the suite**
 
 Run: `python -m unittest tests.test_interrupt_gate -v </dev/null`
 Expected: green.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add interrupt_gate.py tests/test_interrupt_gate.py
@@ -437,7 +437,7 @@ git commit -m "feat(gate): hold refused interruptions in a bounded store"
   line came from an untrusted carrier, and how many items expired unread;
   `set_override(mode, *, seconds=None, now=None)`, `override_state(*, now=None)`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 class DrainTests(unittest.TestCase):
@@ -540,9 +540,9 @@ comparison are built under identical conditions. `_build_plan_prompt(user_reques
 correction=None, native=False)` is at `agent.py:2187`. Lessons and memory blocks must be
 suppressed identically on both sides or the diff measures jitter instead of the queue.
 
-- [ ] **Step 2: Run to verify red** — `python -m unittest tests.test_interrupt_gate.DrainTests -v </dev/null`
+- [x] **Step 2: Run to verify red** — `python -m unittest tests.test_interrupt_gate.DrainTests -v </dev/null`
 
-- [ ] **Step 3: Implement `drain`, `set_override`, `override_state`**
+- [x] **Step 3: Implement `drain`, `set_override`, `override_state`**
 
 Ordering rule, in one helper so the digest and the count can't disagree:
 
@@ -562,9 +562,9 @@ then renders; it never raises to a caller. `set_override` persists
 describes — but a failure to *store* a held item is not swallowed, because that is the case
 `offer` turns into `"deliver"`.
 
-- [ ] **Step 4: Run the suite** — expect green, and note the leg count for the roadmap.
+- [x] **Step 4: Run the suite** — expect green, and note the leg count for the roadmap.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add interrupt_gate.py tests/test_interrupt_gate.py
@@ -574,6 +574,8 @@ git commit -m "feat(gate): drain one bounded digest and keep it out of every pro
 ---
 
 ## Slice 2 — The operator's half of the sensor
+
+---
 
 ### Task 4: `quiet`, `available`, and `interrupt` on the presence row
 
@@ -589,7 +591,7 @@ git commit -m "feat(gate): drain one bounded digest and keep it out of every pro
   `quiet` / `available` (write), `interrupt` (read_only — reports held count and the last
   decisions, so "what did you not tell me" is answerable from the tool).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 The row's handler is reached through the registry spec, not a dispatcher function: the
 existing convention in `tests/test_presence.py:569-579` is
@@ -637,12 +639,12 @@ def test_the_group_turn_still_cannot_touch_any_of_it(self):
     self.assertNotIn("presence", self.agent.SAFE_GROUP_TOOLS)
 ```
 
-- [ ] **Step 2: Run to verify red** — `python -m unittest tests.test_presence -v </dev/null`
+- [x] **Step 2: Run to verify red** — `python -m unittest tests.test_presence -v </dev/null`
   Expect the action-map leg to fail with the old single-key dict, and the existing
   `test_the_dispatcher_refuses_an_action_this_row_does_not_have` to fail because `quiet` is no
   longer an unknown action.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 `tools/presence.py` — the row stays a thin dispatcher; the sentences it returns carry the
 expiry, because an override that silently sticks is the bug the operator cannot see later:
@@ -678,7 +680,7 @@ action names to the row's `input_schema` enum and `TOOL` description, refresh
 python gen_tool_briefs.py
 ```
 
-- [ ] **Step 4: Retarget the existing legs, then run every suite that counts**
+- [x] **Step 4: Retarget the existing legs, then run every suite that counts**
 
 Retarget `test_the_row_is_read_only_through_and_through` (`:540`) — the row is no longer
 read-only through and through; rename it to cover `state` alone and let the new
@@ -696,7 +698,7 @@ means any gate that consults the row-level class instead of the per-action map w
 and Task 8's consent check. Both must read `spec.action_effects[action]`, so add a leg asserting
 `presence` with `{"action": "state"}` still classifies as `read_only` through that map.
 
-- [ ] **Step 5: Measure the payload, do not estimate it**
+- [x] **Step 5: Measure the payload, do not estimate it**
 
 `tools_payload.py` writes to a date-derived path with no `--out`
 (`main()` at `tools_payload.py:189-197`), so on 2026-12-15 it overwrites the committed
@@ -718,7 +720,7 @@ convention (`tool-payload-2026-12-14-post-presence.json`) rather than the name w
 rather than eyeballed: `python -m unittest tests.test_tool_budget tests.test_user_model -v
 </dev/null`.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add tools/presence.py prompt_catalog.py tool_briefs.py tests docs/reports
@@ -740,7 +742,7 @@ git commit -m "feat(presence): let the operator silence interruptions from the t
 - Produces: `on_result` is called **only** for a `"deliver"` verdict; a held result is not
   passed to the GUI at all.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 The seam is one line today: `event_bus.py:275` calls `self._emit(f"{trigger['id']}: " +
 "\n".join(result))` from the bus worker thread, which is already off the GUI thread — the right
@@ -788,11 +790,11 @@ Check `_EventBus.__init__`'s real signature (`event_bus.py:20`) before writing t
 match the constructor the existing `tests/test_event_bus.py` already uses rather than inventing
 a second one.
 
-- [ ] **Step 2: Run to verify red** —
+- [x] **Step 2: Run to verify red** —
   `python -m unittest tests.test_interrupt_gate.BusSeamTests -v </dev/null`
   Expected: `AttributeError: '_EventBus' object has no attribute '_emit_result'`
 
-- [ ] **Step 3: Implement** by extracting `:275` into `_emit_result(self, trigger_id, lines)`
+- [x] **Step 3: Implement** by extracting `:275` into `_emit_result(self, trigger_id, lines)`
 on `_EventBus`: it joins the lines, asks `interrupt_gate.offer("event_result", body)`, and only
 calls `self._emit(f"{trigger_id}: {body}")` on a `"deliver"` verdict. Import `interrupt_gate`
 inside the method so the bus module gains no import-time dependency, and wrap the whole gate
@@ -801,12 +803,12 @@ unreadable is a worse failure than one interruption delivered late. Keep the for
 `read_only=True` turn at `:273` untouched: the gate sits after it, not instead of it. The error
 path at `:279` keeps calling `_emit` directly.
 
-- [ ] **Step 4: Run the bus suites** — `python -m unittest tests.test_event_bus -v </dev/null`,
+- [x] **Step 4: Run the bus suites** — `python -m unittest tests.test_event_bus -v </dev/null`,
 then `python -m unittest tests.test_gui_event_bus -v </dev/null` and
 `python -m unittest tests.test_event_turn -v </dev/null`, one process each. Retarget any leg
 that asserted the old one-line emit shape and disclose it.
 
-- [ ] **Step 5: Commit** — `git commit -m "feat(gate): hold event-bus results while the operator is away"`
+- [x] **Step 5: Commit** — `git commit -m "feat(gate): hold event-bus results while the operator is away"`
 
 ### Task 6: Thoughts and speech route through the gate; the digest lands on return
 
@@ -829,7 +831,7 @@ capture — a thought about the screen they were looking at five seconds ago is 
 Record this as a departure in the roadmap. Event results keep the plain hold-then-deliver
 behaviour: a file changing at 03:00 is still true at 09:00.
 
-- [ ] **Step 1: Write the harness** — copy the shape from
+- [x] **Step 1: Write the harness** — copy the shape from
 `tests/test_goals_gui_heartbeat.py`: `os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")`,
 class-level `QApplication.instance() or QApplication([])`, `import agent_gui_qt as g`, a real
 `g.AgentWindow(task_ledger_path=...)` under a patched `config.load_config` whose
@@ -866,7 +868,7 @@ object rather than its text. In `setUp`, point `config.load_config`'s `AGENT_MEM
 temp dir, build the window, call `_record_messages()`, and `gate.clear()`; in `tearDown`,
 `deleteLater()` the window and clear the gate again so no override leaks into the next class.
 
-- [ ] **Step 2: Write the failing legs**
+- [x] **Step 2: Write the failing legs**
 
 ```python
 def test_a_proactive_thought_is_not_generated_while_the_operator_is_away(self):
@@ -957,10 +959,10 @@ def test_a_broken_gate_cannot_take_a_turn_down_with_it(self):
         self.window._deliver_deferred()      # must not raise
 ```
 
-- [ ] **Step 3: Run to verify red** —
+- [x] **Step 3: Run to verify red** —
   `python -m unittest tests.test_interrupt_gate_gui -v </dev/null`
 
-- [ ] **Step 4: Implement.**
+- [x] **Step 4: Implement.**
 
 `interrupt_gate.note(carrier, verdict, reason)` appends one decision row under the same cap and
 lock as `_record`, storing no item. `speech_allowed(*, data=None, now=None)`: gate disabled →
@@ -981,11 +983,11 @@ Call it at the end of `_on_turn_completed` (`:6266`, after the reply renders) an
 `show_window` (`:8964`) so every restoration path drains, not only the tray double-click at
 `:8946`.
 
-- [ ] **Step 5: Run the new suite, then `test_goals_gui_heartbeat`, `test_instagram_gateway`
+- [x] **Step 5: Run the new suite, then `test_goals_gui_heartbeat`, `test_instagram_gateway`
 and `test_presence`** (all three touch the presence seam or this window) — one module per
 process, `</dev/null`.
 
-- [ ] **Step 6: Commit** — `git commit -m "feat(gate): route the four paths that reach a human through one decision"`
+- [x] **Step 6: Commit** — `git commit -m "feat(gate): route the four paths that reach a human through one decision"`
 
 ---
 
@@ -1005,7 +1007,7 @@ not in `add_goal`. Do not bump `SCHEMA_VERSION`: the version is checked against
 `SUPPORTED_SCHEMA_VERSIONS` (`:29`, `:483`), and a key that can simply be defaulted does not
 need a version bump that would make the store unreadable by the previous build.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Reuse the existing suite's fixture shape verbatim — `tests/test_standing_goals.py:34-45` builds
 `sg.StandingGoals(path=self.path)` inside a `tempfile.TemporaryDirectory` with `T0` and `at()`
@@ -1080,11 +1082,11 @@ Every leg writes its own file through `self.path`, so no leg depends on another'
 `add_goal` returns `dict(goal)` (`standing_goals.py:266`), which is why popping a key from it is
 a safe way to synthesise a pre-change record.
 
-- [ ] **Step 2: Verify red** —
+- [x] **Step 2: Verify red** —
 `python -m unittest tests.test_goal_write_consent -v </dev/null`
 Expected: `KeyError: 'allow_writes'` / `AttributeError: ... no attribute 'set_write_consent'`.
 
-- [ ] **Step 3: Implement** — add `"allow_writes"` to `GOAL_KEYS` (`:31`), set
+- [x] **Step 3: Implement** — add `"allow_writes"` to `GOAL_KEYS` (`:31`), set
 `"allow_writes": False` in the `add_goal` row literal (`:241-264`), relax the exact-key check to
 `GOAL_KEYS - set(goal) <= {"allow_writes"}` with a non-bool rejection, default the missing key
 to `False` **inside the returned row** so downstream shape checks still hold, and add
@@ -1096,11 +1098,11 @@ flag ungrantable from a tool call. Add a `write consent: yes/no` line to `tools/
 `_detail` (`:147-161`) in the same task, because a flag nobody can read is a flag nobody
 trusts.
 
-- [ ] **Step 4: Run `tests/test_standing_goals.py` too** — the shape pin at `:60` and every
+- [x] **Step 4: Run `tests/test_standing_goals.py` too** — the shape pin at `:60` and every
 row-literal leg in that suite move with `GOAL_KEYS`; retarget them in the same commit and say so
 in the roadmap.
 
-- [ ] **Step 5: Commit** — `git commit -m "feat(goals): carry a per-goal write-consent flag, off by default"`
+- [x] **Step 5: Commit** — `git commit -m "feat(goals): carry a per-goal write-consent flag, off by default"`
 
 ### Task 8: Enforce it in `authorize`, where a call cannot route around it
 
@@ -1109,7 +1111,7 @@ in the roadmap.
   `:10782-10807` (`_run_standing_goal`), `:1680` region (`_grant_requested_tool`)
 - Test: `tests/test_goal_write_consent.py`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `authorize` is a closure inside `_run_autonomous_goal` (`agent.py:10606`), so it cannot be
 called from a test. Factor the new rule into a module-level predicate and test that directly,
@@ -1194,11 +1196,11 @@ leg that enters `_run_autonomous_goal` is Step 5's, and that one stubs
 `agent._autonomous_native_reply` while making `agent._call_deepseek_native` raise, per the repo
 rule for anything crossing that boundary.
 
-- [ ] **Step 2: Verify red** —
+- [x] **Step 2: Verify red** —
 `python -m unittest tests.test_goal_write_consent -v </dev/null`
 Expected: `AttributeError: module 'agent' has no attribute '_read_only_pass_blocks'`
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
 
 `_read_only_pass_blocks(tool, args) -> bool` is one module-level function next to
 `_tool_allowed` (`agent.py:2138`), not logic duplicated in two places:
@@ -1257,13 +1259,13 @@ if read_only_pass and _read_only_pass_blocks(tool, args):
 The step-log wording matters: the whole point of the line is that a human reading the goal's
 history later can tell a refusal from a failure.
 
-- [ ] **Step 4: Run** `tests/test_goal_write_consent.py`, then
+- [x] **Step 4: Run** `tests/test_goal_write_consent.py`, then
 `tests/test_standing_goals.py`, `tests/test_standing_goals_wiring.py`,
 `tests/test_goals_cluster.py`, `tests/test_goals_gui_heartbeat.py`,
 `tests/test_autonomous_loop.py`, `tests/test_autonomous_integration.py` — one process each,
 `</dev/null`. Retarget any transport-stub leg the signature change touches, and disclose it.
 
-- [ ] **Step 5: Prove the hole is closed end to end, in the suite** — add one
+- [x] **Step 5: Prove the hole is closed end to end, in the suite** — add one
 `UnattendedPassTests` leg to `tests/test_goal_write_consent.py` that goes through
 `agent.run_goal_heartbeat()` with a temp store, `kali_bus.is_attached` false, a goal whose body
 demands a file write, `agent._autonomous_native_reply` stubbed to emit exactly one `files|move`
@@ -1274,7 +1276,7 @@ the batch's non-negotiable, so it is a test that runs in the sweep, not a scratc
 Cross-check the leg against `tests/test_standing_goals_wiring.py:122-178` for the stubbing shape
 this repo already uses rather than inventing a second one.
 
-- [ ] **Step 6: Commit** — `git commit -m "fix(goals): refuse unattended writes at the loop's authorize gate"`
+- [x] **Step 6: Commit** — `git commit -m "fix(goals): refuse unattended writes at the loop's authorize gate"`
 
 ### Task 9: The consent ask, and a GUI-only toggle
 
@@ -1282,7 +1284,7 @@ this repo already uses rather than inventing a second one.
 - Modify: `tools/goals.py:20-63` (add `consent`), `agent_gui_qt.py` (the goals panel)
 - Test: `tests/test_goal_write_consent.py`, `tests/test_goals_cluster.py`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Same call convention the goals suite already uses (`tests/test_goals_cluster.py:410`:
 `_spec().func({"action": ..., "input": ...})`), and the relay's real shape is
@@ -1352,10 +1354,10 @@ class ConsentAskTests(StoreCase):
         self.assertNotIn("goals", agent.SAFE_GROUP_TOOLS)
 ```
 
-- [ ] **Step 2: Verify red** — `python -m unittest tests.test_goal_write_consent -v </dev/null`
+- [x] **Step 2: Verify red** — `python -m unittest tests.test_goal_write_consent -v </dev/null`
   Expected: `ERROR: unknown goals action 'consent'` for the four action legs.
 
-- [ ] **Step 3: Implement** — add `consent` to `tools/goals.py` `EFFECTS` as **`write`**, not
+- [x] **Step 3: Implement** — add `consent` to `tools/goals.py` `EFFECTS` as **`write`**, not
 `system_control`, and say why in the row's docstring: the dialog is unconditional inside the
 handler, exactly like the Typefully publish ask at `agent.py:8832`, so the label buys no extra
 safety while costing the row dearly — `effect_class` is the worst act in the cluster
@@ -1377,7 +1379,7 @@ to the goals panel wired straight to the store behind a confirm dialog; its leg 
 Task 4 Step 5 into `docs/reports/tool-payload-2026-12-15-post-goals-consent.json` — the second
 row widening has to be measured too, not folded into the first number.
 
-- [ ] **Step 4: Commit** — `git commit -m "feat(goals): ask a human before a goal may modify files"`
+- [x] **Step 4: Commit** — `git commit -m "feat(goals): ask a human before a goal may modify files"`
 
 ---
 
@@ -1420,7 +1422,7 @@ closing, not adding.
   `ENTRY_NAME`. Every function takes `folder` so a test can point it at a temp dir; the default
   is the real Startup folder and no leg uses the default except the one that patches it away.
 
-- [ ] **Step 1: Write the failing tests** — every leg passes a temp folder; none may touch the
+- [x] **Step 1: Write the failing tests** — every leg passes a temp folder; none may touch the
 real Startup directory, and one leg asserts that the real one is never written without an
 explicit call.
 
@@ -1483,10 +1485,10 @@ class StartupEntryTests(unittest.TestCase):
         self.assertIn("missing", note)
 ```
 
-- [ ] **Step 2: Verify red** — `python -m unittest tests.test_startup -v </dev/null`
+- [x] **Step 2: Verify red** — `python -m unittest tests.test_startup -v </dev/null`
   Expected: `ModuleNotFoundError: No module named 'startup'`.
 
-- [ ] **Step 3: Implement** — `startup.py`, standard library only:
+- [x] **Step 3: Implement** — `startup.py`, standard library only:
 
 ```python
 ENTRY_NAME = "Kestrel.bat"
@@ -1512,7 +1514,7 @@ stale entries when there are any. `state(folder=None)` is `"off" | "ours" | "oth
 registry write, no COM, no elevation, no `schtasks`. Nothing in this module runs at import, and
 nothing calls `enable()` without the operator's checkbox — the default stays `False`.
 
-- [ ] **Step 4: Commit** — `git commit -m "feat(startup): install a logon entry that names the Qt GUI"`
+- [x] **Step 4: Commit** — `git commit -m "feat(startup): install a logon entry that names the Qt GUI"`
 
 ### Task 11: Say what the clock is doing, on screen
 
@@ -1529,7 +1531,7 @@ nothing calls `enable()` without the operator's checkbox — the default stays `
 - Produces: `standing_goals.clock_line(store, *, running, now=None) -> str`,
   `AgentWindow._clock_status_lines() -> list[str]`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```python
 class ClockLineTests(StoreCase):
@@ -1582,10 +1584,10 @@ def test_the_setting_is_only_ever_written_from_the_checkbox(self):
     enable.assert_not_called()
 ```
 
-- [ ] **Step 2: Verify red** — `python -m unittest tests.test_standing_goals -v </dev/null`, then
+- [x] **Step 2: Verify red** — `python -m unittest tests.test_standing_goals -v </dev/null`, then
 the GUI module in its own process.
 
-- [ ] **Step 3: Implement** — `clock_line` is a pure formatter with no I/O, built from
+- [x] **Step 3: Implement** — `clock_line` is a pure formatter with no I/O, built from
 `store.list_goals()`: it reports the soonest `next_check_at` among `armed` goals, the stopped
 state, the blocked state, the quit gap, and nothing alarming when there are no goals. Render it
 where the boot line already prints (`agent_gui_qt.py:5404`), refresh it after each heartbeat fire
@@ -1595,7 +1597,7 @@ checkbox wired to `startup.enable()` / `startup.disable()`; on a `(False, note)`
 the note instead of pretending success, and it reports `startup.stale_entries()` there too. The
 GUI never writes the Startup folder at boot — only from that checkbox.
 
-- [ ] **Step 4: Commit** — `git commit -m "feat(goals): show the next check and whether the clock is alive"`
+- [x] **Step 4: Commit** — `git commit -m "feat(goals): show the next check and whether the clock is alive"`
 
 ---
 
@@ -1603,7 +1605,7 @@ GUI never writes the Startup folder at boot — only from that checkbox.
 
 ### Task 12: Evidence, sweep, review, push
 
-- [ ] **Step 1: Mutation sweep.** Write `scratch/gate_mutation_probe.py`,
+- [x] **Step 1: Mutation sweep.** Write `scratch/gate_mutation_probe.py`,
 `scratch/consent_mutation_probe.py` and `scratch/clock_mutation_probe.py` following
 `scratch/presence_mutation_probe.py` exactly — each mutant is a `(file, old, new, suites)`
 tuple, anchors normalised to the file's own newline (the tree is CRLF, HEAD blobs are LF), the
@@ -1632,13 +1634,13 @@ and a leg is missing, not that the guard is unnecessary.
 | 17 | `clock_line` reporting "clock running" while `running=False` | `tests.test_standing_goals` |
 | 18 | `startup.stale_entries` returning `[]` always | `tests.test_startup` |
 
-- [ ] **Step 2: Whole-tree sweep.** Every module, one process at a time, `</dev/null`, cap
+- [x] **Step 2: Whole-tree sweep.** Every module, one process at a time, `</dev/null`, cap
 900 s, against the recorded baseline population; count reds by unittest headers; re-run each
 red solo before attributing; log known contention flakes (`test_execute_python`,
 `test_autonomous_task_integration`) rather than chasing them; state the denominator and the
 tree it counted.
 
-- [ ] **Step 3: Roadmap and spec.** Phase 13 **Landed** gets the gate, the measured payload
+- [x] **Step 3: Roadmap and spec.** Phase 13 **Landed** gets the gate, the measured payload
 delta quoted from the report files, the carrier table, the fail-open ruling, and what remains
 unbuilt (`where`, device presence). Phase 15's known-limits list gets the consent gate replacing
 the two admissions it now closes, **and the clock finding in its true form**: the logon entry
@@ -1652,7 +1654,259 @@ generated while the operator is away rather than generated and queued (§1 carri
 `docs/superpowers/specs/2026-12-15-interruption-gate-design.md` so the two documents do not
 drift apart, and commit the spec change with the roadmap change.
 
-- [ ] **Step 4: L3 security review** (settings first), present findings, remediate before the
+- [x] **Step 4: L3 security review** (settings first), present findings, remediate before the
 handoff. Focus it on the new trust boundary: untrusted event text now lands on disk.
 
-- [ ] **Step 5: Push**, then stop. Report per the user's three-part plain-language format.
+- [x] **Step 5: Push**, then stop. Report per the user's three-part plain-language format.
+
+---
+
+## Departures and retargets (recorded while executing, for Task 12)
+
+1. **Both queue bounds were retuned.** The planned `MAX_HELD = 12` / `MAX_PER_CARRIER = 4`
+   pair made the total unreachable: with two gated carriers the store can never hold more
+   than eight items, so a `queue full` verdict was dead code the tests could not reach.
+   Shipped `MAX_HELD = 10` / `MAX_PER_CARRIER = 6`, which keeps the file bound, keeps one
+   trigger type from crowding out thoughts, and lets each cap be pinned by a leg.
+2. **`decide` keeps its policy when the config cannot be read.** The leg was first written
+   to expect `deliver`, which quietly reads an unreadable `config.json` as the operator
+   pulling the kill switch. It now asserts `hold`: only an explicit
+   `INTERRUPT_GATE_ENABLED: false` disarms the gate, and the anti-mute guarantee is the
+   drain plus deliver-on-unwritable-store, not a decision made from missing data.
+3. **Prompt isolation runs the real presence line.** The plan's harness blanks
+   `presence.context_line`, which is the one surface held text could ride in on
+   (`agent.py:2225`); a leg that asserts about a stub proves nothing. The class restores the
+   genuine builder with `presence.snapshot` stubbed, so the desktop tick stays untouched and
+   the mutant "the queue leaks into the prompt" goes RED.
+4. **`store_path()`, the threshold re-exports, and caseless carrier names landed in Task 1**
+   rather than Task 2, because the legs that pin them were written in Task 1's test block.
+   `override_state` also reads wall-clock `time.time()`, not `monotonic`: the value is
+   persisted so a restart can honour it, and a monotonic number is meaningless in a file.
+5. **The bus seam is one method on the real class.** The plan's harness wrote
+   `event_bus._EventBus(settings=[], ...)`. The class is `EventBus`, and it takes a settings
+   mapping with a `TRIGGERS` key; the legs pass `{"TRIGGERS": []}` so no watcher is built.
+6. **The error-path leg drives the worker thread.** It first called `bus._emit` directly,
+   which asserted a shape rather than a route: routing the exception branch through
+   `_emit_result` left it green. The leg now queues a job whose runner raises and runs
+   `_work` on a thread it stops itself, so "an error is never held" is a claim about the
+   branch that produces it.
+7. **`_speak_reply` has no `carrier` argument.** The plan gave it one, but this GUI has
+   exactly one caller and it is always an answer the operator asked for, so the argument
+   would have been read by nothing. Audibility is `speech_allowed()`'s question alone.
+8. **A broken gate is logged, not swallowed.** Both fail-open fallbacks in
+   `_spontaneous_work` print why, because a thought path that quietly always delivers is
+   indistinguishable from a gate that is switched off.
+9. **Two bus suites switched the gate off, and the thoughts suite pinned the sensor.**
+   `tests/test_event_bus.py` and `tests/test_gui_event_bus.py` now patch
+   `INTERRUPT_GATE_ENABLED: false` into their config, and `tests/test_spontaneous_ui.py`
+   patches `presence.snapshot` to an active reading. All three reached the desktop through
+   the new seams, which would make them pass or fail depending on whether anybody was
+   sitting at this keyboard at that hour. The gate's own suites cover the behaviour they
+   opt out of.
+10. **The drain is called from two places, not one.** `_on_turn_completed` and
+    `show_window`, per the plan; `show_window` has a single caller today (the tray), and the
+    comment there says so rather than claiming coverage the file does not have.
+
+### Task 7
+
+11. **`SCHEMA_VERSION` was bumped to 2, against this plan's explicit instruction.** The plan
+    said "do not bump" and reasoned correctly that a defaultable key needs no stamp; the
+    operator then asked for the stamp in so that a file written by this build names the shape
+    it holds. Backward readability is kept the way the plan wanted it:
+    `SUPPORTED_SCHEMA_VERSIONS = frozenset({1, 2})`, and a leg pins that a reader accepting
+    only version 2 makes the operator's existing file unreadable.
+12. **The relaxed shape check rejects extra keys in its own clause.** The plan's shorthand
+    `GOAL_KEYS - set(goal) <= {"allow_writes"}` replaces the whole exact-key test, and that
+    expression is only about *missing* keys — an extra `granted_by` would have sailed through.
+    Shipped as two clauses: `set(goal) - GOAL_KEYS` for foreign keys, and
+    `GOAL_KEYS - set(goal) - {"allow_writes"}` for the one permitted absence. A mutant that
+    deletes the first clause goes RED.
+13. **A writer-side leg beyond the plan's nine.** The plan pins that a *stored* `"yes"` is
+    rejected; it never pins that the *writer* refuses to accept one. Mutation evidence caught
+    that gap: replacing `goal["allow_writes"] = allow` with `= bool(allow)` left all nine legs
+    green, which means the human path could have been handed a coercion and nobody would have
+    noticed. `test_a_grant_argument_that_is_not_a_boolean_is_refused` closes it.
+
+### Task 8
+
+14. **Three actions named in the plan's legs do not exist in the live registry.**
+    `files|list` is not an act of the `files` cluster (`find` is), `system|launch` is not an act
+    of `system` (`open_app` is), and the `screen` row's `effect_class` is `system_control`, not
+    `read_only`, so it is not the read-shaped example the plan assumed (`screen|info` is). The
+    legs were rewritten against a registry probe, not against the plan's guess.
+15. **The alias leg the plan wrote cannot run.** Its comprehension referenced `domain` and
+    `action`, which its own loop never binds (`k, v`), so it raises `NameError` before it can
+    assert anything. Shipped as an explicit loop with `subTest` over every write alias, plus the
+    mirror leg that every read alias runs, so an implementation that blocks aliases wholesale
+    cannot pass for the reason the write leg was written.
+16. **`_call_effect` asks `call_action` instead of re-deriving the pair.** The plan hand-rolled
+    alias lookup inside the classifier. `call_action` is already the repo's one resolver for the
+    three spellings (sibling `action`, nested in `input`, retired alias); a second answer to the
+    same question is where a write hides between the two.
+17. **The refusal sentence replaces the loop's own denial text rather than adding to it.**
+    `autonomous_loop` writes `Permission denied for {tool}; no retry.` into `LoopResult.message`
+    and there is no seam to extend it, so the pass overwrites the message when, and only when,
+    the consent gate is what ended it. `Verification`'s judge is stubbed in these legs and both
+    provider transports raise, so no leg can reach a billable call.
+18. **`_grant_requested_tool` is untouched.** The plan listed it as a wiring point, but the gate
+    sits at `authorize`, which every call passes through including one whose tool was just
+    granted, so a pass cannot reach a sender by way of `request_tool` regardless of that helper.
+19. **Pass-level legs call `_run_standing_goal` directly.** `run_goal_heartbeat` returns only
+    `run_due`'s event lines — empty for an ordinary charge — and never returns the step log, so
+    asserting the refusal there would assert nothing. The legs use the exact call `run_due`
+    makes (`objective_text` + `on_step`), and a separate leg pins that the sentence reaches the
+    stored goal note an operator reads back.
+
+### Task 9
+
+20. **There is no goals panel in this GUI.** The settings dialog has six tabs -- API Keys, Chat,
+    Voice, Appearance, Telegram, Advanced -- and none of them lists commitments, so the plan's
+    "add the labelled checkbox to the goals panel" had no host. Shipped as a seventh **Goals**
+    tab that renders one consent checkbox per goal, plus `AgentWindow._set_goal_write_consent`
+    as the single writer the tab calls.
+21. **The checkbox is deliberately not a `checkbox()` settings entry.** That helper registers a
+    config key and only takes effect when the dialog is saved. Write consent lives in the goal
+    store, and a permission that waits for Save is indistinguishable from one the operator
+    declined -- so it writes the moment it is answered, and a decline puts the box back.
+22. **The plan's `show` leg cannot run as written.** `{"action": "show"}` with no argument
+    reaches `_find`, which raises "name the goal", so the leg passes the goal's name. Same for
+    the `add` leg's phrase: it asserted `assertNotIn("consent granted", ...)`, a string no
+    version of this row ever emitted; it now pins the sentence the grant actually returns.
+23. **The ask legs patch `ensure_heartbeat_job` as well as `default_store`.** The plan's
+    `test_the_add_action_still_grants_nothing` calls the `add` act, and `add` registers the
+    heartbeat cron row through `scheduler.add_cron_job` -- a unit test writing the operator's
+    real schedule. `tests/test_goals_cluster.py` patches the scheduler everywhere for exactly
+    this reason; the new class does too.
+24. **Two legs beyond the plan's six, and one of them is load-bearing.** Consent must be
+    refused inside a read-only pass (the act that lifts the ban cannot be self-service), and a
+    grant must land on the goal that was *named* rather than the first row the store returns.
+    The second is what makes the "the name selects nothing" mutant red; without that leg the
+    mutant survives, which is how it was found.
+25. **The GUI legs live in `tests/test_goal_write_consent.py`, not the heartbeat suite.** All
+    write-consent evidence -- store, loop, ask, checkbox -- sits in one file behind one probe
+    target. The cost is real and measured: the module went from 13 s to 19 s because five legs
+    build a genuine offscreen `AgentWindow`.
+26. **The measured widening is 11 characters, not the ~110 the row's description grew by.**
+    `docs/reports/tool-payload-2026-12-15-post-goals-consent.json`: `goals` 802 -> 813 chars in
+    the native array, default scenario 19,174 -> 19,185 (4,794 -> 4,797 est tokens), autonomous
+    loop 20,135 -> 20,146, tool count unchanged at 29 / 32. The advertised description is
+    capped, so the new sentence displaced the tail rather than lengthening the row. The routed
+    catalog row itself grew 350 -> 413 chars and gained three keywords (`consent`, `permission`,
+    `grant`), none of which any other row claims.
+27. **Two mutation rows were widened rather than dropped.** Both GUI anchors matched other
+    confirm dialogs in the same file, so the probe reported SKIP, which is no evidence at all.
+    Each row now includes the consent dialog's own lines and both go RED, so the consent probe
+    stands at 33 mutants with 33 caught (its count at the time of this note was 29; the batch
+    total is in Task 12).
+
+
+### Task 10
+
+28. **`enable()` refuses a missing Startup folder instead of creating it.** The plan's leg hands
+    `enable()` a path two levels deep under a temp dir and then asserts the path was *not*
+    created, which only holds if the function never calls `makedirs`. Creating directories in
+    the operator's profile to satisfy a checkbox is the kind of quiet side effect this batch
+    exists to remove, so the refusal is the shipped behaviour -- and the note has to say
+    "not found", because a write error further down the same path would name it too and read
+    like a permissions problem. Proven by a mutant, not by intent: replacing the guard with a
+    pass left the suite green until that phrase was pinned.
+29. **The plan's `%~dp0` leg tested the wrong half of the file.** `assertNotIn("%~dp0",
+    text.split("start", 1)[1])` splits on the first occurrence of "start", and the entry's own
+    absolute paths can contain that word; the assertion now covers the whole file, since every
+    token in it must be absolute.
+30. **`Kestrel.bat` in the repo root is not the thing installed.** `Kestrel.bat` is a
+    double-click launcher that depends on `%~dp0` to find the repo, which is exactly what
+    breaks in a Startup folder whose working directory is the Startup folder. So `render()`
+    builds its own text with `__file__`-relative absolute paths and shares nothing with the
+    checked-in file.
+31. **A foreign file under our own name is refused, not overwritten.** The plan only guarded
+    against deleting other entries. Installing an entry means the app wrote that exact path,
+    so `state()` distinguishes `ours` (marker line present) from `other`, and both `enable` and
+    `disable` decline on `other`. A `disable()` that unconditionally unlinks would have removed
+    the operator's hand-written `Kestrel.bat`.
+32. **The stale scanner skips what it cannot resolve.** A bare `pythonw.exe` is found through
+    `PATH` and a `%LOCALAPPDATA%` token cannot be expanded here, so guessing at either reports
+    a healthy launcher as dead; `.lnk` files are skipped by extension because reading their
+    binary metadata as text finds a target path that no longer parses. Two legs pin this, and
+    one `%~dp0`-relative leg pins the opposite direction -- a launcher beside the Startup
+    folder *is* resolvable and a dead one there must still be reported.
+33. **Suite stands at 19 legs, 15 mutants with 15 caught** (`scratch/clock_probe.txt`), plus the
+    live read-only report against the real folder: `state() == "off"` and
+    `stale_entries() == ["Agent.bat"]`, listing unchanged afterwards.
+
+### Task 11
+
+34. **The plan's blocked-goal leg cannot spend a budget that way.** `charge_check` bounds
+    `steps` at `MAX_BUDGET_STEPS * 4` (120) and raises above it, so the plan's
+    `steps=10_000` leg fails before it tests anything. It now spends `MAX_BUDGET_STEPS` and
+    asserts the goal really reached `blocked` first, so the leg cannot pass on a goal that was
+    never blocked.
+35. **No public write leaves an armed goal without a stamp, so the unplaced-time leg had to be
+    built by hand.** `resume_goal(goal_id, now=None)` takes no `rearm` argument -- `rearm` lives
+    on the private `_retarget` -- so the plan-shaped call raised `TypeError`. The reachable
+    state is a v1 row carrying `next_check_at: null` on an armed goal, which `_validate`
+    accepts and `due_goals` treats as due; the leg writes that row and requires the line to
+    agree with the scheduler instead of reporting an idle clock.
+36. **A "soonest" leg needs two charged goals.** A fresh goal is due immediately, and a due
+    goal wins the line before any stamp is compared, so the plan's single-goal version passes
+    whether the formatter reads the earliest stamp, the latest, or the first row. Both goals
+    are now charged, the far one added first, which is what makes `max(stamps)` go red.
+37. **The readout is rendered in three places and refreshed in a fourth.** The plan named the
+    boot line, the tray and the settings dialog; the tray turned out to need `_repaint_clock_menu`
+    on `aboutToShow`, because a disabled line computed once at boot is the same lie in a new
+    place. Boot and each heartbeat fire print one joined `[goals] clock:` line -- printed, not
+    chat, so an idle feature cannot fill the transcript every thirty minutes.
+38. **The config key is written only after the folder actually changed.** On a
+    `(False, note)` return `_apply_clock_startup_setting` shows the note, writes no key, and
+    the box puts itself back. A tick that survives a refused install claims a reboot that will
+    not happen -- the exact condition `Agent.bat` sat in for months.
+39. **The plan's first GUI leg tested the formatter, not the boot line.**
+    `assertIn("clock running", self.window._clock_status_lines()[0])` stays green if boot never
+    prints anything; the leg now pins the printed line and its `[goals] clock:` prefix, and a
+    sibling leg requires the line even when nothing is armed, because that is the case the
+    heartbeat report hides.
+40. **The heartbeat fixture became a shared base.** `GoalHeartbeatSeamTests` holds a window seam
+    that the clock legs need too; inheriting from it would re-run its fifteen legs, so the
+    fixture moved to `GoalSeam` and both classes derive from it. Existing leg count and names are
+    unchanged (15 before, 15 after; the module now runs 31).
+41. **Two mutants survived until legs existed for them, and both were real holes.** The
+    sub-hour `_due_phrase` branch was untested -- every planned leg used a 60-minute interval,
+    which takes the hours path -- and the logon box had no leg asserting it starts *unticked*
+    when the folder says `off`. Both legs now exist and both rows go red. Slice 5 stands at
+    **35 mutants with 35 caught** (`scratch/clock_probe.txt`), against `startup` 19,
+    `standing_goals` 92 and `goals_gui_heartbeat` 31 legs.
+
+### Task 12
+
+42. **The whole-tree sweep found a shipped crash that no batch suite could see.** Task 8 bound
+    `consent_refused = []` inside the arm of `_run_autonomous_goal` that builds the loop, and
+    Task 8's refusal note reads it *after* the branch, so a turn whose router failed closed raised
+    `UnboundLocalError` on its way to reporting a refusal. `git log -S` names `c95ae63`; the leg
+    that catches it is from `927f470`, and the consent suite's 48 legs never enter that arm. The
+    fix binds the list before the branch. `tests.test_autonomous_task_integration` is the red
+    record (it errored before the fix, `Ran 38 … OK` after), and a 33rd row in
+    `scratch/consent_mutation_probe.py` deletes the binding so the crash cannot return
+    unnoticed — that row goes RED on the integration module.
+43. **A sweep row is a question, not a verdict.** Both anomalies were re-run solo:
+    `test_verification_adapter` passed its 37 legs in 485.7 s against the sweep's 900 s cap, so
+    its timeout row is loop contention and the module stays on the recorded-slow list rather than
+    becoming a defect, and `test_autonomous_task_integration` reproduced solo, which is what
+    promoted it from "known flake" to item 42. The Phase 10 sweep had both names in its anomaly
+    list, and reading that history as permission to skip the solo re-run is how a real crash gets
+    filed under contention.
+44. **The mutation runner was hardened before its output was trusted.** A chained probe cut by
+    its own time limit leaves the mutant in the source and writes nothing, because the driver
+    captured child output and saved it only after the child returned. The runner now streams each
+    probe to its own log, checks `git status` for the ten files a probe can touch before and after
+    every probe, aborts loudly on residue, and takes an index or name argument so a resume reruns
+    one probe instead of the chain. One earlier reading was already poisoned this way: a baseline
+    that came back `FAILED (failures=3)` belonged to a killed neighbour's mutant, not to the suite.
+45. **The deep review came back with no findings, and the trust boundary it was aimed at is the
+    one the batch opened.** Untrusted text now leaves the model's context and lands on disk in
+    `AgentMemory/interruptions.json`, so the review was pointed there rather than at the diff's
+    size. What holds it down is measured by rows, not by intent: an unbounded line, a line whose
+    newlines survive, a bound that is one character too wide, bus text treated as trusted, and a
+    digest that shows everything held each go RED on their own legs. The store path is built from
+    `config.memory_path()` and never from carrier text, and nothing in the queue is interpolated
+    into the system prompt — pinned by the two isolation legs rather than by the absence of a
+    finding.

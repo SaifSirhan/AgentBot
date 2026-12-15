@@ -686,5 +686,106 @@ class GuardImmunityTests(StoreCase):
         self.assertEqual(self.one()["status"], "blocked")
 
 
+class ClockLineTests(StoreCase):
+    """The one line that answers "is the clock actually going to run?".
+
+    A formatter, not a scheduler: it reads the same stamps `due_goals` compares against, so
+    the sentence on screen cannot promise a check the cron row will not make.
+    """
+
+    def test_the_line_names_the_next_check_and_says_the_clock_is_running(self):
+        self.store.add_goal("tidy", now=T0, interval_minutes=60)
+        line = sg.clock_line(self.store, running=True, now=at(hours=1))
+        self.assertIn("next check", line)
+        self.assertIn("clock running", line)
+
+    def test_a_stopped_clock_says_nothing_will_be_checked(self):
+        self.store.add_goal("tidy", now=T0, interval_minutes=60)
+        line = sg.clock_line(self.store, running=False, now=at(hours=1))
+        self.assertIn("clock stopped", line)
+        self.assertIn("nothing will be checked", line)
+
+    def test_no_goals_is_not_reported_as_a_broken_clock(self):
+        line = sg.clock_line(self.store, running=True, now=T0)
+        self.assertIn("no standing goals", line)
+        self.assertNotIn("stopped", line)
+
+    def test_a_blocked_goal_names_the_reason_instead_of_a_time_that_never_comes(self):
+        goal = self.store.add_goal("tidy", now=T0, interval_minutes=60)
+        self.store.charge_check(goal["id"], steps=sg.MAX_BUDGET_STEPS, now=at(hours=1))
+        self.assertEqual(self.one()["status"], "blocked")
+        line = sg.clock_line(self.store, running=True, now=at(hours=2))
+        self.assertIn("blocked", line)
+        self.assertNotIn("next check", line,
+                         "a blocked goal has no next check to name")
+
+    def test_the_quitted_app_gap_is_in_the_text_the_operator_reads(self):
+        # Closing the window to the tray keeps the clock; quitting the app stops it, because
+        # the scheduler thread is daemon-bound to this process. That is the honest answer to
+        # roadmap item 3, so it belongs on screen rather than only in a doc.
+        line = sg.clock_line(self.store, running=True, now=T0)
+        self.assertIn("while Kestrel is running", line)
+
+    def test_a_future_check_is_counted_out_rather_than_claimed_as_due(self):
+        goal = self.store.add_goal("tidy", now=T0)
+        self.store.charge_check(goal["id"], now=T0)
+        line = sg.clock_line(self.store, running=True, now=T0)
+        self.assertIn("in 1h", line)
+        self.assertNotIn("due now", line)
+        short = self.store.add_goal("quick", now=T0, interval_minutes=40)
+        self.store.charge_check(short["id"], now=T0)
+        self.assertIn("in 40m", sg.clock_line(self.store, running=True, now=T0),
+                      "the sub-hour branch is the one an operator actually waits on")
+
+    def test_the_soonest_goal_sets_the_line_when_several_are_armed(self):
+        # Added far-first so a line that reads the store in order, or takes the latest stamp,
+        # says something the operator would call wrong.
+        far = self.store.add_goal("far", now=T0, interval_minutes=600)
+        near = self.store.add_goal("near", now=T0, interval_minutes=60)
+        self.store.charge_check(far["id"], now=T0)
+        self.store.charge_check(near["id"], now=T0)
+        self.assertIn("in 1h", sg.clock_line(self.store, running=True, now=T0))
+        self.assertIn("in 1h", sg.clock_line(self.store, running=False, now=T0),
+                      "a stopped clock still has a schedule worth naming")
+
+    def test_a_clock_of_only_paused_goals_promises_no_time(self):
+        goal = self.store.add_goal("tidy", now=T0, interval_minutes=60)
+        self.store.pause_goal(goal["id"], now=T0)
+        line = sg.clock_line(self.store, running=True, now=T0)
+        self.assertNotIn("next check", line)
+        self.assertIn("paused", line)
+
+    def test_a_goal_due_before_now_is_reported_as_due(self):
+        self.store.add_goal("tidy", now=T0, interval_minutes=60)
+        line = sg.clock_line(self.store, running=True, now=at(days=1))
+        self.assertIn("due now", line)
+
+    def test_reading_the_line_runs_no_check_and_costs_nothing(self):
+        goal = self.store.add_goal("tidy", now=T0, interval_minutes=60)
+        before = self.path.read_text(encoding="utf-8")
+        sg.clock_line(self.store, running=True, now=at(days=1))
+        self.assertEqual(self.path.read_text(encoding="utf-8"), before)
+        self.assertEqual(self.store.get_goal(goal["id"])["spent"]["checks"], 0)
+
+    def test_an_armed_goal_with_no_stamp_reads_as_due_not_as_missing(self):
+        # No public write leaves an armed goal unstamped, but a v1 row can, and the store
+        # loads it -- so the line has to match what `due_goals` does with it (runs it on the
+        # next beat) instead of reporting a clock with nothing to do.
+        goal = self.store.add_goal("tidy", now=T0, interval_minutes=60)
+        payload = json.loads(self.path.read_text(encoding="utf-8"))
+        payload["goals"][0]["next_check_at"] = None
+        self.path.write_text(json.dumps(payload), encoding="utf-8")
+        store = sg.StandingGoals(path=self.path)
+        self.assertIsNone(store.list_goals()[0]["next_check_at"])
+        self.assertIn("due now", sg.clock_line(store, running=True, now=T0))
+
+    def test_an_unreadable_store_says_so_instead_of_taking_the_boot_with_it(self):
+        class Broken:
+            def list_goals(self):
+                raise sg.StandingGoalsError("the file is not json")
+
+        self.assertIn("unavailable", sg.clock_line(Broken(), running=True, now=T0))
+
+
 if __name__ == "__main__":
     unittest.main()

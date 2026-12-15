@@ -5341,7 +5341,9 @@ class AgentWindow(QMainWindow):
 
         One cron row serves every goal, and each goal's own interval lives in the
         store. An unused feature must not edit the user's schedule, so boot reads the
-        store first and stays silent when nothing is armed.
+        store first and leaves the cron row alone when nothing is armed. The clock
+        readout is not conditional on that: an operator with no armed goal is exactly
+        the person who needs to be told the clock is idle rather than broken.
         """
         try:
             import standing_goals
@@ -5349,11 +5351,14 @@ class AgentWindow(QMainWindow):
             print(f"[goals] module unavailable: {exc}")
             return
         try:
-            if not standing_goals.default_store().armed_goals():
-                return
-            print(f"[goals] heartbeat: {standing_goals.ensure_heartbeat_job()}")
+            if standing_goals.default_store().armed_goals():
+                print(f"[goals] heartbeat: {standing_goals.ensure_heartbeat_job()}")
         except Exception as exc:
             print(f"[goals] boot check failed: {exc}")
+        try:
+            print("[goals] clock: " + " · ".join(self._clock_status_lines()))
+        except Exception as exc:
+            print(f"[goals] clock readout failed: {exc}")
 
     @staticmethod
     def _is_goal_heartbeat_sentinel(request_text) -> bool:
@@ -5398,11 +5403,218 @@ class AgentWindow(QMainWindow):
                 print("[goals] deferred: a turn holds the lock")
             else:
                 print(f"[goals] pass done, {len(lines)} event(s)")
+            print("[goals] clock: " + " · ".join(self._clock_status_lines()))
 
         threading.Thread(target=beat, daemon=True, name="goal-heartbeat").start()
 
     def _show_goal_event(self, text):
         self.chat.add_message(SystemMessage(f"[goals] {text}"))
+
+    def _set_goal_write_consent(self, goal_id, allow):
+        """Apply the consent checkbox: ask first, write second, report third.
+
+        Returns whether the store changed, so the caller can put the box back after a
+        decline. Nothing here is a config key: `via="human"` is accepted by exactly two
+        callers -- this one, and `goals[consent]` after a dialog -- which is what keeps both
+        ways in crossing a keyboard.
+
+        The dialog names the goal rather than the capability. "Allow writes?" with four
+        commitments on the list is not consent to any one of them, and the default button is
+        No so that pressing Enter by reflex costs the operator nothing.
+        """
+        import standing_goals
+        try:
+            store = standing_goals.default_store()
+            goal = store.get_goal(goal_id)
+        except Exception as exc:
+            self.chat.add_message(SystemMessage(f"[goals] consent failed: {exc}"))
+            return False
+        name = goal["name"]
+        if allow:
+            ask = (f'Let the standing goal "{name}" modify files?\n\n'
+                   "Its heartbeat passes will be able to move, overwrite and delete things "
+                   "on this machine while nobody is watching the pass run. Revoke it here "
+                   "when you are done.")
+        else:
+            ask = (f'Take write permission away from "{name}"?\n\n'
+                   "Its next pass refuses every call that modifies anything and reports that "
+                   "it did.")
+        reply = QMessageBox.question(
+            self,
+            "Standing goal write consent",
+            ask,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return False
+        try:
+            store.set_write_consent(goal_id, allow, via="human")
+        except Exception as exc:
+            self.chat.add_message(SystemMessage(f"[goals] consent failed: {exc}"))
+            return False
+        self.chat.add_message(SystemMessage(
+            f"[goals] '{name}' "
+            + ("may modify files." if allow else "may no longer modify files.")))
+        return True
+
+    def _clock_status_lines(self):
+        """What the goal clock will do next, and whether it survives a reboot.
+
+        Three sentences, in this order: the schedule, the logon entry, then one line per
+        Startup file that names something that no longer exists. Nothing here writes: the
+        only path into the Startup folder is `_apply_clock_startup_setting`, which the Goals
+        checkbox calls.
+        """
+        import standing_goals
+        import startup
+        lines = [standing_goals.clock_line(standing_goals.default_store(), running=True)]
+        state = startup.state()
+        if state == "ours":
+            lines.append("starts at logon: yes")
+        elif state == "other":
+            lines.append(f"starts at logon: unknown -- {startup.ENTRY_NAME} there was not "
+                         "written by Kestrel")
+        else:
+            lines.append("starts at logon: no -- quitting Kestrel stops the clock")
+        for dead in startup.stale_entries():
+            lines.append(f"{dead.name} is in the Startup folder and will not start: it names "
+                         "a file that is gone. Kestrel left it alone.")
+        return lines
+
+    def _apply_clock_startup_setting(self, on):
+        """Install or remove the logon entry. Reached only from the Goals checkbox.
+
+        Returns whether the folder now matches what the operator asked for, so the box can be
+        put back when it cannot. A refusal is reported in full: "not installed" over an entry
+        that is still there is how a dead `Agent.bat` stayed invisible for months.
+        """
+        import startup
+        if on:
+            ok, note = startup.enable()
+        else:
+            ok, note = startup.disable()
+        if not ok:
+            self.chat.add_message(SystemMessage(f"[goals] {note}"))
+            return False, note
+        try:
+            write_config_keys({"GOAL_CLOCK_START_AT_LOGON": bool(on)})
+        except Exception as exc:
+            self.chat.add_message(SystemMessage(
+                f"[goals] {note} -- but the setting could not be saved: {exc}"))
+            return False, note
+        self.chat.add_message(SystemMessage(f"[goals] {note}"))
+        return True, note
+
+    def _build_clock_section(self, lay):
+        """The logon switch and the dead-entry report, at the head of the Goals tab."""
+        import startup
+        head = QLabel("Goal clock")
+        head.setStyleSheet(f'color: {COLOR_TEXT_HI}; font-family: "{FONT_UI}"; '
+                           f"font-size: 11px; font-weight: 600; background: transparent;")
+        lay.addWidget(head)
+        box = QCheckBox("Start Kestrel at logon so the clock survives a reboot")
+        box.setObjectName("clock-start-at-logon")
+        box.setChecked(startup.state() == "ours")
+
+        def on_toggle(on, box=box):
+            ok, _ = self._apply_clock_startup_setting(on)
+            if not ok:
+                box.blockSignals(True)
+                box.setChecked(not on)
+                box.blockSignals(False)
+
+        box.toggled.connect(on_toggle)
+        lay.addWidget(box)
+        for line in self._clock_status_lines()[1:]:
+            label = QLabel(line)
+            label.setWordWrap(True)
+            label.setStyleSheet(f'color: {COLOR_TEXT_LOW}; font-family: "{FONT_UI}"; '
+                                f"font-size: 10px; background: transparent;")
+            lay.addWidget(label)
+
+    def _add_clock_menu_lines(self, menu, before=None):
+        """Read-only tray lines: an answer one click away, without opening the window.
+
+        Disabled on purpose. A menu item that looks clickable and does nothing reads as a
+        bug, and this is a status, not a command. `before` keeps the block above Quit rather
+        than growing downward each time the menu is repainted.
+        """
+        for line in self._clock_status_lines():
+            action = QAction(line, menu)
+            action.setObjectName("tray-clock")
+            action.setEnabled(False)
+            if before is None:
+                menu.addAction(action)
+            else:
+                menu.insertAction(before, action)
+
+    def _repaint_clock_menu(self):
+        """Rewrite the tray's status lines as the menu opens, so they are never a stale copy."""
+        menu = self._tray_menu
+        if menu is None:
+            return
+        for action in [a for a in menu.actions() if a.objectName() == "tray-clock"]:
+            menu.removeAction(action)
+        try:
+            self._add_clock_menu_lines(menu, before=self._tray_quit_action)
+        except Exception as exc:
+            print(f"[goals] clock readout failed: {exc}")
+
+    def _build_goal_consent_tab(self, lay):
+        """The logon switch, then one consent checkbox per standing goal.
+
+        Neither is a `checkbox()` entry: those are config keys, and they only take effect when
+        the dialog is saved. A permission that waits for Save is indistinguishable from one the
+        operator declined, and a logon entry that waits for Save has installed nothing while the
+        box looks ticked -- so both apply the moment they are answered, and the row is re-read
+        from the store each time the dialog opens, so what is ticked is what is on disk.
+        """
+        self._build_clock_section(lay)
+        import standing_goals
+        try:
+            goals = standing_goals.default_store().list_goals()
+        except Exception as exc:
+            bad = QLabel(f"could not read the goal store: {exc}")
+            bad.setWordWrap(True)
+            lay.addWidget(bad)
+            return
+        note = QLabel(
+            "Write consent lets a heartbeat modify files while no turn is open. Every goal "
+            "starts off, and a goal with no consent can still read, analyse and take notes.")
+        note.setWordWrap(True)
+        note.setStyleSheet(
+            f'color: {COLOR_TEXT_LOW}; font-family: "{FONT_UI}"; '
+            f"font-size: 10px; background: transparent;"
+        )
+        lay.addWidget(note)
+        if not goals:
+            empty = QLabel("no standing goals yet.")
+            lay.addWidget(empty)
+            return
+        for goal in goals:
+            row = QWidget()
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(0, 0, 0, 0)
+            lab = QLabel(goal["name"])
+            lab.setFixedWidth(210)
+            lab.setToolTip(f"[{goal['status']}] stop condition: "
+                           f"{goal['stop_condition'] or '(none)'}")
+            box = QCheckBox()
+            box.setObjectName(f"goal-consent:{goal['id']}")
+            box.setChecked(bool(goal["allow_writes"]))
+
+            def on_toggle(on, box=box, goal_id=goal["id"]):
+                if not self._set_goal_write_consent(goal_id, on):
+                    box.blockSignals(True)
+                    box.setChecked(not on)
+                    box.blockSignals(False)
+
+            box.toggled.connect(on_toggle)
+            rl.addWidget(lab)
+            rl.addWidget(box)
+            rl.addStretch(1)
+            lay.addWidget(row)
 
     def _refresh_media(self):
         # Skip polling (and its thread) while the panel is hidden or minimized.
@@ -6277,6 +6489,29 @@ class AgentWindow(QMainWindow):
         self._end_turn()
         if not cancelled:
             self._schedule_continuous_listen()
+        self._deliver_deferred()
+
+    def _deliver_deferred(self):
+        """Say the quiet hours back in one line, if there was anything to say.
+
+        The gate holds what it refuses; this is the only place it hands any of it back.
+        One message rather than one per item: five thoughts from an empty afternoon
+        arrive as a summary of the afternoon, not as five interruptions in a row.
+        """
+        try:
+            import interrupt_gate
+            text, untrusted, _expired = interrupt_gate.drain()
+        except Exception as exc:  # noqa: BLE001 - a lost digest beats a lost turn
+            print(f"[gate] digest skipped: {exc}")
+            return
+        if not text:
+            return
+        if untrusted:
+            # Held bus text kept its provenance across the wait, so it still enters the
+            # view marked as data and not as something Kestrel believes.
+            self.chat.add_message(UntrustedTextMessage(text, source="DEFERRED"))
+        else:
+            self.chat.add_message(SystemMessage(text))
 
     def _on_turn_failed(self, error_text):
         cancelled = self._stop_requested
@@ -6311,6 +6546,16 @@ class AgentWindow(QMainWindow):
             self._set_voice_state("idle")
             return
         if not self._tts_ready:
+            self._set_voice_state("idle")
+            return
+        # After the config and readiness guards on purpose: a voice that is switched off
+        # has no reason to open a JSON file or ask the desktop whether anyone is home.
+        try:
+            import interrupt_gate
+            allowed = interrupt_gate.speech_allowed()
+        except Exception:  # noqa: BLE001 - a broken gate speaks rather than goes quiet
+            allowed = True
+        if not allowed:
             self._set_voice_state("idle")
             return
         try:
@@ -7098,6 +7343,11 @@ class AgentWindow(QMainWindow):
         section(lay, "Other")
         dropdown(lay, "Check for updates", "CHECK_UPDATES", ["true", "false"])
         dropdown(lay, "Log level", "LOG_LEVEL", ["info", "debug", "off"])
+        lay.addStretch(1)
+
+        # --- Goals ---
+        page, lay = make_tab("Goals")
+        self._build_goal_consent_tab(lay)
         lay.addStretch(1)
 
         # --- Bottom buttons ---
@@ -8328,6 +8578,19 @@ class AgentWindow(QMainWindow):
         """Capture the screen, ask the vision model, emit one observation."""
         path = None
         try:
+            import interrupt_gate
+            try:
+                verdict, reason = interrupt_gate.decide("thought")
+            except Exception as exc:  # noqa: BLE001 - a broken gate must not mute
+                verdict, reason = "deliver", "gate unreadable (fail open)"
+                print(f"[thoughts] gate unreadable: {type(exc).__name__}: {exc}")
+            if verdict != "deliver":
+                # Nobody is here to read it. Skipping the capture rather than queueing
+                # the result is the point: a thought about a screen from two hours ago
+                # is not worth the screenshot, the call, or the slot in the queue.
+                interrupt_gate.note("thought", "hold", reason)
+                print(f"[thoughts] skipped: {reason}")
+                return
             result = self._os_control.screenshot_background()
             if not result.startswith("Screenshot saved:"):
                 print(
@@ -8338,7 +8601,14 @@ class AgentWindow(QMainWindow):
                 "Screenshot saved:", 1)[1].strip()
             text = get_agent().spontaneous_thought(path)
             if text:
-                self._spontaneous_message.emit(text)
+                # Somebody may have left during the capture. Held here means the digest
+                # says it later; emitted here means it lands while the room is empty.
+                try:
+                    deliver = interrupt_gate.offer("thought", text)[0] == "deliver"
+                except Exception:  # noqa: BLE001 - same reason as the check above
+                    deliver = True
+                if deliver:
+                    self._spontaneous_message.emit(text)
         except Exception as exc:
             print(f"[thoughts] failed: {exc}")
         finally:
@@ -8926,6 +9196,11 @@ class AgentWindow(QMainWindow):
             menu.addAction(show_action)
             menu.addSeparator()
             menu.addAction(quit_action)
+            # The clock answer belongs here too: quitting the app stops the standing-goal
+            # clock, and an operator who only ever minimises needs one place to learn that.
+            self._tray_quit_action = quit_action
+            self._add_clock_menu_lines(menu, before=quit_action)
+            menu.aboutToShow.connect(self._repaint_clock_menu)
 
             icon.setContextMenu(menu)
             icon.activated.connect(self._on_tray_activated)
@@ -8968,6 +9243,9 @@ class AgentWindow(QMainWindow):
         self.show()
         self.raise_()
         self.activateWindow()
+        # The tray is the only caller today. The drain belongs here rather than on that
+        # one mouse gesture because "the window is visible again" is the event.
+        self._deliver_deferred()
 
     def _live_agent_workers(self):
         workers = list(self._retired_workers)
