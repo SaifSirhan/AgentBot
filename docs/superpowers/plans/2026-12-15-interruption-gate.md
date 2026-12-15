@@ -1007,7 +1007,7 @@ not in `add_goal`. Do not bump `SCHEMA_VERSION`: the version is checked against
 `SUPPORTED_SCHEMA_VERSIONS` (`:29`, `:483`), and a key that can simply be defaulted does not
 need a version bump that would make the store unreadable by the previous build.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Reuse the existing suite's fixture shape verbatim — `tests/test_standing_goals.py:34-45` builds
 `sg.StandingGoals(path=self.path)` inside a `tempfile.TemporaryDirectory` with `T0` and `at()`
@@ -1082,11 +1082,11 @@ Every leg writes its own file through `self.path`, so no leg depends on another'
 `add_goal` returns `dict(goal)` (`standing_goals.py:266`), which is why popping a key from it is
 a safe way to synthesise a pre-change record.
 
-- [ ] **Step 2: Verify red** —
+- [x] **Step 2: Verify red** —
 `python -m unittest tests.test_goal_write_consent -v </dev/null`
 Expected: `KeyError: 'allow_writes'` / `AttributeError: ... no attribute 'set_write_consent'`.
 
-- [ ] **Step 3: Implement** — add `"allow_writes"` to `GOAL_KEYS` (`:31`), set
+- [x] **Step 3: Implement** — add `"allow_writes"` to `GOAL_KEYS` (`:31`), set
 `"allow_writes": False` in the `add_goal` row literal (`:241-264`), relax the exact-key check to
 `GOAL_KEYS - set(goal) <= {"allow_writes"}` with a non-bool rejection, default the missing key
 to `False` **inside the returned row** so downstream shape checks still hold, and add
@@ -1098,11 +1098,11 @@ flag ungrantable from a tool call. Add a `write consent: yes/no` line to `tools/
 `_detail` (`:147-161`) in the same task, because a flag nobody can read is a flag nobody
 trusts.
 
-- [ ] **Step 4: Run `tests/test_standing_goals.py` too** — the shape pin at `:60` and every
+- [x] **Step 4: Run `tests/test_standing_goals.py` too** — the shape pin at `:60` and every
 row-literal leg in that suite move with `GOAL_KEYS`; retarget them in the same commit and say so
 in the roadmap.
 
-- [ ] **Step 5: Commit** — `git commit -m "feat(goals): carry a per-goal write-consent flag, off by default"`
+- [x] **Step 5: Commit** — `git commit -m "feat(goals): carry a per-goal write-consent flag, off by default"`
 
 ### Task 8: Enforce it in `authorize`, where a call cannot route around it
 
@@ -1111,7 +1111,7 @@ in the roadmap.
   `:10782-10807` (`_run_standing_goal`), `:1680` region (`_grant_requested_tool`)
 - Test: `tests/test_goal_write_consent.py`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 `authorize` is a closure inside `_run_autonomous_goal` (`agent.py:10606`), so it cannot be
 called from a test. Factor the new rule into a module-level predicate and test that directly,
@@ -1196,11 +1196,11 @@ leg that enters `_run_autonomous_goal` is Step 5's, and that one stubs
 `agent._autonomous_native_reply` while making `agent._call_deepseek_native` raise, per the repo
 rule for anything crossing that boundary.
 
-- [ ] **Step 2: Verify red** —
+- [x] **Step 2: Verify red** —
 `python -m unittest tests.test_goal_write_consent -v </dev/null`
 Expected: `AttributeError: module 'agent' has no attribute '_read_only_pass_blocks'`
 
-- [ ] **Step 3: Implement.**
+- [x] **Step 3: Implement.**
 
 `_read_only_pass_blocks(tool, args) -> bool` is one module-level function next to
 `_tool_allowed` (`agent.py:2138`), not logic duplicated in two places:
@@ -1259,13 +1259,13 @@ if read_only_pass and _read_only_pass_blocks(tool, args):
 The step-log wording matters: the whole point of the line is that a human reading the goal's
 history later can tell a refusal from a failure.
 
-- [ ] **Step 4: Run** `tests/test_goal_write_consent.py`, then
+- [x] **Step 4: Run** `tests/test_goal_write_consent.py`, then
 `tests/test_standing_goals.py`, `tests/test_standing_goals_wiring.py`,
 `tests/test_goals_cluster.py`, `tests/test_goals_gui_heartbeat.py`,
 `tests/test_autonomous_loop.py`, `tests/test_autonomous_integration.py` — one process each,
 `</dev/null`. Retarget any transport-stub leg the signature change touches, and disclose it.
 
-- [ ] **Step 5: Prove the hole is closed end to end, in the suite** — add one
+- [x] **Step 5: Prove the hole is closed end to end, in the suite** — add one
 `UnattendedPassTests` leg to `tests/test_goal_write_consent.py` that goes through
 `agent.run_goal_heartbeat()` with a temp store, `kali_bus.is_attached` false, a goal whose body
 demands a file write, `agent._autonomous_native_reply` stubbed to emit exactly one `files|move`
@@ -1276,7 +1276,7 @@ the batch's non-negotiable, so it is a test that runs in the sweep, not a scratc
 Cross-check the leg against `tests/test_standing_goals_wiring.py:122-178` for the stubbing shape
 this repo already uses rather than inventing a second one.
 
-- [ ] **Step 6: Commit** — `git commit -m "fix(goals): refuse unattended writes at the loop's authorize gate"`
+- [x] **Step 6: Commit** — `git commit -m "fix(goals): refuse unattended writes at the loop's authorize gate"`
 
 ### Task 9: The consent ask, and a GUI-only toggle
 
@@ -1706,4 +1706,54 @@ handoff. Focus it on the new trust boundary: untrusted event text now lands on d
 10. **The drain is called from two places, not one.** `_on_turn_completed` and
     `show_window`, per the plan; `show_window` has a single caller today (the tray), and the
     comment there says so rather than claiming coverage the file does not have.
+
+### Task 7
+
+11. **`SCHEMA_VERSION` was bumped to 2, against this plan's explicit instruction.** The plan
+    said "do not bump" and reasoned correctly that a defaultable key needs no stamp; the
+    operator then asked for the stamp in so that a file written by this build names the shape
+    it holds. Backward readability is kept the way the plan wanted it:
+    `SUPPORTED_SCHEMA_VERSIONS = frozenset({1, 2})`, and a leg pins that a reader accepting
+    only version 2 makes the operator's existing file unreadable.
+12. **The relaxed shape check rejects extra keys in its own clause.** The plan's shorthand
+    `GOAL_KEYS - set(goal) <= {"allow_writes"}` replaces the whole exact-key test, and that
+    expression is only about *missing* keys — an extra `granted_by` would have sailed through.
+    Shipped as two clauses: `set(goal) - GOAL_KEYS` for foreign keys, and
+    `GOAL_KEYS - set(goal) - {"allow_writes"}` for the one permitted absence. A mutant that
+    deletes the first clause goes RED.
+13. **A writer-side leg beyond the plan's nine.** The plan pins that a *stored* `"yes"` is
+    rejected; it never pins that the *writer* refuses to accept one. Mutation evidence caught
+    that gap: replacing `goal["allow_writes"] = allow` with `= bool(allow)` left all nine legs
+    green, which means the human path could have been handed a coercion and nobody would have
+    noticed. `test_a_grant_argument_that_is_not_a_boolean_is_refused` closes it.
+
+### Task 8
+
+14. **Three actions named in the plan's legs do not exist in the live registry.**
+    `files|list` is not an act of the `files` cluster (`find` is), `system|launch` is not an act
+    of `system` (`open_app` is), and the `screen` row's `effect_class` is `system_control`, not
+    `read_only`, so it is not the read-shaped example the plan assumed (`screen|info` is). The
+    legs were rewritten against a registry probe, not against the plan's guess.
+15. **The alias leg the plan wrote cannot run.** Its comprehension referenced `domain` and
+    `action`, which its own loop never binds (`k, v`), so it raises `NameError` before it can
+    assert anything. Shipped as an explicit loop with `subTest` over every write alias, plus the
+    mirror leg that every read alias runs, so an implementation that blocks aliases wholesale
+    cannot pass for the reason the write leg was written.
+16. **`_call_effect` asks `call_action` instead of re-deriving the pair.** The plan hand-rolled
+    alias lookup inside the classifier. `call_action` is already the repo's one resolver for the
+    three spellings (sibling `action`, nested in `input`, retired alias); a second answer to the
+    same question is where a write hides between the two.
+17. **The refusal sentence replaces the loop's own denial text rather than adding to it.**
+    `autonomous_loop` writes `Permission denied for {tool}; no retry.` into `LoopResult.message`
+    and there is no seam to extend it, so the pass overwrites the message when, and only when,
+    the consent gate is what ended it. `Verification`'s judge is stubbed in these legs and both
+    provider transports raise, so no leg can reach a billable call.
+18. **`_grant_requested_tool` is untouched.** The plan listed it as a wiring point, but the gate
+    sits at `authorize`, which every call passes through including one whose tool was just
+    granted, so a pass cannot reach a sender by way of `request_tool` regardless of that helper.
+19. **Pass-level legs call `_run_standing_goal` directly.** `run_goal_heartbeat` returns only
+    `run_due`'s event lines — empty for an ordinary charge — and never returns the step log, so
+    asserting the refusal there would assert nothing. The legs use the exact call `run_due`
+    makes (`objective_text` + `on_step`), and a separate leg pins that the sentence reaches the
+    stored goal note an operator reads back.
 
