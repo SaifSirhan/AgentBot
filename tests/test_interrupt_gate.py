@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 import tempfile
 import time
 import unittest
@@ -480,6 +481,79 @@ class ReadoutTests(_StoreCase):
         text = gate.status_text(now=self.now + 100)
         self.assertEqual(text.count("\n- ["), gate.MAX_DIGEST_ITEMS)
         self.assertIn("more", text)
+
+
+class BusSeamTests(_StoreCase):
+    """A trigger's answer asks the gate on the bus worker, before the GUI sees it.
+
+    These legs patch `presence.snapshot` because the bus calls `offer` without a
+    reading of its own -- that is the real path, and an unpatched one would read the
+    operator's actual idle tick.
+    """
+
+    def _bus(self, on_result):
+        import event_bus
+        # No trigger rows and no `start()`: `_emit_result` is called directly, so no
+        # watcher, queue or provider is involved in a leg about a routing decision.
+        return event_bus.EventBus({"TRIGGERS": []}, on_result=on_result, run_turn=None)
+
+    def test_a_trigger_result_while_away_reaches_the_listener_as_nothing(self):
+        seen = []
+        bus = self._bus(seen.append)
+        with mock.patch.object(presence, "snapshot",
+                               lambda: _snapshot("away", seconds=6_000)):
+            bus._emit_result("trig-1", ["the file you watch changed"])
+        self.assertEqual(seen, [], "held text must not be handed to the GUI")
+        held = gate.held()
+        self.assertEqual(len(held), 1)
+        self.assertEqual(held[0]["carrier"], "event_result")
+        self.assertIn("trig-1", held[0]["text"], "the digest must say which trigger")
+
+    def test_the_same_result_while_active_is_delivered_unchanged(self):
+        seen = []
+        bus = self._bus(seen.append)
+        with mock.patch.object(presence, "snapshot",
+                               lambda: _snapshot("active", seconds=1)):
+            bus._emit_result("trig-1", ["line one", "line two"])
+        self.assertEqual(seen, ["trig-1: line one\nline two"])
+        self.assertEqual(gate.held(), [])
+
+    def test_a_failing_trigger_is_never_held(self):
+        # An error is the one event-bus line that gets worse with delay: a watcher that
+        # keeps failing while the operator is out would fill the queue with the same
+        # message and push the real results out of it. The leg runs the worker itself
+        # because what is under test is which emit the exception branch reaches.
+        seen = []
+        import event_bus
+
+        def boom(*args, **kwargs):
+            raise ValueError("file is still changing")
+
+        bus = event_bus.EventBus({"TRIGGERS": []}, on_result=seen.append, run_turn=boom)
+        trigger = {"id": "trig-1", "type": "battery_watch", "prompt": "watch the charge"}
+        bus._jobs.put((trigger, {"percent": 42}))
+        worker = threading.Thread(target=bus._work, name="gate-leg-worker", daemon=True)
+        deadline = time.time() + 3
+        with mock.patch.object(presence, "snapshot",
+                               lambda: _snapshot("away", seconds=6_000)):
+            worker.start()
+            while time.time() < deadline and not seen:
+                time.sleep(0.05)
+            bus.stop_event.set()
+            worker.join(timeout=2)
+        self.assertEqual(seen, ["trig-1: ERROR: ValueError: file is still changing"],
+                         "a failure must reach the operator the moment it happens")
+        self.assertEqual(gate.held(), [], "an error must not spend a queue slot")
+        self.assertFalse(worker.is_alive(), "the leg must not leak a worker thread")
+
+    def test_a_gate_that_cannot_be_reached_still_reports_the_trigger(self):
+        seen = []
+        bus = self._bus(seen.append)
+        with mock.patch.object(presence, "snapshot", side_effect=OSError("no desktop")), \
+                mock.patch.object(gate, "offer", side_effect=OSError("store gone")):
+            bus._emit_result("trig-1", ["still important"])
+        self.assertEqual(seen, ["trig-1: still important"],
+                         "a bus that goes quiet is worse than one interruption late")
 
 
 class ModuleShapeTests(unittest.TestCase):

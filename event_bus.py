@@ -272,13 +272,34 @@ class EventBus:
                     runner = agent.run_agent_turn
                 result = runner(prompt, [], read_only=True, group_mode=False, stop_event=self.stop_event)
                 if not self.stop_event.is_set():
-                    self._emit(f"{trigger['id']}: " + "\n".join(result))
+                    self._emit_result(trigger["id"], result)
             except InterruptedError:
                 pass
             except Exception as exc:
                 self._emit(f"{trigger['id']}: ERROR: {type(exc).__name__}: {exc}")
             finally:
                 self._jobs.task_done()
+
+    def _emit_result(self, trigger_id, lines):
+        """Ask the interruption gate before a trigger's answer reaches the screen.
+
+        This runs on the bus worker thread, which is the only right place for it: a
+        store read and a presence tick do not belong in a Qt slot, and a result that
+        is handed to the GUI and then withheld would be shown anyway. Errors never
+        come through here -- they keep calling `_emit` directly, because a watcher
+        that fails repeatedly while nobody is home would fill the queue with the same
+        message and push the real results out of it.
+        """
+        body = "\n".join(lines)
+        verdict = "deliver"
+        try:
+            import interrupt_gate
+            verdict, _reason = interrupt_gate.offer("event_result",
+                                                   f"{trigger_id}: {body}")
+        except Exception:  # noqa: BLE001 -- a bus that goes quiet is worse than a late ping
+            verdict = "deliver"
+        if verdict == "deliver":
+            self._emit(f"{trigger_id}: {body}")
 
     def _start_sources(self):
         directories = {t["path"] for t in self.triggers if t["type"] == "file_watch"}

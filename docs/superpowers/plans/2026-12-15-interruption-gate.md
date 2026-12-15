@@ -598,6 +598,14 @@ git commit -m "feat(gate): drain one bounded digest and keep it out of every pro
    rather than Task 2, because the legs that pin them were written in Task 1's test block.
    `override_state` also reads wall-clock `time.time()`, not `monotonic`: the value is
    persisted so a restart can honour it, and a monotonic number is meaningless in a file.
+5. **The bus seam is one method on the real class.** The plan's harness wrote
+   `event_bus._EventBus(settings=[], ...)`. The class is `EventBus`, and it takes a settings
+   mapping with a `TRIGGERS` key; the legs pass `{"TRIGGERS": []}` so no watcher is built.
+6. **The error-path leg drives the worker thread.** It first called `bus._emit` directly,
+   which asserted a shape rather than a route: routing the exception branch through
+   `_emit_result` left it green. The leg now queues a job whose runner raises and runs
+   `_work` on a thread it stops itself, so "an error is never held" is a claim about the
+   branch that produces it.
 
 ### Task 4: `quiet`, `available`, and `interrupt` on the presence row
 
@@ -764,7 +772,7 @@ git commit -m "feat(presence): let the operator silence interruptions from the t
 - Produces: `on_result` is called **only** for a `"deliver"` verdict; a held result is not
   passed to the GUI at all.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 The seam is one line today: `event_bus.py:275` calls `self._emit(f"{trigger['id']}: " +
 "\n".join(result))` from the bus worker thread, which is already off the GUI thread — the right
@@ -812,11 +820,11 @@ Check `_EventBus.__init__`'s real signature (`event_bus.py:20`) before writing t
 match the constructor the existing `tests/test_event_bus.py` already uses rather than inventing
 a second one.
 
-- [ ] **Step 2: Run to verify red** —
+- [x] **Step 2: Run to verify red** —
   `python -m unittest tests.test_interrupt_gate.BusSeamTests -v </dev/null`
   Expected: `AttributeError: '_EventBus' object has no attribute '_emit_result'`
 
-- [ ] **Step 3: Implement** by extracting `:275` into `_emit_result(self, trigger_id, lines)`
+- [x] **Step 3: Implement** by extracting `:275` into `_emit_result(self, trigger_id, lines)`
 on `_EventBus`: it joins the lines, asks `interrupt_gate.offer("event_result", body)`, and only
 calls `self._emit(f"{trigger_id}: {body}")` on a `"deliver"` verdict. Import `interrupt_gate`
 inside the method so the bus module gains no import-time dependency, and wrap the whole gate
@@ -825,12 +833,12 @@ unreadable is a worse failure than one interruption delivered late. Keep the for
 `read_only=True` turn at `:273` untouched: the gate sits after it, not instead of it. The error
 path at `:279` keeps calling `_emit` directly.
 
-- [ ] **Step 4: Run the bus suites** — `python -m unittest tests.test_event_bus -v </dev/null`,
+- [x] **Step 4: Run the bus suites** — `python -m unittest tests.test_event_bus -v </dev/null`,
 then `python -m unittest tests.test_gui_event_bus -v </dev/null` and
 `python -m unittest tests.test_event_turn -v </dev/null`, one process each. Retarget any leg
 that asserted the old one-line emit shape and disclose it.
 
-- [ ] **Step 5: Commit** — `git commit -m "feat(gate): hold event-bus results while the operator is away"`
+- [x] **Step 5: Commit** — `git commit -m "feat(gate): hold event-bus results while the operator is away"`
 
 ### Task 6: Thoughts and speech route through the gate; the digest lands on return
 
