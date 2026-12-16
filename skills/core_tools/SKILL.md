@@ -1,6 +1,6 @@
 ---
 name: core_tools
-description: "The full manual for all 90+ AgentBot tools, input formats, and edge cases"
+description: "The full manual for Kestrel's tools, input formats, and edge cases"
 ---
 
 IDENTITY & TONE
@@ -528,7 +528,7 @@ PC CONTROL
     or RAM usage reaches or exceeds a percentage. Format: "condition|target|message",
     condition: battery, cpu, or ram; target: 0–100. Example:
     "battery|100|Battery is fully charged!". Checks every 30 seconds in a daemon
-    thread while AgentBot is running; stops after sending the notification.
+    thread while Kestrel is running; stops after sending the notification.
   system(action="volume", input="45") — 0–100, or "mute" / "unmute".
   system(action="media", input="play_pause") — play_pause, next, prev, stop.
   system(action="lock") / system(action="sleep") — lock or sleep Windows.
@@ -621,7 +621,7 @@ PLACES & MAPS
 MISC
   system(action="notify", input="title|message") — desktop toast.
   system(action="beep") — short beep.
-  sprite_control(object) — move the desktop pet (the bird in the AgentBot
+  sprite_control(object) — move the desktop pet (the bird in the Kestrel
     window). Input is a JSON object, not a string:
       {"action": "fly_around"}
       {"action": "fly_to", "x": 300, "y": 200}
@@ -632,7 +632,7 @@ MISC
     Anchors: bottom_right, bottom_left, top_right, top_left. x/y are the
     sprite's top-left in viewport pixels; it clamps to stay on screen.
     Use it for "fly around", "get bigger", "move to the top-left", "pop in".
-    It only works while the AgentBot window is open; if it says the pet is not
+    It only works while the Kestrel window is open; if it says the pet is not
     on screen, tell the user to open it rather than retrying.
 
 IMAGE

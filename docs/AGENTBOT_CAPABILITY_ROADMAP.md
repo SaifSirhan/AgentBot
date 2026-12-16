@@ -1,4 +1,4 @@
-# AgentBot / Kestrel — Capability & Tool-Scaling Roadmap
+# Kestrel — Capability & Tool-Scaling Roadmap
 
 **Status:** **Phases 0-6 are complete and on `main`.** Ruled 2026-12-13: the roadmap **pauses here**, and **Phases 7-9 remain unauthorized** — no sub-agents, no self-extension, no ambient recall, and none of them scheduled without explicit review (§9.2-§9.4).
 **Written:** 2026-12-01. **Baseline commit:** `8267599` (`feat(tasks): add focus and activate chat tools`).
@@ -41,11 +41,11 @@ Rules that override any instruction in a phase:
 >
 > **§7.3 was a confirmed live defect; it is closed.** As of `8267599` the lines below decided whether a human approved an irreversible action by looking for the word `confirm` **inside the model's own input string**, and the preview text literally told the model to re-call with that token itself. `01e7705` replaced that convention with a prompt from the interface (`kali_bus.py:108 request_action_approval`), and Phase 1 step 4 kept the gate when `files` collapsed (`agent.py:5902` routes the `move` action to the wrapper, not the raw executor). See §7.3 for the current lines and what is deliberately unchanged.
 >
-> **§2.1 is a hard constraint.** The Mark-L project that inspired much of this plan is **CC BY-NC 4.0 (non-commercial)**; AgentBot is **PolyForm Noncommercial 1.0.0 (non-commercial)** since 2026-12-16. Lift the designs, write original code, copy nothing.
+> **§2.1 is a hard constraint.** The Mark-L project that inspired much of this plan is **CC BY-NC 4.0 (non-commercial)**; Kestrel is **PolyForm Noncommercial 1.0.0 (non-commercial)** since 2026-12-16. Lift the designs, write original code, copy nothing.
 
 ---
 
-## 1. Verified baseline — what AgentBot is today
+## 1. Verified baseline — what Kestrel is today
 
 Windows desktop assistant; PySide6 UI; one LLM client; ~121 tools; autonomous ReAct loop; verification gate; hybrid RAG; sandboxed Python; full voice stack; a confined Kali ("Kestrel") security tier.
 
@@ -87,12 +87,12 @@ per-module sweep figures, which is what the tree actually produces. The publishe
 
 ### 2.1 The Mark-L license wall
 
-`C:\Users\USER\Mark-L\LICENSE` lines 1-6: **Creative Commons Attribution-NonCommercial 4.0 — "Commercial use is not permitted."** AgentBot is **PolyForm Noncommercial 1.0.0** (`LICENSE`, README §License; MIT until 2026-12-16).
+`C:\Users\USER\Mark-L\LICENSE` lines 1-6: **Creative Commons Attribution-NonCommercial 4.0 — "Commercial use is not permitted."** Kestrel is **PolyForm Noncommercial 1.0.0** (`LICENSE`, README §License; MIT until 2026-12-16).
 
 Consequences:
 - No vendoring, no pasted functions, no derived modules, no porting of a file into this repo. Both projects are non-commercial now, but under **different term sets**: CC BY-NC 4.0 demands attribution and defines its own terms, which PolyForm Noncommercial 1.0.0 does not match, so copying still entangles the license chain. Copy nothing.
-- **Ideas, architectures, parameter names for concepts, and published measurements are not the protected expression.** Read `providers/schema.py` and `core/undo.py` for the reasoning, then write an original module against AgentBot's own `tool_registry.py` contracts.
-- Do not add Mark-L as a git submodule, dependency, or fixture. Do not copy its `readme.md` prose into AgentBot docs.
+- **Ideas, architectures, parameter names for concepts, and published measurements are not the protected expression.** Read `providers/schema.py` and `core/undo.py` for the reasoning, then write an original module against Kestrel's own `tool_registry.py` contracts.
+- Do not add Mark-L as a git submodule, dependency, or fixture. Do not copy its `readme.md` prose into Kestrel docs.
 - Attribution: keep a design-credits note (see §12) naming the project and its CC BY-NC licence — that satisfies the spirit of BY and warns future contributors.
 
 **Report-level instruction:** any diff that shows verbatim or near-verbatim Mark-L source must be rejected at review.
@@ -110,7 +110,7 @@ That revert was correct **for regex routing**. Two things have changed since:
 
 ### 2.3 Also true, and it argues for typing
 
-~89 tools advertise a single free-text `input` string. Mark-L removed its one free-text tool for exactly this reason (`readme.md`, "The things that were measured and were not what they looked like"): a tool that asks a model to write Python and runs it, with rules stated only in the prompt, broke the project's own architecture "because every other one declares typed parameters and lets the model fill them in". AgentBot's equivalent risk is `run_command` and the un-migrated `execute_python` neighbours — the sandbox closes the execution hole (§1), but the *selection* hole (free text, no enum, no validation) remains open.
+~89 tools advertise a single free-text `input` string. Mark-L removed its one free-text tool for exactly this reason (`readme.md`, "The things that were measured and were not what they looked like"): a tool that asks a model to write Python and runs it, with rules stated only in the prompt, broke the project's own architecture "because every other one declares typed parameters and lets the model fill them in". Kestrel's equivalent risk is `run_command` and the un-migrated `execute_python` neighbours — the sandbox closes the execution hole (§1), but the *selection* hole (free text, no enum, no validation) remains open.
 
 ---
 
@@ -146,7 +146,7 @@ Record **selection accuracy %**, **wrong-tool rate**, and **median steps to comp
 
 ### 3.3 Deliverable C — alias layer (mechanical, enables everything after)
 
-`VALID_TOOLS` names are referenced by the verification adapters, `prompt_router`, skills docs, tests, and (inferred, verify) the `%APPDATA%\AgentBot\config.json` allowlists and macro files. Before renaming anything:
+`VALID_TOOLS` names are referenced by the verification adapters, `prompt_router`, skills docs, tests, and (inferred, verify) the `%APPDATA%\Kestrel\config.json` allowlists and macro files. Before renaming anything:
 
 - Add a `ALIASES: dict[str, str]` in `tool_registry.py` and resolve at the single dispatch entry (`agent.py:1283`, the `if name not in VALID_TOOLS:` guard) **and** in `_grant_requested_tool`, so old names keep working in prompts, macros, and stored config.
 - Log alias use to stderr so you can see which names are still live in the wild before deleting them.
@@ -451,16 +451,16 @@ Reference for the idea only: `Mark-L/providers/schema.py` (`budget()` at line 27
 
 ### 6.1 Four principles worth taking
 
-1. **Two descriptions per tool**, not one. The fat description is *load-bearing* — Mark-L's `whatsapp_guard` spends ~3,000 chars spelling out which phrasings mean which action, "and that is what makes the model get it right." So keep `description` for a model with room and add `brief` (≤ ~160 chars) for one without. Nothing is deleted; the same file answers two questions. In AgentBot this maps to `ToolSpec.description` + a new `brief`, surfaced through `tool_registry.describe()`.
+1. **Two descriptions per tool**, not one. The fat description is *load-bearing* — Mark-L's `whatsapp_guard` spends ~3,000 chars spelling out which phrasings mean which action, "and that is what makes the model get it right." So keep `description` for a model with room and add `brief` (≤ ~160 chars) for one without. Nothing is deleted; the same file answers two questions. In Kestrel this maps to `ToolSpec.description` + a new `brief`, surfaced through `tool_registry.describe()`.
 2. **Two limits, count *and* characters**, "because a model's problem is really two problems — how many things it must choose between, and how much of its context the choosing costs." Apply whichever bites first. Their measurement is the argument: cutting 20 tools to 8 took the payload only from 18,039 → 9,050 chars, because the tools worth keeping are the fat ones (`file_processor` alone 3,024).
 3. **Compact before fitting**, so a brief buys you an extra tool slot instead of merely a smaller set. **Skip, don't stop**, when a tool doesn't fit — otherwise one fat declaration discards everything behind it.
-4. **Return in original order.** Ranking decides *what survives*; a model handed a re-shuffled list every time a budget changes reads it as a different list. This is consistent with AgentBot's existing sorted-for-cache-stability choice (`native_tools.py:76`).
+4. **Return in original order.** Ranking decides *what survives*; a model handed a re-shuffled list every time a budget changes reads it as a different list. This is consistent with Kestrel's existing sorted-for-cache-stability choice (`native_tools.py:76`).
 
 Their published table, for calibration (38 tools, plugins off): full **54,757** chars → same 38 with briefs **37,230** → tight budget, 12 tools **11,615**.
 
 ### 6.2 Build steps
 
-1. Add `brief: str | None` and `tier: "core"|"extra" | None` to `ToolSpec`; **never** let them reach an API request. AgentBot builds OpenAI-shaped specs (`native_tools.py:96`), so strip them where the spec dict is assembled — the equivalent of `strip_meta()`.
+1. Add `brief: str | None` and `tier: "core"|"extra" | None` to `ToolSpec`; **never** let them reach an API request. Kestrel builds OpenAI-shaped specs (`native_tools.py:96`), so strip them where the spec dict is assembled — the equivalent of `strip_meta()`.
 2. Add `budget(decls, max_tools=None, max_chars=None)` to `tool_registry.py`, unit-tested in isolation. This module must depend on nothing — Mark-L's docstring states why it was written first: swapping models doesn't break on audio, it silently breaks on tool calling, so the tool-schema layer is the foundation and must be checkable with no network, no key, and no model.
 3. Wire a `tool_budget` config value; `None`/absent means **unchanged behaviour, same objects, same order** — that "no budget is byte-for-byte identical to today" property is what makes this safe to land.
 4. Add a self-check entry point (`python -m tool_registry`-style) that prints real numbers against the live registry, like Mark-L's `__main__` block.
@@ -485,15 +485,15 @@ This is the trust layer. It's also what makes the user comfortable granting the 
 - `unverified` — the request went out and the result could not be confirmed. Never speakable as success.
 - `failed` — it didn't happen, and here's why.
 
-Their motivating bug is one AgentBot is exposed to: a launcher returning `True` because a *shell* started, not because the app opened. Note the implementation detail they hit — `action`/`reason`/`question` collide between a tool's own argument names and fact keys, producing a crash *in the error path*; positional-only `/` parameters fix it. Reasonable choice for an original implementation.
+Their motivating bug is one Kestrel is exposed to: a launcher returning `True` because a *shell* started, not because the app opened. Note the implementation detail they hit — `action`/`reason`/`question` collide between a tool's own argument names and fact keys, producing a crash *in the error path*; positional-only `/` parameters fix it. Reasonable choice for an original implementation.
 
 Integration: return a structured `Outcome` from the dispatcher and render it into the `role:"tool"` message (`native_tools.py`); make the verification engine treat `unverified` as **not** evidence of completion. Add tests for each state.
 
 ### 7.2 Undo (reference: `Mark-L/core/undo.py` — ~50 lines, `push_undo(label, zero_arg_callable)`, depth 10, lock-guarded)
 
-Fills the gap flagged in the previous analysis (`rollback`: zero hits in AgentBot). Their framing is the design: *"act immediately, remember how to reverse it, and let the user say 'undo'"* — because confirmation is a model round trip and an assistant that asks before turning the volume down is one people stop using. Confirmation is then reserved for the genuinely irreversible.
+Fills the gap flagged in the previous analysis (`rollback`: zero hits in Kestrel). Their framing is the design: *"act immediately, remember how to reverse it, and let the user say 'undo'"* — because confirmation is a model round trip and an assistant that asks before turning the volume down is one people stop using. Confirmation is then reserved for the genuinely irreversible.
 
-AgentBot can go further with plumbing it already has: the sandbox produces raw file snapshots and **HMAC-verified signed deletion receipts** (`docs/KESTREL_FOLLOW_ON_TASKS.md:24`), so file operations have a real inverse available.
+Kestrel can go further with plumbing it already has: the sandbox produces raw file snapshots and **HMAC-verified signed deletion receipts** (`docs/KESTREL_FOLLOW_ON_TASKS.md:24`), so file operations have a real inverse available.
 
 Steps: `undo_stack.py` (stack + lock + depth cap + a `restore` tool with an explicit `read_only`→`write` effect class); `push_undo` calls at the write-class dispatch points (`write_file`, `patch_file`, `move_files`, `edit_docx_safe`, `set_volume`, `system` actions) — **annotated 2026-12-06: five of those six names are now `ALIASES` rows** (`files[write]`, `files[patch]`, `files[move]`, `documents[edit_safe]`, `system[volume]`); only `system` still names a live tool, and `undo_stack.py` still does not exist. A Phase 4 implementation that keys these hooks on the **name** will therefore miss every cluster-shaped call, which is the exact silent-miss shape spec §9.16 removed from `verification_adapter._tool_succeeded` — key them on `call_action(tool, input)` instead. The list also omits the one write-class act whose inverse is not a file restore: `documents[language]` mutates Word's `NormalTemplate` (`office_control.py:81`), not the document the user named (§14 item 33), while `documents[edit]` already leaves timestamped `.bak_*` copies beside the original with nothing pruning them (`document_tools.py:10-15`). expose `undo` + `undo_list` (or one `undo(action="list"|"step")` per Phase 1); make each action's inverse **its own knowledge** — centralise the stack, never the semantics.
 
@@ -535,10 +535,10 @@ Then audit for the pattern repo-wide: any handler parameter or input-string toke
 
 **5a first, then 5b.** An MCP host on top of a 7,920-line dispatcher means third-party code joins a structure you can't audit.
 
-**5a. One file = one tool.** Reference `Mark-L/core/action_loader.py`: a module exposes a `TOOL` dict + handler, is auto-discovered, and discovery **never raises** — import/validation errors and name collisions are logged and that file is skipped, so a broken tool can't stop the app. Plus `plugin_loader.py`, `plugins/_template.py` (AgentBot has `plugins/README.md` only, **verified**), and `core/lazyimport.py` — they measured `pyautogui` at 394 ms and `cv2` at 224 ms paid at every launch, and found the cost is a hot potato: *"whichever file imports first pays for everybody — a deferral is only a deferral when it is unanimous."* Directly relevant once AgentBot's tools split into files.
+**5a. One file = one tool.** Reference `Mark-L/core/action_loader.py`: a module exposes a `TOOL` dict + handler, is auto-discovered, and discovery **never raises** — import/validation errors and name collisions are logged and that file is skipped, so a broken tool can't stop the app. Plus `plugin_loader.py`, `plugins/_template.py` (Kestrel has `plugins/README.md` only, **verified**), and `core/lazyimport.py` — they measured `pyautogui` at 394 ms and `cv2` at 224 ms paid at every launch, and found the cost is a hot potato: *"whichever file imports first pays for everybody — a deferral is only a deferral when it is unanimous."* Directly relevant once Kestrel's tools split into files.
 
 **5b. MCP client.**
-1. Transport: stdio + HTTP. Config in `%APPDATA%\AgentBot\config.json` under `mcp_servers`, honouring the existing "secrets via environment, never on disk" convention (`README.md:55-61`).
+1. Transport: stdio + HTTP. Config in `%APPDATA%\Kestrel\config.json` under `mcp_servers`, honouring the existing "secrets via environment, never on disk" convention (`README.md:55-61`).
 2. **Every discovered MCP tool is registered as a `ToolSpec` with an explicit effect class, and MCP tools default to the *most restrictive* class until tagged.** They must inherit `request_tool` gating, batch limits (`MAX_BATCH_ACTIONS = 3`, `tool_registry.py:19`), group-chat blocks (`SAFE_GROUP_TOOLS`), and the approval/kill-switch rules — **the whole point is that they cannot bypass the verification gate.** An unvetted third-party server is arbitrary code execution holding this agent's permissions.
 3. Namespacing: `server__tool`, with `_NAME_RE` (`tool_registry.py:29`) widened deliberately and a length cap; verify nothing downstream truncates it.
 4. **Lazy schema loading** — 1,000+ remote declarations make Phase 1-3 mandatory, not optional. This is why the roadmap is sequenced as it is.
@@ -673,7 +673,7 @@ A phase that improves a cost metric while regressing accuracy is **not** a win; 
 
 ## 12. Design credits
 
-Ideas in §4-§9.4 were informed by reading the **CC BY-NC 4.0**-licensed *Mark 56 / JARVIS* project (`C:\Users\USER\Mark-L`, by FatihMakes): `providers/schema.py` (dual budget, `brief`/`tier`), `core/outcome.py` (three-state tool result), `core/undo.py` (act-then-reverse over ask-first), `core/confirm.py` (interface-issued confirmation), `core/action_loader.py` (never-throwing tool discovery), `core/lazyimport.py` (measured import cost), and `core/plugin_loader.py`. **No code from that project may be copied into this repository.** Everything here is to be implemented against AgentBot's own contracts.
+Ideas in §4-§9.4 were informed by reading the **CC BY-NC 4.0**-licensed *Mark 56 / JARVIS* project (`C:\Users\USER\Mark-L`, by FatihMakes): `providers/schema.py` (dual budget, `brief`/`tier`), `core/outcome.py` (three-state tool result), `core/undo.py` (act-then-reverse over ask-first), `core/confirm.py` (interface-issued confirmation), `core/action_loader.py` (never-throwing tool discovery), `core/lazyimport.py` (measured import cost), and `core/plugin_loader.py`. **No code from that project may be copied into this repository.** Everything here is to be implemented against Kestrel's own contracts.
 
 ## 13. What is verified vs. what the implementing agent must check
 
@@ -688,7 +688,7 @@ Ideas in §4-§9.4 were informed by reading the **CC BY-NC 4.0**-licensed *Mark 
 2. ~~Whether `focus_task`/`activate_task` are window-focus or ledger tools (§4.1)~~ — **answered 2026-12-03:
    ledger.** Both handlers (`agent.py:1195`, `:1209`) resolve a title and mutate the Task Master ledger under
    `ledger._lock` and never reach `os_control`, so they are `tasks` actions (§4.1's footnote, spec §3 and §9.11).
-3. Whether allowlists in `%APPDATA%\AgentBot\config.json` or stored macro files reference tool **names** — if so, §3.3's alias layer must cover them or existing setups break on upgrade.
+3. Whether allowlists in `%APPDATA%\Kestrel\config.json` or stored macro files reference tool **names** — if so, §3.3's alias layer must cover them or existing setups break on upgrade.
 4. Whether `evals.py` can drive the turn loop offline (§3.2).
 5. Exact per-turn tool payload (my ~59k-char figure is an upper bound from the 500-char cap × ~119 names, **not a measurement** — §3.1 replaces it).
 6. Whether the `docs/superpowers/specs/2026-11-30-qoder-delegation-design.md` and `plans/2026-12-01-qoder-delegation.md` work in flight touches tool dispatch, and therefore conflicts with Phases 1-2. **Read both before starting P1.**

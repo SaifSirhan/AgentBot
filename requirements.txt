@@ -1,4 +1,4 @@
-# AgentBot — direct runtime dependencies
+# Kestrel — direct runtime dependencies
 # Generated from the actual imports across the codebase. Transitive
 # dependencies are pulled in automatically by pip.
 

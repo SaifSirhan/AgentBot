@@ -1,20 +1,20 @@
-# AgentBot
+# Kestrel (formerly AgentBot)
 
-A highly capable, autonomous personal AI assistant for Windows. AgentBot turns natural-language requests into actions on your PC — controlling applications, editing documents, managing files, and navigating the web — wrapped in a custom PySide6 holographic-dark terminal interface.
+A highly capable, autonomous personal AI assistant for Windows. Kestrel turns natural-language requests into actions on your PC — controlling applications, editing documents, managing files, and navigating the web — wrapped in a custom PySide6 holographic-dark terminal interface.
 
 <img width="1716" height="898" alt="image" src="https://github.com/user-attachments/assets/69e783c9-b905-4f45-9d5e-f105080e458c" />
 *Old GUI*
 
 ## What it does
 
-AgentBot is not just a wrapper around a chatbot; it is a true computer-use agent. It plans multi-step workflows, executes them via OS Control (mouse and keyboard automation), and verifies its own success. It indexes your documents for retrieval-augmented answers, remembers persistent facts, and learns from its own mistakes. Text, vision and web search all run through one LLM client, so there is no provider chain to keep in sync.
+Kestrel is not just a wrapper around a chatbot; it is a true computer-use agent. It plans multi-step workflows, executes them via OS Control (mouse and keyboard automation), and verifies its own success. It indexes your documents for retrieval-augmented answers, remembers persistent facts, and learns from its own mistakes. Text, vision and web search all run through one LLM client, so there is no provider chain to keep in sync.
 
 ## Smart Architecture (The "Agent" Brain)
 
-- **Autonomous ReAct Loop:** Unlike standard bots that give up after one step, AgentBot uses a Reason → Act → Observe → Verify loop. It keeps working until the job is done.
+- **Autonomous ReAct Loop:** Unlike standard bots that give up after one step, Kestrel uses a Reason → Act → Observe → Verify loop. It keeps working until the job is done.
 - **Dynamic Prompt Router:** Intent matching selects the *instructions* a turn carries — "watch a movie" loads the Stremio/OS rules, "edit a file" loads the Python/File rules. Every advertised tool still travels on every turn: the router refuses to hide tools to fit a token budget and raises instead, so a turn is never told a capability is missing.
 - **Verification Engine (Anti-Hallucination):** A strict, code-level gate intercepts the agent's final reply. If the agent claims it "sent a message" or "saved a file" but has no successful tool execution in its logs, the message is blocked and the agent is forced to try again.
-- **Parameterized Macro Engine:** AgentBot learns muscle memory. When it successfully completes a complex UI task via OS Control, it can silently record those clicks and keystrokes into a reusable JSON macro, replacing them with variables (e.g., `{{TITLE}}`) for instant execution next time without burning Vision API tokens.
+- **Parameterized Macro Engine:** Kestrel learns muscle memory. When it successfully completes a complex UI task via OS Control, it can silently record those clicks and keystrokes into a reusable JSON macro, replacing them with variables (e.g., `{{TITLE}}`) for instant execution next time without burning Vision API tokens.
 - **Experiential Learning (ExpeL):** While the GUI is running, a timer distils the day's execution traces at most once per 24 hours, extracts lessons from failures (e.g., "Wait 3 seconds for Stremio to load"), and injects the newest ones as a learned-lessons block capped at 500 characters. The core rules stay fixed text — lessons are stored beside them, never edited into them.
 
 ## Features
@@ -52,7 +52,7 @@ pip install -r requirements.txt
 
 ## Configuration
 
-AgentBot reads configuration from %APPDATA%\AgentBot\config.json and from
+Kestrel reads configuration from %APPDATA%\Kestrel\config.json and from
 environment variables. Secrets should be provided as environment variables so
 they are never written to disk.
 

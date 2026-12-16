@@ -1,6 +1,6 @@
 ---
 name: Feature request
-about: Suggest an idea for AgentBot
+about: Suggest an idea for Kestrel
 title: "[FEATURE] "
 labels: enhancement
 assignees: ''
@@ -18,5 +18,5 @@ Other approaches you thought about.
 ## Additional context
 Anything else — examples, screenshots, or references.
 
-> Note: AgentBot is a personal project with deliberately small scope, so not
+> Note: Kestrel is a personal project with deliberately small scope, so not
 > every suggestion will be adopted. Thanks for understanding!

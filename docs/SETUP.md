@@ -1,10 +1,10 @@
 # Setup
 
-A step-by-step guide to get AgentBot running from a fresh clone on Windows.
+A step-by-step guide to get Kestrel running from a fresh clone on Windows.
 
 ## 1. Install Python 3.11
 
-AgentBot is developed on **Python 3.11.9**. Download it from
+Kestrel is developed on **Python 3.11.9**. Download it from
 [python.org](https://www.python.org/downloads/) or install it via `pyenv-win`
 (see next step). Make sure Python is on your `PATH`.
 
@@ -22,7 +22,7 @@ pyenv global 3.11.9
 python --version    # -> Python 3.11.9
 ```
 
-> **Tip:** run AgentBot from a normal PowerShell window where the `pyenv` shims
+> **Tip:** run Kestrel from a normal PowerShell window where the `pyenv` shims
 > resolve correctly. Some IDE-integrated terminals pick the wrong interpreter and
 > fail to import `PySide6`.
 
@@ -59,10 +59,10 @@ or with `setx`:
 setx DEEPSEEK_API_KEY "your-deepseek-key"
 ```
 
-Non-secret settings live in **`%APPDATA%\AgentBot\config.json`** (created on
+Non-secret settings live in **`%APPDATA%\Kestrel\config.json`** (created on
 first run); the GUI's Settings → API Keys field writes the same value.
 
-`DEEPSEEK_API_KEY` is the only model credential AgentBot uses. It serves text,
+`DEEPSEEK_API_KEY` is the only model credential Kestrel uses. It serves text,
 vision and web search/fetch, so there is no provider order to configure and no
 fallback key to keep valid — if this call fails, the turn reports an error.
 
@@ -75,7 +75,7 @@ python agent_gui_qt.py
 - The chat window opens. Type a request and press **Enter**.
 - Type `/help` to see available slash commands.
 - The system tray icon lets you show/hide the window.
-- On first launch AgentBot may index documents for RAG — this can take a while
+- On first launch Kestrel may index documents for RAG — this can take a while
   and is logged to the activity log.
 
 ### Smoke check without the GUI

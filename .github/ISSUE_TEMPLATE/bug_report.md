@@ -20,7 +20,7 @@ What you thought should happen instead.
 ## Environment
 - OS: [e.g. Windows 11 23H2]
 - Python version: [e.g. 3.11.9]
-- AgentBot version / commit:
+- Kestrel version / commit:
 
 ## Log output
 Paste relevant console or log output here.

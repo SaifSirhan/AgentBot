@@ -1,6 +1,6 @@
 # Architecture
 
-AgentBot is a Windows desktop assistant. A user request enters through the GUI
+Kestrel is a Windows desktop assistant. A user request enters through the GUI
 (or a messaging bridge), is planned by an LLM, executed through local tools, and
 the result is summarised back to the user.
 
@@ -17,7 +17,7 @@ the result is summarised back to the user.
 | `scheduler.py` | Reminders and recurring/scheduled tasks. |
 | `voice_output.py` | Text-to-speech (Kokoro). |
 | `voice.py` | Speech-to-text (faster-whisper). |
-| `config.py` | Loads configuration from `%APPDATA%\AgentBot\config.json` and environment variables. |
+| `config.py` | Loads configuration from `%APPDATA%\Kestrel\config.json` and environment variables. |
 
 Supporting tool modules include `file_tools.py`, `export_tools.py`, `screen.py`,
 `weather_news.py`, `gmail_tool.py`, `whatsapp_tool.py`, and `air_quality.py`.

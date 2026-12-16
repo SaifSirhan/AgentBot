@@ -1,4 +1,4 @@
-# AgentBot — session handoff
+# Kestrel — session handoff
 
 Context note so a new chat can pick up where this one left off.
 
@@ -60,7 +60,7 @@ The four behavioral tests could not be run in-session:
    John" and "send Cock and balls group|..." sends real messages to real people and
    cannot be un-sent. Do not run these unattended.
 
-To finish: launch AgentBot and check manually:
+To finish: launch Kestrel and check manually:
 - `send hello to John` → now takes 2–5 s (LLM), LLM calls `telegram_user_send` with the right contact.
 - `send Cock and balls group|a crying gif` → no regex trigger; LLM sees full text.
 - `what's the weather` → still works (never used the fast-path).

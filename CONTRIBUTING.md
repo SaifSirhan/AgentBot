@@ -1,6 +1,6 @@
-# Contributing to AgentBot
+# Contributing to Kestrel
 
-Thanks for your interest! AgentBot is a **personal project**, so contributions
+Thanks for your interest! Kestrel is a **personal project**, so contributions
 are welcome but kept lightweight. This guide sets expectations so we can work
 together smoothly.
 
