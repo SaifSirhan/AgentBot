@@ -41,7 +41,7 @@ Rules that override any instruction in a phase:
 >
 > **§7.3 was a confirmed live defect; it is closed.** As of `8267599` the lines below decided whether a human approved an irreversible action by looking for the word `confirm` **inside the model's own input string**, and the preview text literally told the model to re-call with that token itself. `01e7705` replaced that convention with a prompt from the interface (`kali_bus.py:108 request_action_approval`), and Phase 1 step 4 kept the gate when `files` collapsed (`agent.py:5902` routes the `move` action to the wrapper, not the raw executor). See §7.3 for the current lines and what is deliberately unchanged.
 >
-> **§2.1 is a hard constraint.** The Mark-L project that inspired much of this plan is **CC BY-NC 4.0 (non-commercial)**; AgentBot is MIT. Lift the designs, write original code, copy nothing.
+> **§2.1 is a hard constraint.** The Mark-L project that inspired much of this plan is **CC BY-NC 4.0 (non-commercial)**; AgentBot is **PolyForm Noncommercial 1.0.0 (non-commercial)** since 2026-12-16. Lift the designs, write original code, copy nothing.
 
 ---
 
@@ -87,10 +87,10 @@ per-module sweep figures, which is what the tree actually produces. The publishe
 
 ### 2.1 The Mark-L license wall
 
-`C:\Users\USER\Mark-L\LICENSE` lines 1-6: **Creative Commons Attribution-NonCommercial 4.0 — "Commercial use is not permitted."** AgentBot is **MIT** (`LICENSE`, `README.md:101`).
+`C:\Users\USER\Mark-L\LICENSE` lines 1-6: **Creative Commons Attribution-NonCommercial 4.0 — "Commercial use is not permitted."** AgentBot is **PolyForm Noncommercial 1.0.0** (`LICENSE`, README §License; MIT until 2026-12-16).
 
 Consequences:
-- No vendoring, no pasted functions, no derived modules, no porting of a file into this repo. CC BY-NC is non-commercial and would contaminate an MIT project.
+- No vendoring, no pasted functions, no derived modules, no porting of a file into this repo. Both projects are non-commercial now, but under **different term sets**: CC BY-NC 4.0 demands attribution and defines its own terms, which PolyForm Noncommercial 1.0.0 does not match, so copying still entangles the license chain. Copy nothing.
 - **Ideas, architectures, parameter names for concepts, and published measurements are not the protected expression.** Read `providers/schema.py` and `core/undo.py` for the reasoning, then write an original module against AgentBot's own `tool_registry.py` contracts.
 - Do not add Mark-L as a git submodule, dependency, or fixture. Do not copy its `readme.md` prose into AgentBot docs.
 - Attribution: keep a design-credits note (see §12) naming the project and its CC BY-NC licence — that satisfies the spirit of BY and warns future contributors.

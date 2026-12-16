@@ -98,4 +98,9 @@ request flows through the system.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+**Non-commercial use only.** You may install, study, modify and share Kestrel for
+personal, educational, research and hobby purposes under the PolyForm
+Noncommercial License 1.0.0 — see [LICENSE](LICENSE). The terms cover the code,
+the documentation, and the Kestrel character design and pet artwork.
+
+Commercial use needs a separate written license: **saifsirhan01@gmail.com**

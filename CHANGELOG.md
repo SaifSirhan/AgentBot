@@ -19,10 +19,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Memory-only reset in Settings (clears saved conversation history while keeping
   the on-screen chat).
 - `/map` and `/symbols` slash commands for code navigation.
-- Project documentation: README, LICENSE (MIT), CONTRIBUTING, CHANGELOG,
+- Project documentation: README, LICENSE, CONTRIBUTING, CHANGELOG,
   `requirements.txt`, GitHub issue/PR templates, and `docs/` guides.
 
 ### Changed
+- License replaced: the project moved from MIT to **PolyForm Noncommercial
+  1.0.0**. Non-commercial use stays free; commercial use now needs a separate
+  written license from the copyright holder. The terms cover the code, the
+  documentation, the Kestrel character design and the pet artwork, and grant no
+  endorsement or marketing rights.
 - Provider model IDs corrected and the failover chain reordered; dead providers
   (cerebras, cloudflare) removed from the default priority.
 - Settings dialog converted from a separate top-level window to an in-window

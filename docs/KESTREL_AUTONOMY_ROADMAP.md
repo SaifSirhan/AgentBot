@@ -14,7 +14,7 @@ Rules that override any instruction in a phase — all inherited from the closed
 1. **Do not commit or push** without explicit user authorization (`AGENTBOT_CAPABILITY_ROADMAP.md:31`, `KESTREL_FOLLOW_ON_TASKS.md:164`).
 2. **Run tests with pyenv 3.11.9**, not `.venv`; the suite runs per-module sequentially, and `unittest` discovery reports `Ran 0 tests … OK` on pytest-style modules, so trust exit codes not the word "OK".
 3. **Never read `.env` / token files.** Probe configuration shape only.
-4. **Do not copy Mark-L source** (CC BY-NC 4.0 vs this repo's MIT).
+4. **Do not copy Mark-L source** (CC BY-NC 4.0 vs this repo's PolyForm Noncommercial 1.0.0).
 5. A phase is not done until its gates pass **and** a full per-module regression sweep is clean against the recorded baseline.
 6. If a phase's premise turns out wrong, **stop and report the delta.** Several premises below rest on numbers this document does not have.
 
