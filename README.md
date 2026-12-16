@@ -1,38 +1,69 @@
 # Kestrel (formerly AgentBot)
 
-A highly capable, autonomous personal AI assistant for Windows. Kestrel turns natural-language requests into actions on your PC — controlling applications, editing documents, managing files, and navigating the web — wrapped in a custom PySide6 holographic-dark terminal interface.
+A personal AI assistant that actually finishes the job on your Windows machine — and can show you the receipts.
 
-<img width="1716" height="898" alt="image" src="https://github.com/user-attachments/assets/69e783c9-b905-4f45-9d5e-f105080e458c" />
-*Old GUI*
+Kestrel plans multi-step work, drives the real desktop (mouse, keyboard, screen, files, browser, Office), answers you on Telegram, Gmail, WhatsApp and Instagram, listens and speaks — and refuses to tell you it succeeded until the logs prove it.
 
-## What it does
+<img width="1716" height="898" alt="Kestrel GUI screenshot" src="https://github.com/user-attachments/assets/69e783c9-b905-4f45-9d5e-f105080e458c" />
+*Screenshot of an earlier shell. The current window is a single `QMainWindow` titled **KESTREL** with a reactor state bar, a desktop pet overlay and three swappable themes; a fresh capture is pending.*
 
-Kestrel is not just a wrapper around a chatbot; it is a true computer-use agent. It plans multi-step workflows, executes them via OS Control (mouse and keyboard automation), and verifies its own success. It indexes your documents for retrieval-augmented answers, remembers persistent facts, and learns from its own mistakes. Text, vision and web search all run through one LLM client, so there is no provider chain to keep in sync.
+---
 
-## Smart Architecture (The "Agent" Brain)
+## The loop
 
-- **Autonomous ReAct Loop:** Unlike standard bots that give up after one step, Kestrel uses a Reason → Act → Observe → Verify loop. It keeps working until the job is done.
-- **Dynamic Prompt Router:** Intent matching selects the *instructions* a turn carries — "watch a movie" loads the Stremio/OS rules, "edit a file" loads the Python/File rules. Every advertised tool still travels on every turn: the router refuses to hide tools to fit a token budget and raises instead, so a turn is never told a capability is missing.
-- **Verification Engine (Anti-Hallucination):** A strict, code-level gate intercepts the agent's final reply. If the agent claims it "sent a message" or "saved a file" but has no successful tool execution in its logs, the message is blocked and the agent is forced to try again.
-- **Parameterized Macro Engine:** Kestrel learns muscle memory. When it successfully completes a complex UI task via OS Control, it can silently record those clicks and keystrokes into a reusable JSON macro, replacing them with variables (e.g., `{{TITLE}}`) for instant execution next time without burning Vision API tokens.
-- **Experiential Learning (ExpeL):** While the GUI is running, a timer distils the day's execution traces at most once per 24 hours, extracts lessons from failures (e.g., "Wait 3 seconds for Stremio to load"), and injects the newest ones as a learned-lessons block capped at 500 characters. The core rules stay fixed text — lessons are stored beside them, never edited into them.
+Every turn runs **Reason → Act → Observe → Verify**, capped at 30 steps so a confused model cannot spin forever. It does not stop at "here is how you would do it" — it does it, then checks that the world changed.
 
-## Features
+- **One client, native capabilities.** `deepseek-flash` serves text, vision and web search/fetch over a single OpenAI-compatible API. No provider chain to keep in sync and no failover to debug.
+- **A router that trims the list, not the capability.** The tool catalog is 140 entries folded into clusters. Each turn retrieves the relevant rows — top 8 by rank, hard-capped at 20 advertised — and a turn that needs something else asks for it rather than being told it cannot. The full `all` mode stays one config flip away for A/B runs.
+- **Retirement without breakage.** 112 old tool spellings still resolve to their cluster, so stored macros, notes and muscle memory keep working after a rename.
 
-- **True OS Control:** Uses `pyautogui`, `mss`, and Vision-Language Models to take screenshots, identify UI elements, and physically move the mouse and click coordinates.
-- **Native Office Automation:** Safely reads and edits `.docx` and `.xlsx` files using atomic saving and lock-detection to prevent data loss.
-- **One client, native capabilities** — `deepseek-flash` serves text, vision (`image_url` content parts) and web search/fetch (`/v1/tools/search`, `/v1/tools/fetch`) over a single OpenAI-compatible API, so there is no second model to keep in sync and no failover chain to debug.
-- **Hybrid Memory** — Combines ChromaDB semantic search with SQLite FTS5 keyword search for blazing-fast, accurate RAG.
-- **Skills System (Progressive Disclosure):** Keeps the standing prompt near 3.9k tokens (15.7k characters, measured here and pinned by a budget test) by moving massive tool manuals into loadable `SKILL.md` files.
-- **Voice** — Wake-word activation (openWakeWord), speech-to-text (faster-whisper), and text-to-speech (Kokoro).
-- **Terminal UI** — A blazing-fast, pitch-black PySide6 interface with neon-mint aesthetics, inline ghost-text autocomplete, and zero bloat.
+## Guardrails — the part that makes it deployable
+
+| Gate | What it stops |
+| --- | --- |
+| **Verification engine** | A claim of "sent" or "saved" with no successful tool call behind it is blocked and the turn retries. Delivery needs a server receipt; a file write needs a signed one. Fails closed. |
+| **Approval relay** | Every outbound channel — Gmail, Calendar, Telegram, WhatsApp, Instagram, Typefully, MCP — routes through one human sign-off, with per-turn or per-hour caps. |
+| **Sandbox** | Generated code runs inside an AppContainer and Job Object with outbound loopback denied, and every deletion leaves an HMAC-verified receipt. |
+| **Loop guard** | Three identical clicks, or three actions on a screen that never changed, stop the turn instead of burning it. |
+| **Presence and interruption gate** | It knows whether you are at the desk. A meeting on the calendar holds the thought — queued, never dropped. Away, background work stays read-only unless you granted writes for that goal. |
+| **Undo** | File operations record their inverse, so "undo" is a real action rather than an apology. |
+
+## It gets better while you sleep
+
+- **Nightly distillation** turns the day's execution traces into dated lessons and injects the newest ones as a bounded block. Core rules stay fixed text; lessons live beside them.
+- **Macros** turn a proven screen workflow into replayable muscle memory that costs no vision tokens.
+- **Skills** move the heavy tool manuals out of the standing prompt into loadable `SKILL.md` files, keeping prompt headroom where the model needs it.
+
+## Numbers, and where they come from
+
+Every figure here is countable in the tree, not estimated in prose.
+
+| Claim | Source |
+| --- | --- |
+| 140 catalog entries | `agent.py:6882` (`VALID_TOOLS`) |
+| 112 retired names that still resolve | `tool_registry.py:47` (`ALIASES`) |
+| Top 8 retrieved, 20 rows a turn at most | `prompt_router.py:266-267` |
+| Retrieval is the default, `all` is a flip | `prompt_router.py:262` |
+| 30 steps before a turn must stop | `agent.py:263` |
+| 7,800-token prompt wall | `agent.py:1182` |
+| 5,309 test methods across 165 modules | `tests/test_*.py` |
+
+## What it does not do
+
+Stated plainly, because the gaps are the roadmap:
+
+- No Wi-Fi, Bluetooth, LAN or device-presence sensing of any kind.
+- No continuous screen capture — only on-demand looks, plus an opt-in proactive timer that ships off.
+- No system or loopback audio. That is a deliberate earlier decision, not an oversight.
+- No credential-field masking in the screen path.
+- Parallel sub-agents and self-authored tools are designed but **unbuilt**.
 
 ## Requirements
 
-- **OS:** Windows 10/11 (several tools are Windows-specific).
+- **OS:** Windows 10/11 — several tools are Windows-specific.
 - **Python:** 3.11 (developed on 3.11.9 via `pyenv-win`).
-- **System binaries:** [MPV](https://mpv.io/) (for media playback), [Tesseract OCR](https://github.com/UB-Mannheim/tesseract/wiki), and a Chromium/Chrome browser.
-- **One API key** — `DEEPSEEK_API_KEY`. There is a single client, so there is no provider order to configure and no fallback key to keep valid.
+- **System binaries:** [MPV](https://mpv.io/) for media playback, [Tesseract OCR](https://github.com/UB-Mannheim/tesseract/wiki), and a Chromium or Chrome browser. `ffmpeg` is bundled through `imageio-ffmpeg`, so no system install is needed.
+- **One API key** — `DEEPSEEK_API_KEY`.
 - **Tests:** run them with that same pyenv 3.11.9 interpreter, not `.venv` — see [TESTING.md](TESTING.md).
 
 ## Installation
@@ -52,9 +83,9 @@ pip install -r requirements.txt
 
 ## Configuration
 
-Kestrel reads configuration from %APPDATA%\Kestrel\config.json and from
-environment variables. Secrets should be provided as environment variables so
-they are never written to disk.
+Kestrel reads configuration from `%APPDATA%\Kestrel\config.json` and from
+environment variables. Secrets are provided as environment variables so they are
+never written to disk.
 
 | Variable | Purpose |
 | --- | --- |
@@ -63,38 +94,56 @@ they are never written to disk.
 ## Usage
 
 ```bash
-# Launch the PySide6 Terminal GUI
 python agent_gui_qt.py
 ```
 
-Type a request in the chat box and press Enter. Type `/help` for the list of
-slash commands. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for how a
-request flows through the system.
-
-## Tech Stack
-
-- **GUI:** PySide6 (Qt)
-- **AI/Agentic Architecture:** OpenAI SDK (DeepSeek), ReAct Loop, ExpeL
-- **Automation:** PyAutoGUI, Playwright, PyGetWindow, MSS
-- **Memory/RAG:** ChromaDB, SQLite, Sentence-Transformers
-- **Audio:** faster-whisper, Kokoro, openWakeWord
+Type a request and press Enter. Type `/help` for slash commands. The system tray
+icon keeps unattended work running while the window is hidden. See
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for how a request flows through
+the system.
 
 ## Project layout
 
-| File | Role |
+| Module | Role |
 | --- | --- |
-| `agent.py` | LLM routing, tool dispatch, and the agent turn loop |
-| `agent_gui_qt.py` | PySide6 Terminal UI |
-| `verification_engine.py` | Anti-hallucination gate |
-| `macro_engine.py` | Self-learning macro generator and runner |
-| `prompt_router.py` | Intent router: selects rule text, ships the whole tool catalog |
+| `agent.py` | The turn loop, tool dispatch and catalog |
+| `agent_gui_qt.py` | PySide6 window, state bar, ghost completion |
+| `prompt_router.py` | Intent routing and the per-turn row budget |
+| `tool_registry.py` | Schema-validated specs, cluster actions, aliases |
+| `verification_engine.py` | Anti-hallucination gate on the final reply |
+| `verification_adapter.py` | Replays recorded tool calls against the claim |
+| `python_sandbox.py` | AppContainer + Job Object execution |
+| `undo_stack.py` | Reversible file operations |
+| `loop_guard.py` | Repeat-action verdicts |
+| `macro_engine.py` | Records and replays learned UI workflows |
+| `skill_manager.py` | Discovers and loads `SKILL.md` manuals |
 | `rag_tool.py` | Document indexing and hybrid search |
-| `skills/` | Progressive Disclosure tool manuals |
-| `memory.py` | Persistent user facts |
-| `telegram_user.py` | Telethon user-account bridge |
-| `scheduler.py` | Reminders and scheduled tasks |
-| `voice_output.py` | Text-to-speech |
-| `voice.py` | Speech-to-text |
+| `memory.py`, `experiential_memory.py` | Persistent facts and learned lessons |
+| `nightly.py` | Unattended distillation cycle |
+| `presence.py`, `interrupt_gate.py` | Desk awareness and deferred thoughts |
+| `standing_goals.py`, `scheduler.py`, `task_ledger.py` | Goals that survive across turns |
+| `event_bus.py` | File, Telegram and battery triggers — read-only turns |
+| `gateway.py`, `telegram_user.py`, `gmail_tool.py`, `whatsapp_tool.py` | Outbound channels behind approval |
+| `kali_bus.py` | The human approval relay |
+| `voice.py`, `voice_output.py`, `wake_word.py`, `audio_bus.py` | Listening and speaking |
+| `uia_control.py`, `os_control.py`, `screen.py` | Screen reading and grounded input |
+| `document_tools.py`, `office_editor.py`, `office_control.py` | DOCX / XLSX / PPTX / PDF editing |
+| `hud_core.py` | Reactor HUD and desktop pet |
+| `evals.py` | Offline selection and pass-rate harness |
+| `skills/`, `tools/`, `themes/`, `assets/` | Manuals, per-file tools, QSS themes, pet art |
+
+## Testing
+
+```bash
+python -m unittest tests.test_tool_aliases      # one module at a time
+python -m evals --repeats=3                     # selection_v2 scoring
+```
+
+Run suites one module at a time rather than in bulk discovery. The eval harness
+scores tool selection against frozen suites — it executes nothing, but it does
+make one live model call per case, so it needs a configured key and it is not
+free. A run is a JSON file, and repeats matter because the same case flips its
+answer between runs often enough that one run is not a number to steer by.
 
 ## License
 
