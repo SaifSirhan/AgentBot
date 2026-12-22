@@ -100,8 +100,18 @@ class SingleScreenTests(unittest.TestCase):
         self.app.processEvents()
         self.assertLess(columns.widget(0).width(), live_width)
         self.assertGreater(columns.widget(1).width(), columns.widget(0).width())
-        self.assertGreaterEqual(columns.widget(0).width(), g.TASK_COLUMN_MIN_W)
-        self.assertGreaterEqual(columns.widget(1).width(), g.TASK_COLUMN_MIN_W)
+
+        # A swap alone never squeezes a column past its floor at this width, so
+        # drive each side shut to prove the minimums are real. Measured: with the
+        # minimums a crushed column stops at exactly TASK_COLUMN_MIN_W; without
+        # them it goes to 108px and the task title becomes unreadable.
+        for sizes in ((0, 4000), (4000, 0)):
+            with self.subTest(sizes=sizes):
+                columns.setSizes(list(sizes))
+                self.app.processEvents()
+                for index in (0, 1):
+                    self.assertGreaterEqual(
+                        columns.widget(index).width(), g.TASK_COLUMN_MIN_W)
 
     def test_dragging_the_seam_changes_the_workspace_height(self):
         splitter = self.window.chat_splitter
@@ -123,11 +133,22 @@ class SingleScreenTests(unittest.TestCase):
         self.app.processEvents()
         self.assertGreater(workspace.height(), start)
 
-        splitter.setSizes([0, 4000])
-        self.app.processEvents()
-        self.assertGreaterEqual(
-            self.window.page_stack.height(), g.CHAT_PANE_MIN_H)
-        self.assertGreaterEqual(workspace.height(), g.TASK_WORKSPACE_MIN_H)
+        # Drive the seam to each end and confirm neither pane can be crushed.
+        # The chat pane's own content already demands more height than
+        # CHAT_PANE_MIN_H, so the floor is a declared safety net rather than the
+        # binding constraint today; it is pinned directly because a leaner page
+        # in the stack is exactly when the splitter has to stop the transcript
+        # disappearing.
+        self.assertEqual(
+            self.window.page_stack.minimumHeight(), g.CHAT_PANE_MIN_H)
+        for sizes in ((0, 4000), (4000, 0)):
+            with self.subTest(sizes=sizes):
+                splitter.setSizes(list(sizes))
+                self.app.processEvents()
+                self.assertGreaterEqual(
+                    self.window.page_stack.height(), g.CHAT_PANE_MIN_H)
+                self.assertGreaterEqual(
+                    workspace.height(), g.TASK_WORKSPACE_MIN_H)
 
     def test_workspace_height_survives_a_chat_turn(self):
         splitter = self.window.chat_splitter
