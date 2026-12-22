@@ -63,6 +63,23 @@ QLabel[tone="danger"] {
     color: #ff8f9c;
 }
 
+/* Copyable prose: the labels carry the selection flags in code, the band of
+   the selection is decided here. */
+QLabel {
+    selection-background-color: #33ff00;
+    selection-color: #000000;
+}
+
+/* Draggable seams between chat and workspace, and between the workspace
+   columns. Zero margin keeps the grid flat. */
+QSplitter#chatSplit::handle,
+QSplitter#taskColumns::handle {
+    background-color: #1f5f00;
+    border: none;
+    border-radius: 0px;
+    margin: 0px;
+}
+
 QPlainTextEdit, QLineEdit {
     background-color: #000000;
     border: none;

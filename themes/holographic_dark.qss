@@ -106,6 +106,25 @@ QLabel[role="heading"] {
     font-weight: 700;
 }
 
+/* Copyable prose. The display labels carry the selection flags in code; the
+   visible band is decided here. The base QWidget rule above already names a
+   selection colour, but a label that sets its own styleSheet re-polishes from
+   that sheet, so the label pair needs its own rule to stay on-palette. */
+QLabel {
+    selection-background-color: #00E5FF;
+    selection-color: #0B0E13;
+}
+
+/* Draggable seams between chat and workspace, and between the workspace
+   columns. The handle is the only divider these splitters draw. */
+QSplitter#chatSplit::handle,
+QSplitter#taskColumns::handle {
+    background-color: #232B37;
+    border: none;
+    border-radius: 1px;
+    margin: 0px;
+}
+
 /* Editors. */
 QPlainTextEdit, QLineEdit {
     background-color: #12161D;

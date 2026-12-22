@@ -13,6 +13,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from PySide6.QtCore import QPoint  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import (  # noqa: E402
     QApplication,
     QFrame,
@@ -56,8 +57,14 @@ class SingleScreenTests(unittest.TestCase):
         self.window.close()
         self.app.processEvents()
 
-    def test_one_window_has_no_utility_panel_or_splitter(self):
-        self.assertFalse(self.window.findChildren(QSplitter))
+    def test_one_window_has_no_utility_panel_and_only_approved_splitters(self):
+        # Two seams are allowed, no more: chat/workspace and the two workspace
+        # columns. Anything else is a panel the single-screen shell rejected.
+        self.assertEqual(
+            sorted(splitter.objectName()
+                   for splitter in self.window.findChildren(QSplitter)),
+            ["chatSplit", "taskColumns"],
+        )
         self.assertFalse(self.window.findChildren(g.RightPanel))
         self.assertIsInstance(self.window, QMainWindow)
         self.assertEqual(len(self.window.findChildren(QMainWindow)), 0)
@@ -66,6 +73,107 @@ class SingleScreenTests(unittest.TestCase):
             with self.subTest(widget=name):
                 self.assertIsNotNone(getattr(self.window, name, None))
                 self.assertTrue(getattr(self.window, name).isVisible())
+
+    def test_chat_and_workspace_share_a_vertical_splitter(self):
+        splitter = getattr(self.window, "chat_splitter", None)
+        self.assertIsNotNone(splitter)
+        self.assertEqual(splitter.orientation(), g.Qt.Orientation.Vertical)
+        panes = [splitter.widget(index) for index in range(splitter.count())]
+        self.assertEqual(panes, [self.window.page_stack,
+                                 self.window.task_workspace])
+        page_bottom = self.window.page_stack.geometry().bottom()
+        workspace_top = self.window.task_workspace.geometry().top()
+        self.assertGreaterEqual(workspace_top, page_bottom)
+
+    def test_task_workspace_columns_share_a_horizontal_splitter(self):
+        columns = self.window.task_workspace.columns
+        self.assertEqual(columns.orientation(), g.Qt.Orientation.Horizontal)
+        self.assertEqual(columns.count(), 2)
+        self.assertIs(columns.widget(0),
+                      self.window.task_workspace.task_label.parentWidget())
+        self.assertIs(columns.widget(1),
+                      self.window.task_workspace.ledger_summary.parentWidget())
+
+        total = sum(columns.sizes())
+        live_width = columns.widget(0).width()
+        columns.setSizes([total - live_width, live_width])
+        self.app.processEvents()
+        self.assertLess(columns.widget(0).width(), live_width)
+        self.assertGreater(columns.widget(1).width(), columns.widget(0).width())
+        self.assertGreaterEqual(columns.widget(0).width(), g.TASK_COLUMN_MIN_W)
+        self.assertGreaterEqual(columns.widget(1).width(), g.TASK_COLUMN_MIN_W)
+
+    def test_dragging_the_seam_changes_the_workspace_height(self):
+        splitter = self.window.chat_splitter
+        workspace = self.window.task_workspace
+        start = workspace.height()
+        self.assertEqual(start, g.TASK_WORKSPACE_H)
+
+        handle = splitter.handle(1)
+        self.assertIsNotNone(handle)
+        # A vertical splitter lays its handle out as a full-width band that is
+        # SPLITTER_HANDLE_W tall; the width is the splitter's own.
+        self.assertEqual(handle.height(), g.SPLITTER_HANDLE_W)
+        self.assertEqual(handle.width(), splitter.width())
+        QTest.mousePress(handle, g.Qt.MouseButton.LeftButton,
+                         pos=QPoint(handle.width() // 2, handle.height() // 2))
+        QTest.mouseMove(handle, pos=QPoint(handle.width() // 2, -140))
+        QTest.mouseRelease(handle, g.Qt.MouseButton.LeftButton,
+                           pos=QPoint(handle.width() // 2, -140))
+        self.app.processEvents()
+        self.assertGreater(workspace.height(), start)
+
+        splitter.setSizes([0, 4000])
+        self.app.processEvents()
+        self.assertGreaterEqual(
+            self.window.page_stack.height(), g.CHAT_PANE_MIN_H)
+        self.assertGreaterEqual(workspace.height(), g.TASK_WORKSPACE_MIN_H)
+
+    def test_workspace_height_survives_a_chat_turn(self):
+        splitter = self.window.chat_splitter
+        splitter.setSizes([300, 320])
+        self.app.processEvents()
+        wanted = self.window.task_workspace.height()
+        self.assertNotEqual(wanted, g.TASK_WORKSPACE_H)
+
+        worker = mock.Mock()
+        with mock.patch.object(g, "AgentWorker", return_value=worker), \
+                mock.patch.object(self.window, "_reset_task_context_if_new"), \
+                mock.patch.object(g, "_tts_is_speaking", return_value=False):
+            self.window._start_agent_turn("Organize Downloads")
+            self.app.processEvents()
+            self.window._on_worker_step(
+                "Action: read_file(Downloads) -> Result: 12 files found")
+            self.window.chat.add_message(
+                g.AssistantMessage("Organised 12 files.",
+                                   ["read_file(Downloads)"]), fade=False)
+            self.window._end_turn()
+            self.app.processEvents()
+
+        self.assertEqual(splitter.sizes()[1], wanted)
+        self.assertEqual(self.window.task_workspace.height(), wanted)
+        self.assertTrue(self.window.task_workspace.isVisible())
+
+    def test_composer_stays_pinned_and_bounded_below_the_workspace(self):
+        splitter = self.window.chat_splitter
+        composer = self.window.composer
+        composer_height = composer.height()
+        self.assertNotIn(composer,
+                         [splitter.widget(index)
+                          for index in range(splitter.count())])
+
+        splitter.setSizes([280, 420])
+        self.app.processEvents()
+
+        self.assertEqual(composer.height(), composer_height)
+        self.assertLessEqual(self.window.input_field.height(), g.INPUT_LINE_H)
+        composer_top = composer.mapTo(self.window, QPoint(0, 0)).y()
+        workspace_bottom = self.window.task_workspace.mapTo(
+            self.window,
+            QPoint(0, self.window.task_workspace.height())).y()
+        self.assertGreaterEqual(composer_top, workspace_bottom)
+        state_bar_top = self.window.state_bar.mapTo(self.window, QPoint(0, 0)).y()
+        self.assertGreaterEqual(state_bar_top, composer_top)
 
     def test_navigation_has_the_six_approved_destinations(self):
         rail = getattr(self.window, "nav_rail", None)
