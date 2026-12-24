@@ -229,6 +229,31 @@ reduction rather than another added site is that two of its five members (`weath
    user's approval (spec §9.24). What §4.3's accuracy gate can and cannot conclude from the second half is
    recorded at §4.3 and spec §14 item 84.
 
+**Landed 2026-12-24 — two defects a live `documents` turn exposed, and the wording fix they forced.** A request to
+append a weekly log to the user's `Log Intern.docx` came back with the model's own instruction text as paragraph 107
+and no table, and an earlier action in the same run reached its handler as `"{'action': 'read', 'input': 'C:\\…'}"`
+instead of a path. Both are now pinned by tests. The envelope case is recovered at argument level, not in the parser:
+`_nested_argument` (agent.py:7483) unwraps a `{action, input}` blob only when its inner verb equals the action the
+router already resolved, so §4.1's "do not read a tool name out of prose" rule is intact rather than widened (spec
+§14 item 111). The prose case is a refusal, not a rewrite — `instruction_shaped()` (document_tools.py:68) plus the
+death of `edit_docx`'s `text = instruction` fallback, and `safe_edit_docx` gaining the act the turn actually needed,
+`add_table` with `{columns, rows}` and a `Table Grid` default (spec §14 item 112).
+
+The part that changes how a tool is *documented*, and why §4.2 step 6's manual work kept returning: the act names were
+unreachable in both carriers, not merely misspelled. A budget-compacted turn sees only the brief, and
+`gen_tool_briefs.make_brief` takes the **first sentence** of the description under `BRIEF_MAX_CHARS = 160`, so an act
+named in a later clause does not exist for that turn — lengthening the old 426-character single-sentence description
+could never have surfaced `add_table`. The `documents` description is therefore restructured so all four editor acts
+sit inside sentence one (448/500 chars, derived brief 159/160), `tool_briefs.py` was regenerated rather than edited,
+and `prompt_catalog.DESCRIPTIONS["documents"]` — which the routed prompt uses instead of the registry — names them
+too. `skills/core_tools/SKILL.md` went **42,875 → 42,872** chars against the pinned
+`MANUAL_BASELINE_CHARS = 42_888`, the +12 of the `add_table` row paid for by a 15-character trim in the same row, so
+headroom is 16 where it was 13 and no ratchet moved; the refusal contract went to the uncapped
+`skills/windows-office/SKILL.md`. Legs: `tests/test_nested_envelope.py` (22) and
+`tests/test_docx_instruction_guard.py` (20, including six that assert an act named *only* past the brief boundary is
+a failure), with mutation evidence for each carrier. `documents[read]` still goes through Word COM, so no surface here
+claims that read reports table cells.
+
 ### 4.3 Gates
 
 - Payload dump shows top-level declarations ≤ 20 and total tool chars **down ≥ 50%** vs §3.1 baseline. Not reachable by collapsing names alone — measured 114 declarations / 35,048 chars at `4a7fa32`, `screen`'s collapse worth 1,156 of the ~17,191 needed (see §4.2 step 2). Re-dumped after the trim slice at **114 / 34,300** (`5018a93`, `docs/reports/tool-payload-2026-12-02.json`): declarations unmoved by a description pass, 16,443 chars still to cut. After `files` (step 4) the same dump reads **105 / 32,268** (default and group chat; 109 / 33,482 for the autonomous loop): ten names retired and one cluster added, **2,032 chars** back, 14,411 short of ≤17,857. After `system` (step 5) it reads **94 / 29,494** (default and group chat; 98 / 30,708 autonomous): twelve names retired and one cluster added, **2,774 chars** back — 3,351 from the retired dozen less the 577 the cluster costs, with zero shared-name size changes — leaving 11,637 short of ≤17,857 and 74 declarations over the ≤20 goal. Name collapse is exhausted as a lever — the three collapses returned 1,156 + 2,032 + 2,774 = **5,962 chars** of the ~17,191 needed, and the remaining mass is per-tool parameter blocks and schemas, not adjectives — so §14 item 12 (coarser advertised schema vs renegotiating ≤17,857) is what moves this gate (spec §9.9). **Ruled 2026-12-02, landed: neither (a) coarser schema nor (b) thinner validation is taken — the advertised payload keeps every constraint the dispatcher enforces, because the model needs the exact schemas to stop hallucinating inputs — and the gate itself moves instead. ≤17,857 is deferred to Phase 2 retrieval, not abandoned; the prompt-size ceiling went 4,100 → 6,100 est tokens (+2,000, four guards) and the full-profile companion 4,500 → 6,500.** **Anchor correction, 2026-12-08 (§14 item 65): every ≤17,857 above is the retired figure — it was "50% of 35,715", and 35,715 is recorded in none of the 21 dumps in `docs/reports/`. The live char half is ≤ 17,524, half of the 35,048 the cited baseline actually records, with ≤ 18,131 reported for the autonomous turn rather than gated by it.**

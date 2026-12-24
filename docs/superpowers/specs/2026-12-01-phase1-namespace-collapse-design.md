@@ -6519,6 +6519,87 @@ requesting a ruling — that came from a phrase grep and was wrong; roughly seve
       `test_autonomous_integration`'s `rc=139` teardown artifact stays parked. The reword question is now moot for
       formatting: the parser recovers the envelope at every exposure setting.
 
+111. **A second envelope shape is recovered at the argument layer — shipped 2026-12-24, no spend.** A live turn
+    logged `Action: files[read]({'action': 'read', 'input': 'C:\\Users\\USER\\Downloads\\LI Documents\\Log
+    Intern.docx'})` and the handler was handed the *repr of a dict* where a path belonged, so the read died on a
+    string that begins `{'action':`.
+
+    - **Not the parser's fault.** item 110's whole-reply doctrine is deliberate: `_extract_json_actions` will not
+      read a tool name out of opaque prose. Here the name had already resolved correctly — the model re-emitted the
+      envelope *as the argument*, and the dispatcher passed `payload["input"]` straight to `spec.func(inp)`. The
+      repair therefore belongs at argument recovery inside `_domain_payload` (agent.py:7517), not in the extraction
+      path, and it must not become a licence to read an action out of prose.
+    - **The fix.** `_nested_argument` (agent.py:7483) with `_strip_serialized_quotes` (agent.py:7456), called at
+      agent.py:7549 just before `_domain_payload` returns. It only acts on a string that strip-parses — `json`
+      first, `ast.literal_eval` as the fallback for the single-quote/repr spelling — into a dict whose keys are a
+      subset of `{action, input}` (`_DOUBLE_WRAP_KEYS`, agent.py:7480) **and** whose nested `action` equals the
+      verb the router already resolved. A blob naming a different tool stays opaque, so the rule item 110 kept is
+      not quietly widened, and the recovery is one pass, not a recursive unwrap.
+    - **Red first.** `ReprWrappedArgumentTest` (tests/test_nested_envelope.py:147) carries the reported payload
+      byte-for-byte — backslashes doubled exactly as the step log shows them — across 8 legs: the reported shape,
+      the JSON spelling, surrounding whitespace, a mismatched inner verb staying a refusal, and the same recovery
+      through a `documents` action. Module: `Ran 22 tests … OK`.
+
+112. **Instruction prose no longer reaches a document, `add_table` exists, and both prompt carriers say so —
+    shipped 2026-12-24, no spend.** The same run wrote the model's own request into the user's file: paragraph 107
+    of `Log Intern.docx` read "a new table at the end of the document … Do not include the word counts." while the
+    document still held its original 7 tables.
+
+    - **Two causes, not one.** (a) `document_tools.edit_docx` matched branches by bare substring and ended with a
+      `text = instruction` fallback, so any prose it failed to understand was written verbatim as a paragraph body.
+      (b) the act the turn needed was invisible in every carrier the model could read: the `documents` description
+      was a single 426-character sentence and a budget-compacted turn sees only the brief — the *first sentence* cut
+      at `BRIEF_MAX_CHARS = 160` (tool_registry.py:39, `gen_tool_briefs.make_brief`) — so an act name parked in a
+      later clause could never be seen; `skills/core_tools/SKILL.md` listed
+      `append_paragraph | replace_text | add_table_row` and omitted `add_table` outright; and the routed prompt uses
+      `prompt_catalog.DESCRIPTIONS["documents"]` (prompt_catalog.py:86), which is catalog text rather than the
+      registry spec. Regenerating briefs from the old description changed nothing, which is what proved the brief
+      route was a dead end rather than a stale file.
+    - **Refusal, not substitution.** `_INSTRUCTION_MARKERS` (document_tools.py:54) feed `_INSTRUCTION_SHAPE_RE`
+      (:65) and the public `instruction_shaped()` (:68). `edit_docx` (:73) now anchors each branch with `re.match`
+      — `add paragraph:`/`append:`, `add table row: <index>|<col>|<col>`, `replace "old" with "new"`, `heading:` —
+      the fallback is gone, and every refusal says "Nothing was changed." `office_editor.safe_edit_docx` rejects
+      instruction-shaped `append_paragraph` text (office_editor.py:116) and gained the structured act `add_table`:
+      required `{columns, rows}`, optional `style` defaulting to `Table Grid` (:100, :130, :221).
+    - **Carrier parity, measured.** The `documents` description is restructured so the four act names sit inside the
+      first sentence (agent.py:9894): 448/500 chars, derived brief 159/160, all four acts still present once the
+      row is compacted. `tool_briefs.py` was regenerated with `gen_tool_briefs.py` rather than hand-edited (9,252 →
+      3,460 chars, 1 line changed), and prompt_catalog.py:86 names the same acts for the routed prompt.
+    - **The readout was lying too.** `file_tools._read_docx` (file_tools.py:57) skipped tables entirely, so a
+      verification pass that greps the readout for `21/12` could be satisfied by prose alone. It now walks
+      `doc.element.body.iterchildren()` so paragraphs and tables stay in document order and renders each row as
+      `" | ".join(cells)`. Verification — in the suite and in both scratch runs — is by table *structure* (count,
+      dimensions, header, cells) and never by date presence.
+    - **Manual deltas.** `skills/core_tools/SKILL.md` went 42,875 → **42,872** chars against
+      `MANUAL_BASELINE_CHARS = 42_888` (tests/test_skills_integration.py:61, asserted as an upper bound): the +12 of
+      `| add_table` is paid for in the same pass by trimming `files[write], not this tool.` to `files[write].`
+      (−15), so headroom moves 13 → 16 and the ratchet is *not* raised. The detailed refusal contract went to
+      `skills/windows-office/SKILL.md`, which has no ceiling: the `edit_safe` call shape and "a table is structure,
+      not prose".
+    - **Mutation evidence.** Reverting only the brief fails 5 of the 6 `PromptVisibilityTest` legs
+      (tests/test_docx_instruction_guard.py:225); reverting only the catalog line fails 4; growing the description
+      past 500 chars fails 7; the final tree reports `Ran 20 tests … OK`, and `test_documents_cluster`
+      `Ran 104 tests … OK`.
+    - **Live data, both halves done.** `scratch/repair_logintern.py --apply` deleted the single paragraph that
+      carries the marker *and* fails `instruction_shaped` — one paragraph fewer, tables unchanged at 7 — after a dry
+      run printed the whole 791-char target for review, keeping `Log Intern.bak_before_repair.docx`.
+      `scratch/apply_real_table.py` then re-ran the original request through `documents[edit_safe]` on the repaired
+      file: receipt `{"ok": true, "action": "add_table", "changes": 1}`, tables 7 → **8**, new table 3×3
+      `Table Grid`, header and both row dates matching the request exactly, instruction prose absent, readback
+      19,914 chars showing the rows. `Log Intern.bak_before_table.docx` is kept beside it. `_stage_undo` is mocked
+      in that scratch run so the live undo stack is not written into.
+    - **Suite attribution.** The 36-module sweep is 33 green. The 3 reds share one line — `Cannot audit Python
+      sandbox read root … Windows error 122` at python_sandbox.py:726 — and are not mine: empty diffstat on every
+      file they touch, no import of anything in this commit from `python_sandbox.py`, two of the three passing when
+      run solo (92.3 s, 139.1 s), `run_python` succeeding 4/4 outside the suite, and the repo already records them
+      as contention flakes (docs/KESTREL_AUTONOMY_ROADMAP.md:309). Collector caveat learned the hard way: the app
+      prints its own `ERROR:` lines, so a sweep is counted by the `^FAIL: <name> (tests.` header, and a chained
+      sweep's exit code only reflects its last command.
+    - **Not done.** `documents[read]` goes through Word COM (`office_control.read_word_doc`), so whether the *read*
+      act surfaces table cells is unverified and the catalog wording deliberately does not claim it. The `onnx`
+      pin, the wake-word modules and `vibe_videos/` in the same working tree belong to another session and are not
+      staged here.
+
 ## 15. Where this step's evidence lives
 
 Nothing needed to reproduce a number by hand: `scratch/baseline_4a7fa32.txt` +

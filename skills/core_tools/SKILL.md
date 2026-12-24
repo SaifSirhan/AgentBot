@@ -658,9 +658,9 @@ DOCUMENTS
     "language" — Word's default language for new documents. Input: locale.
     "edit_safe" — locked, atomic Word edit from a JSON object (or JSON
       string): {"filepath": "...", "action": "append_paragraph |
-      replace_text | add_table_row", "data": {...}}. Returns {"ok": true, ...}
+      replace_text | add_table | add_table_row", "data": {...}}. Returns {"ok": true, ...}
       or {"ok": false, "retryable": false, "error": {...}}. Use it for every
-      .docx body change; plain text is files[write], not this tool.
+      .docx body change; plain text is files[write].
     "edit" — edit an existing DOCX, XLSX, PPTX, or PDF. Input:
       "filepath|instruction" (absolute path | plain-language edit); the file is
       backed up first. Example:
