@@ -195,8 +195,20 @@ TEXT_COLUMN_BASELINE_W = 900
 TEXT_COLUMN_W = TEXT_COLUMN_BASELINE_W + 20
 NAV_RAIL_W = 104
 TASK_WORKSPACE_H = 184
+TASK_WORKSPACE_MIN_H = 120
+CHAT_PANE_MIN_H = 260
+TASK_COLUMN_MIN_W = 180
 CARD_PAD = 10
 CARD_SPACING = 16
+
+# Copyable text. Every display label takes both selection flags so a caret and
+# Shift+arrows work next to dragging with the mouse. Sites union these onto
+# whatever they already declare, so prose keeps LinksAccessibleByMouse.
+SELECTABLE_TEXT = (
+    Qt.TextInteractionFlag.TextSelectableByMouse
+    | Qt.TextInteractionFlag.TextSelectableByKeyboard
+)
+SPLITTER_HANDLE_W = 8
 
 # Phase 6b — panel refresh cadence (all timers live on the GUI thread; Phase
 # 5a showed a QTimer created off-thread never fires). Sections size to their
@@ -368,6 +380,25 @@ def zero_layout(layout):
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(0)
     return layout
+
+
+def make_selectable(widget):
+    """Union the selection flags onto a display widget, keeping what it had."""
+    widget.setTextInteractionFlags(
+        widget.textInteractionFlags() | SELECTABLE_TEXT)
+    return widget
+
+
+def make_children_selectable(widget):
+    """Selectability for every QLabel a card built, including nested ones.
+
+    A card's text lives in a handful of small labels created in loops; tagging
+    them from the container keeps the read-only guarantee in one place instead
+    of one call per label.
+    """
+    for label in widget.findChildren(QLabel):
+        make_selectable(label)
+    return widget
 
 
 _CODE_FENCE_RE = re.compile(r"```([a-zA-Z0-9_+.-]*)\n?(.*?)```", re.DOTALL)
@@ -1486,6 +1517,7 @@ class CodeBlock(QFrame):
         self.code_label = QLabel(code)
         self.code_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.TextSelectableByKeyboard
         )
         self.code_label.setWordWrap(False)
         self.code_label.setStyleSheet(
@@ -1555,13 +1587,25 @@ class ActivityChip(QWidget):
         head_row.addWidget(self.chevron)
 
         label = QLabel(summary)
+        self.label = label
         label.setProperty("tone", "dim")
         label.setStyleSheet(
             f'font-family: "{FONT_UI}"; font-size: 11px;'
         )
+        make_selectable(label)
         head_row.addWidget(label)
         head_row.addStretch(1)
         self.header.mousePressEvent = self._on_click
+        # A selectable label consumes the press, so the header handler never
+        # fires for clicks landing on the summary text. Toggling from the
+        # release instead keeps the click working and leaves a real drag-select
+        # alone: if text ended up selected, the click was meant for copying.
+        def _release_after_select(event):
+            QLabel.mouseReleaseEvent(label, event)
+            if not label.selectedText():
+                self._on_click(event)
+
+        label.mouseReleaseEvent = _release_after_select
 
         outer.addWidget(self.header)
 
@@ -1704,6 +1748,7 @@ class MessageBase(ShrinkableWidget):
         lbl.setMinimumWidth(0)
         lbl.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.TextSelectableByKeyboard
             | Qt.TextInteractionFlag.LinksAccessibleByMouse
         )
         lbl.setOpenExternalLinks(True)
@@ -1806,8 +1851,7 @@ class ReadyMessage(MessageBase):
         label.setStyleSheet("font-size: 15px; font-weight: 700;")
         label.setWordWrap(True)
         label.setMinimumWidth(0)
-        label.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse)
+        make_selectable(label)
         self._col_layout.addWidget(label)
 
 
@@ -1823,8 +1867,7 @@ class SystemMessage(MessageBase):
         label.setText(f"<b>[SYSTEM]</b>&#160;{safe}")
         label.setWordWrap(True)
         label.setMinimumWidth(0)
-        label.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse)
+        make_selectable(label)
         label.setStyleSheet("font-size: 15px;")
         self._col_layout.addWidget(label)
 
@@ -1841,8 +1884,7 @@ class HelpMessage(MessageBase):
         label.setMinimumWidth(0)
         label.setAlignment(
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-        label.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse)
+        make_selectable(label)
         label.setStyleSheet(
             f'font-family: "{FONT_MONO}"; font-size: 13px;')
         self._col_layout.addWidget(label)
@@ -1865,9 +1907,7 @@ class UntrustedTextMessage(MessageBase):
             caption.setProperty("tone", "dim")
             caption.setTextFormat(Qt.TextFormat.PlainText)
             caption.setWordWrap(True)
-            caption.setTextInteractionFlags(
-                Qt.TextInteractionFlag.TextSelectableByMouse
-            )
+            make_selectable(caption)
             self._col_layout.addWidget(caption)
             self.source_label = caption
 
@@ -1877,10 +1917,7 @@ class UntrustedTextMessage(MessageBase):
         body.setText(text)
         body.setWordWrap(True)
         body.setMinimumWidth(0)
-        body.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-            | Qt.TextInteractionFlag.TextSelectableByKeyboard
-        )
+        make_selectable(body)
         body.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
@@ -2165,6 +2202,7 @@ class BrowserApprovalCard(QFrame):
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._expire)
         self._timer.start(timeout_ms)
+        make_children_selectable(self)
 
     def _add_marked_screenshot(self, png, x, y):
         pix = QPixmap()
@@ -2330,6 +2368,7 @@ class CopilotApprovalCard(QFrame):
         self._timer.timeout.connect(self._tick)
         self._timer.start()
         self._update_countdown()
+        make_children_selectable(self)
 
     def _update_countdown(self):
         seconds = max(1, (self._remaining_ms + 999) // 1000)
@@ -2512,6 +2551,7 @@ class QoderApprovalCard(QFrame):
         self._timer.timeout.connect(self._tick)
         self._timer.start()
         self._update_countdown()
+        make_children_selectable(self)
 
     def text(self):
         return "\n".join(label.text() for label in self.findChildren(QLabel))
@@ -3287,7 +3327,10 @@ class TaskWorkspace(QFrame):
     def __init__(self):
         super().__init__()
         self.setObjectName("taskWorkspace")
-        self.setFixedHeight(TASK_WORKSPACE_H)
+        # Height comes from the chat/workspace splitter now, so this is a floor
+        # rather than a fixed size: it keeps the live activity lines from being
+        # crushed to nothing when the handle is dragged down.
+        self.setMinimumHeight(TASK_WORKSPACE_MIN_H)
         self.setStyleSheet(
             f"""
             QFrame#taskWorkspace {{
@@ -3312,6 +3355,7 @@ class TaskWorkspace(QFrame):
 
         self.task_label = QLabel("No active task")
         self.task_label.setWordWrap(True)
+        make_selectable(self.task_label)
         self.task_label.setStyleSheet(
             f"color: {COLOR_TEXT_USER}; font-family: \"{FONT_UI}\"; "
             "font-size: 14px; font-weight: bold;")
@@ -3320,16 +3364,11 @@ class TaskWorkspace(QFrame):
         self.steps_label = QLabel("Activity will appear here while Kestrel works.")
         self.steps_label.setWordWrap(True)
         self.steps_label.setTextFormat(Qt.TextFormat.PlainText)
+        make_selectable(self.steps_label)
         self.steps_label.setStyleSheet(
             f"color: {COLOR_TEXT_MID}; font-family: \"{FONT_MONO}\"; "
             "font-size: 10px;")
         live_layout.addWidget(self.steps_label, 1)
-        layout.addWidget(live, 3)
-
-        separator = QFrame()
-        separator.setFixedWidth(1)
-        separator.setStyleSheet(f"background: {COLOR_BORDER};")
-        layout.addWidget(separator)
 
         ledger = QWidget()
         ledger_layout = zero_layout(QVBoxLayout(ledger))
@@ -3356,7 +3395,22 @@ class TaskWorkspace(QFrame):
         self._ledger_list_layout.setSpacing(4)
         ledger_layout.addLayout(self._ledger_list_layout)
         ledger_layout.addStretch(1)
-        layout.addWidget(ledger, 2)
+
+        # The two columns divide the workspace width now instead of holding a
+        # fixed 3:2 share, so the handle replaces the old 1px separator frame.
+        self.columns = QSplitter(Qt.Orientation.Horizontal)
+        self.columns.setObjectName("taskColumns")
+        self.columns.setHandleWidth(SPLITTER_HANDLE_W)
+        self.columns.setChildrenCollapsible(False)
+        self.columns.addWidget(live)
+        self.columns.addWidget(ledger)
+        self.columns.setStretchFactor(0, 3)
+        self.columns.setStretchFactor(1, 2)
+        live.setMinimumWidth(TASK_COLUMN_MIN_W)
+        ledger.setMinimumWidth(TASK_COLUMN_MIN_W)
+        inner = TEXT_COLUMN_W - 32 - SPLITTER_HANDLE_W
+        self.columns.setSizes([inner * 3 // 5, inner * 2 // 5])
+        layout.addWidget(self.columns)
 
     def set_ledger_state(self, state):
         tasks = list(state.get("tasks") or [])
@@ -3485,6 +3539,7 @@ class StateBar(QFrame):
         for state in self.STATES:
             label = QLabel(state)
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            make_selectable(label)
             row.addWidget(label)
             self.labels[state] = label
         row.addStretch(1)
@@ -5166,8 +5221,21 @@ class AgentWindow(QMainWindow):
             self._on_task_focus_requested)
         self.ledger_updated.connect(
             self.task_workspace.set_ledger_state)
-        conversation_layout.addWidget(self.page_stack, 1)
-        conversation_layout.addWidget(self.task_workspace)
+        # Chat above, workspace below, one draggable seam between them. The
+        # stack is the top pane rather than the chat alone so the memory page
+        # keeps switching inside the same resizable slot, and the log panel
+        # still appends to _main_col_layout underneath both.
+        self.chat_splitter = QSplitter(Qt.Orientation.Vertical)
+        self.chat_splitter.setObjectName("chatSplit")
+        self.chat_splitter.setHandleWidth(SPLITTER_HANDLE_W)
+        self.chat_splitter.setChildrenCollapsible(False)
+        self.chat_splitter.addWidget(self.page_stack)
+        self.chat_splitter.addWidget(self.task_workspace)
+        self.chat_splitter.setStretchFactor(0, 1)
+        self.chat_splitter.setStretchFactor(1, 0)
+        self.page_stack.setMinimumHeight(CHAT_PANE_MIN_H)
+        self.chat_splitter.setSizes([CHAT_PANE_MIN_H, TASK_WORKSPACE_H])
+        conversation_layout.addWidget(self.chat_splitter, 1)
         self._main_col_layout = conversation_layout
         body.addWidget(self.conversation_column)
 

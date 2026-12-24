@@ -137,8 +137,13 @@ class CopilotGuiTests(unittest.TestCase):
             sum(isinstance(w, QMainWindow) for w in self.app.topLevelWidgets()), 1)
         self.assertFalse(any(
             isinstance(w, QDialog) for w in self.app.topLevelWidgets()))
-        self.assertFalse(any(
-            isinstance(w, QSplitter) for w in self.window.findChildren(QSplitter)))
+        # Copilot gets no surface of its own: the only splitters in the shell
+        # are the approved chat/workspace and workspace-column seams.
+        self.assertEqual(
+            sorted(splitter.objectName()
+                   for splitter in self.window.findChildren(QSplitter)),
+            ["chatSplit", "taskColumns"],
+        )
 
     def test_each_main_turn_gets_a_fresh_approval_bridge(self):
         self.start_turn("first request")

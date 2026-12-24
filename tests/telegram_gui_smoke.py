@@ -32,7 +32,8 @@ for _ in range(20):
 
 # --- Single-screen shell -------------------------------------------------
 assert isinstance(w, QMainWindow)
-assert not w.findChildren(QSplitter)
+assert sorted(s.objectName() for s in w.findChildren(QSplitter)) == [
+    "chatSplit", "taskColumns"]
 assert not w.findChildren(g.RightPanel)
 assert list(w.nav_rail.buttons) == [
     "Kestrel", "Tasks", "Files", "Voice", "Memory", "Settings"]

@@ -276,10 +276,18 @@ class CapabilityHealthWindowTests(unittest.TestCase):
         button = self.window.state_bar.health_button
         self.assertTrue(button.isVisible())
         self.assertEqual(button.text(), "CAPABILITIES // CHECKING")
-        self.assertFalse(self.window.findChildren(QSplitter))
+        self.assertEqual(
+            sorted(splitter.objectName()
+                   for splitter in self.window.findChildren(QSplitter)),
+            ["chatSplit", "taskColumns"],
+        )
         self.assertFalse(self.window.findChildren(g.RightPanel))
         self.assertEqual(len(self.window.findChildren(QMainWindow)), 0)
+        # The workspace still opens at the approved height; it is only no
+        # longer pinned there.
         self.assertEqual(self.window.task_workspace.height(), g.TASK_WORKSPACE_H)
+        self.assertEqual(self.window.task_workspace.minimumHeight(),
+                         g.TASK_WORKSPACE_MIN_H)
 
     def test_health_update_leaves_header_state_and_task_workspace_untouched(self):
         header = self.window.header_status.text()

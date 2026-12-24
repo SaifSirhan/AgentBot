@@ -212,7 +212,11 @@ class MemoryNavigationTests(unittest.TestCase):
 
         self.assertIs(window.page_stack.currentWidget(), window.memory_view)
         self.assertFalse(window.composer.isVisible())
-        self.assertFalse(window.findChildren(QSplitter))
+        self.assertEqual(
+            sorted(splitter.objectName()
+                   for splitter in window.findChildren(QSplitter)),
+            ["chatSplit", "taskColumns"],
+        )
         self.assertEqual(window.findChildren(QMainWindow), [])
 
         window.memory_view.back_button.click()
