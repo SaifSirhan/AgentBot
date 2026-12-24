@@ -7330,6 +7330,19 @@ store: the shipped arm is
 `65fad9ea` / `8a28bb59`, and its three comparators are `2026-12-09T11-58-00_9ce080f8` (`all`, no reword),
 `2026-12-09T12-03-05_d8304079` (retrieval K=8, no reword) and `2026-12-09T12-19-54_eb9b8f96` (`all`, reword).
 
+**The 2026-12-24 documents slice (§14 items 111–112) adds:** the durable half is committed, which is why this entry is
+short — `tests/test_nested_envelope.py::ReprWrappedArgumentTest` (8 legs, the reported repr-dict payload byte-for-byte)
+and `tests/test_docx_instruction_guard.py` (20 legs: the reported prose verbatim, the refusal contract, the table
+structure assertions, and `PromptVisibilityTest`'s six carrier legs). The mutation check that makes the carrier legs
+worth having is `scratch/mutate_brief.py`: brief reverted → 5 of 6 fail, catalog line reverted → 4 fail, description
+grown past 500 chars → 7 fail, final tree → 0. `scratch/measure_manual.py` and `scratch/plan_manual.py` are the two
+readers behind the 42,872 / 42,888 figure, and they count the way the guard does because `skills/core_tools/SKILL.md`
+carries CRLF endings. `scratch/repair_logintern.py` (dry run by default, `--apply` to write) and
+`scratch/apply_real_table.py` are the live-document half; both were run against
+`C:\Users\USER\Downloads\LI Documents\Log Intern.docx`, whose two pre-edit copies — `Log Intern.bak_before_repair.docx`
+and `Log Intern.bak_before_table.docx` — sit beside it. Scratch is gitignored, so the code-shaped evidence is the tests
+and the prose-shaped evidence is §14; nothing in this entry needs a log to be re-derived.
+
 ## 16. Appendix F — the standalone roster
 
 Written 2026-12-07, while documenting step 8b, because four places cite "§F" as the authority for leaving a
