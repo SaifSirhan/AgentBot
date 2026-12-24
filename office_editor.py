@@ -6,8 +6,15 @@ import tempfile
 import threading
 from pathlib import Path
 
+from document_tools import instruction_shaped
+
 __all__ = ["safe_edit_docx"]
 _EDIT_LOCK = threading.Lock()
+
+# A table built without a style has no borders, which reads as a blank stretch of
+# page rather than a table. "Table Grid" is the built-in Word style that draws
+# them, and it is what a bordered logbook table needs.
+_DEFAULT_TABLE_STYLE = "Table Grid"
 
 
 def safe_edit_docx(filepath, action, data):
@@ -87,9 +94,14 @@ def safe_edit_docx(filepath, action, data):
             "append_paragraph": ({"text"}, {"style"}),
             "replace_text": ({"old", "new"}, set()),
             "add_table_row": ({"table_index", "values"}, set()),
+            # Structure, not prose: `columns` is the header row and `rows` the
+            # body, so a caller that wants a table describes it instead of
+            # writing a request for one into `text`.
+            "add_table": ({"columns", "rows"}, {"style"}),
         }
         if not isinstance(action, str) or action not in schemas:
-            return error("INVALID_ACTION", "Use append_paragraph, replace_text, or add_table_row.")
+            return error("INVALID_ACTION",
+                         "Use append_paragraph, replace_text, add_table_row, or add_table.")
         if not isinstance(data, dict):
             return error("INVALID_DATA", "data must be a dictionary.")
         required, optional = schemas[action]
@@ -98,6 +110,14 @@ def safe_edit_docx(filepath, action, data):
 
         if action == "append_paragraph":
             require_text(data["text"], "text")
+            # A caller that meant "build a table" pastes its own instruction into
+            # `text`, and the document ends up holding the request. Structured
+            # acts are the way to say that; a paragraph is not.
+            if instruction_shaped(data["text"]):
+                raise ValueError(
+                    "text reads as an instruction to build content rather than as "
+                    "content. Use add_table or add_table_row for a table, and put "
+                    "only the words you want on the page in text.")
             if "style" in data:
                 require_text(data["style"], "style")
                 if not data["style"]:
@@ -107,6 +127,27 @@ def safe_edit_docx(filepath, action, data):
             require_text(data["new"], "new")
             if not data["old"]:
                 raise ValueError("old must not be empty.")
+        elif action == "add_table":
+            columns = data["columns"]
+            rows = data["rows"]
+            if not isinstance(columns, list) or not columns:
+                raise ValueError("columns must be a non-empty list of header strings.")
+            if not isinstance(rows, list) or not rows:
+                raise ValueError("rows must be a non-empty list of row lists.")
+            for value in columns:
+                require_text(value, "Each column header")
+            for row in rows:
+                if not isinstance(row, list):
+                    raise ValueError("rows must be a list of lists of strings.")
+                if len(row) != len(columns):
+                    raise ValueError(
+                        f"each row must hold exactly {len(columns)} values.")
+                for value in row:
+                    require_text(value, "Each table value")
+            if "style" in data:
+                require_text(data["style"], "style")
+                if not data["style"]:
+                    raise ValueError("style must not be empty.")
         else:
             if type(data["table_index"]) is not int or data["table_index"] < 0:
                 raise ValueError("table_index must be a nonnegative integer (zero-based).")
@@ -176,6 +217,25 @@ def safe_edit_docx(filepath, action, data):
                 changes += replace_in_runs(paragraph, old, new)
             if not matched:
                 return error("TEXT_NOT_FOUND", "No literal match in supported body paragraphs or table cells.")
+
+        elif action == "add_table":
+            table = document.add_table(rows=1, cols=len(data["columns"]))
+            wanted = data.get("style") or _DEFAULT_TABLE_STYLE
+            try:
+                table.style = wanted
+            except KeyError:
+                if data.get("style"):
+                    raise ValueError(
+                        f"The requested table style '{wanted}' does not exist.") from None
+                # A template with no built-in bordered style still takes the
+                # table; failing the caller's edit over a cosmetic default would
+                # refuse the content they asked for.
+            for cell, value in zip(table.rows[0].cells, data["columns"]):
+                cell.text = value
+            for row in data["rows"]:
+                for cell, value in zip(table.add_row().cells, row):
+                    cell.text = value
+            changes = 1
 
         else:
             index, values = data["table_index"], data["values"]

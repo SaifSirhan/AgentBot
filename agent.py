@@ -1,6 +1,7 @@
 import subprocess
 import os
 import asyncio
+import ast
 import difflib
 import fnmatch
 import json
@@ -3291,6 +3292,21 @@ def write_file(filename, content, folder=None):
         return f"ERROR: {e}"
 
 
+# Reading bytes as UTF-8 is right for source and text and useless for a container
+# format: a .docx opened that way comes back as zip noise beginning `PK`, so a
+# turn asked to "read the logbook" sees nothing it can check its own edit against.
+DOCUMENT_EXTS = (".docx", ".xlsx", ".xlsm", ".pptx", ".pdf")
+
+
+def _slurp_file(path):
+    """Return a file's readable text, extracting Office and PDF containers."""
+    if os.path.splitext(path)[1].lower() in DOCUMENT_EXTS:
+        import file_tools
+        return file_tools.read_file(path)
+    with open(path, "r", encoding="utf-8", errors="ignore") as handle:
+        return handle.read()
+
+
 def read_file(path):
     import os
 
@@ -3300,15 +3316,13 @@ def read_file(path):
 
     # 1. Try as-is
     if os.path.isfile(path):
-        with open(path, "r", encoding="utf-8", errors="ignore") as f:
-            return f.read()
+        return _slurp_file(path)
 
     # 2. Prepend C:\ if it looks like "Users\..." was typed
     if not path.startswith(("C:", "c:", "\\\\", "/")):
         candidate = "C:\\" + path
         if os.path.isfile(candidate):
-            with open(candidate, "r", encoding="utf-8", errors="ignore") as f:
-                return f.read()
+            return _slurp_file(candidate)
 
     # 3. Search by basename in common folders
     basename = os.path.basename(path).lower()
@@ -3325,8 +3339,7 @@ def read_file(path):
                 for name in files:
                     if name.lower() == basename:
                         full = os.path.join(dirpath, name)
-                        with open(full, "r", encoding="utf-8", errors="ignore") as f:
-                            return f"[Found at: {full}]\n\n" + f.read()
+                        return f"[Found at: {full}]\n\n" + _slurp_file(full)
 
     return f"ERROR: could not find file '{path}'. Tried as-is, with C:\\ prepended, and searched Downloads/Desktop/Documents for '{basename}'."
 
@@ -7440,6 +7453,67 @@ OBJECT_INPUT_MEMBERS = frozenset({("memory", "remember"), ("media", "musicapp"),
                                   ("calendar", "create"), ("calendar", "update")})
 
 
+def _strip_serialized_quotes(text):
+    """Drop quote marks a serialized argument picked up around its own value.
+
+    A reply that hand-serializes a call often leaves one delimiter behind, so the
+    recovered path arrives as `C:\\x.docx"`. Only a balanced pair, or a single
+    quote with no partner anywhere in the value, is noise: `patch` carries text
+    with real quotation marks in it, and those must survive untouched.
+    """
+    for mark in ('"', "'"):
+        if len(text) > 1 and text.startswith(mark) and text.endswith(mark):
+            return text[1:-1]
+    for mark in ('"', "'"):
+        if text.endswith(mark) and not text.startswith(mark) \
+                and text.count(mark) == 1:
+            return text[:-1]
+        if text.startswith(mark) and not text.endswith(mark) \
+                and text.count(mark) == 1:
+            return text[1:]
+    return text
+
+
+# A double-wrapped call carries nothing but the verb and its own argument. Any
+# extra key is a structured payload -- `documents[edit_safe]`'s filepath, action
+# and data -- that must travel whole.
+_DOUBLE_WRAP_KEYS = frozenset({"action", "input"})
+
+
+def _nested_argument(value, action):
+    """The argument a call object serialized inside `input`, or None.
+
+    `promote_nested_input` reads a nested JSON object, but a model that pastes a
+    Python `repr` -- single quotes, so not JSON -- is refused on purpose by
+    `_nested_call`, and the whole blob then reaches the member handler as if it
+    were the argument text. That is not a routing question here: the verb is
+    already resolved by the time this runs, so the blob may only be opened when
+    it names that same verb and holds nothing else. A reply that disagrees with
+    itself keeps its old opaque argument rather than picking one reading.
+    """
+    if not isinstance(value, str) or not action:
+        return None
+    text = value.strip()
+    if not (text.startswith("{") and text.endswith("}")):
+        return None
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        try:
+            parsed = ast.literal_eval(text)
+        except (ValueError, SyntaxError):
+            return None
+    if not isinstance(parsed, dict) or set(parsed) - _DOUBLE_WRAP_KEYS:
+        return None
+    nested = parsed.get("action")
+    if not isinstance(nested, str) or nested.strip().lower() != action.lower():
+        return None
+    argument = parsed.get("input")
+    if not isinstance(argument, str) or not argument.strip():
+        return None
+    return _strip_serialized_quotes(argument.strip())
+
+
 def _domain_payload(raw_tool, action, inp):
     """The object a cluster validates, from any spelling of the call.
 
@@ -7472,6 +7546,9 @@ def _domain_payload(raw_tool, action, inp):
     for key, value in siblings.items():
         if key in declared and key not in payload and key != "input":
             payload[key] = value
+    recovered = _nested_argument(payload.get("input"), payload.get("action"))
+    if recovered is not None:
+        payload["input"] = recovered
     return payload
 
 
@@ -9810,13 +9887,18 @@ def _build_tool_registry():
         ToolSpec(
             name="documents",
             description=(
-                "Work on a document with one action: edit applies an "
-                "instruction to a .docx, .xlsx, .pptx or .pdf using "
-                "'filepath|instruction', edit_safe makes one locked Word change "
-                "from a {filepath, action, data} object, read returns a Word "
-                "file's text, inspect reports a .docx's structure, language sets "
-                "Word's default locale. Input: {\"action\": one of those, "
-                "\"input\": the argument}."),
+                # A budget-compacted turn sees only the brief, and a brief is the
+                # first sentence alone (gen_tool_briefs.py). The editor act names
+                # therefore have to sit inside that first sentence; `add_table`
+                # parked in a later clause is a fact no pruned prompt can act on.
+                "Work on a document: read, inspect, language, edit, or "
+                "edit_safe; edit_safe runs one locked Word act - "
+                "append_paragraph, replace_text, add_table, add_table_row. "
+                "edit takes 'filepath|instruction' prose for a .docx, .xlsx, "
+                ".pptx or .pdf and keeps a backup; it refuses prose that only "
+                "describes a table. read returns a Word file's text, inspect "
+                "reports its structure, language sets Word's locale. Input: "
+                "{\"action\": one of those, \"input\": the argument}."),
             input_schema={
                 "type": "object",
                 "properties": {

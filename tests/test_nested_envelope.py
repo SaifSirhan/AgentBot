@@ -135,6 +135,102 @@ class NestedDispatchTest(unittest.TestCase):
             spec.action_effects["write"])
 
 
+# The call a live turn actually produced on 2026-12-22, recorded as
+# `Action: files[read]({'action': 'read', 'input': 'C:\\...Log Intern.docx"'})`.
+# The verb sits beside `tool`, so the pair resolves; the argument arrives as a
+# Python `repr` with a stray quote left at the end of the path.
+LOG_INTERN = r"C:\Users\USER\Downloads\LI Documents\Log Intern.docx"
+REPORTED_INPUT = ("{'action': 'read', 'input': '"
+                  + LOG_INTERN.replace("\\", "\\\\") + "\"'}")
+
+
+class ReprWrappedArgumentTest(unittest.TestCase):
+    """A `repr`-style call object inside `input` must not become the argument.
+
+    `_nested_call` parses JSON only, and that is deliberate: `action_of` must not
+    read a verb out of text that only looks like a call, which is why
+    `test_prose_input_is_not_mistaken_for_a_nested_call` pins the same shape as
+    actionless. The gap was one step later. Once a sibling `action` had already
+    resolved the pair, nothing opened the blob, so `read_file` was handed the
+    serialized object as if it were a path and answered with `[not found: ...]`.
+    Opening it cannot change routing here, because the verb inside has to match
+    the verb already resolved.
+    """
+
+    def _run(self, call, handler):
+        seen = []
+
+        def record(text):
+            seen.append(text)
+            return "READ"
+
+        with mock.patch.object(agent, handler, side_effect=record), \
+                mock.patch.object(agent, "_stage_undo", return_value=None):
+            result = agent._execute_tool_impl(call)
+        return result, seen
+
+    def test_the_reported_repr_blob_reaches_the_handler_as_a_plain_path(self):
+        result, seen = self._run(
+            {"tool": "files", "action": "read", "input": REPORTED_INPUT},
+            "read_file")
+        self.assertEqual(result, "READ")
+        self.assertEqual(seen, [LOG_INTERN])
+
+    def test_the_same_blob_on_the_documents_cluster_is_unwrapped_too(self):
+        result, seen = self._run(
+            {"tool": "documents", "action": "read", "input": REPORTED_INPUT},
+            "read_word_doc")
+        self.assertEqual(result, "READ")
+        self.assertEqual(seen, [LOG_INTERN])
+
+    def test_a_clean_repr_blob_is_unwrapped(self):
+        blob = repr({"action": "read", "input": LOG_INTERN})
+        _, seen = self._run(
+            {"tool": "files", "action": "read", "input": blob}, "read_file")
+        self.assertEqual(seen, [LOG_INTERN])
+
+    def test_a_blob_naming_a_different_verb_keeps_the_siblings_routing(self):
+        # Recovery must not become a second route: the write the blob asks for is
+        # not the read the envelope chose, so nothing is opened.
+        blob = repr({"action": "write", "input": "x|y"})
+        result, seen = self._run(
+            {"tool": "files", "action": "read", "input": blob}, "read_file")
+        self.assertEqual(seen, [blob])
+        self.assertEqual(result, "READ")
+
+    def test_an_object_with_extra_fields_travels_whole(self):
+        # `documents[edit_safe]` takes a structured argument. Its own `action` key
+        # is not a double wrap, and flattening it would break the editor.
+        payload = {"filepath": LOG_INTERN, "action": "append_paragraph",
+                   "data": {"text": "Notes"}}
+        _, seen = self._run(
+            {"tool": "documents", "action": "edit_safe", "input": repr(payload)},
+            "edit_docx_safe")
+        self.assertEqual(seen, [repr(payload)])
+
+    def test_a_represented_call_without_an_input_stays_opaque(self):
+        blob = repr({"action": "read"})
+        _, seen = self._run(
+            {"tool": "files", "action": "read", "input": blob}, "read_file")
+        self.assertEqual(seen, [blob])
+
+    def test_a_repr_blob_with_no_sibling_action_is_still_refused(self):
+        # Reading a verb out of opaque text is the thing `_nested_call` refuses.
+        # Unwrapping an argument must not smuggle that permission back in.
+        result, seen = self._run(
+            {"tool": "files", "input": REPORTED_INPUT}, "read_file")
+        self.assertEqual(seen, [])
+        self.assertTrue(str(result).startswith("ERROR:"), result)
+
+    def test_quoted_text_that_is_not_a_call_survives(self):
+        # `patch` carries real quotation marks in its payload. Only a lone
+        # unpaired delimiter at the very edge is serialization noise.
+        text = "notes.txt|||old|||he said \"hi\""
+        _, seen = self._run(
+            {"tool": "files", "action": "patch", "input": text}, "patch_file")
+        self.assertEqual(seen, [text])
+
+
 class GroupModeTest(unittest.TestCase):
     """Group turns are gated on the resolved pair, so the spelling now matters.
 
