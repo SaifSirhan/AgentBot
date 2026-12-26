@@ -399,6 +399,74 @@ class MultiMonitorAgentRoutingTests(unittest.TestCase):
         fake.screenshot_background.assert_called_once_with("Stremio", display=1)
         vision.assert_called_once()
 
+    def test_a_display_named_only_in_the_window_text_still_asks(self):
+        # The capture layer reads a display out of the window text as well, so the
+        # arguments can name nothing while the shot holds the second screen. Only
+        # the report line says what was really grabbed, and the gate has to agree
+        # with the image rather than with the request.
+        second = SHOT_OK.replace("(primary monitor at 0,0)",
+                                 "(display 2 at -1440,123)")
+        fake = mock.Mock()
+        fake.screenshot_background.return_value = second
+        with mock.patch.object(agent, "_os_control_module",
+                               return_value=fake), \
+             mock.patch.object(agent, "describe_image",
+                               return_value="Search - 400,40") as vision, \
+             mock.patch.object(agent.kali_bus, "request_action_approval",
+                               return_value=False) as ask:
+            out = agent.screenshot_background("Stremio on display 2")
+
+        self.assertTrue(ask.called,
+                        "the second screen left without being asked about")
+        self.assertIn("display 2", ask.call_args.args[0])
+        vision.assert_not_called()
+        self.assertIn("not approved", out.lower())
+
+    def test_an_all_display_report_asks_about_every_screen(self):
+        # The widest shot is also the one no argument named: a title that reads as
+        # every screen reaches this branch, and the card has to say so in the same
+        # words the user would use for their whole desktop.
+        wide = SHOT_OK.replace("(primary monitor at 0,0)",
+                              "(all displays at -1440,0)")
+        fake = mock.Mock()
+        fake.screenshot_background.return_value = wide
+        with mock.patch.object(agent, "_os_control_module",
+                               return_value=fake), \
+             mock.patch.object(agent, "describe_image",
+                               return_value="Search - 400,40") as vision, \
+             mock.patch.object(agent.kali_bus, "request_action_approval",
+                               return_value=False) as ask:
+            out = agent.screenshot_background("Stremio")
+
+        self.assertIn("every display", ask.call_args.args[0])
+        vision.assert_not_called()
+        self.assertIn("not approved", out.lower())
+
+    def test_a_report_that_names_no_surface_falls_back_to_the_arguments(self):
+        # An unreadable report is neither proof of a second screen nor proof of
+        # its absence, so the ask follows the request instead of guessing open
+        # or shut. Every real capture names its surface; this pins the fallback.
+        bare = "Screenshot saved: C:\\tmp\\screen.png\nImage: 800x600 pixels\n"
+        fake = mock.Mock()
+        fake.screenshot_background.return_value = bare
+        with mock.patch.object(agent, "_os_control_module",
+                               return_value=fake), \
+             mock.patch.object(agent, "describe_image",
+                               return_value="Search - 400,40"), \
+             mock.patch.object(agent.kali_bus, "request_action_approval") as ask:
+            agent.screenshot_background("Stremio")
+        ask.assert_not_called()
+
+        fake.reset_mock()
+        with mock.patch.object(agent, "_os_control_module",
+                               return_value=fake), \
+             mock.patch.object(agent, "describe_image",
+                               return_value="Search - 400,40"), \
+             mock.patch.object(agent.kali_bus, "request_action_approval",
+                               return_value=False) as ask:
+            agent.screenshot_background("@2|Stremio")
+        self.assertIn("display 2", ask.call_args.args[0])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

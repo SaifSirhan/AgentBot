@@ -7428,6 +7428,33 @@ def _display_egress_label(display):
     return "every display" if selector == 0 else f"display {selector}"
 
 
+# os_control writes one report line, built from the index it actually grabbed,
+# so this reads the outcome rather than the request.
+_CAPTURED_SURFACE = re.compile(
+    r"pixels \((?P<label>primary monitor|all displays|display \d+) at ")
+
+
+def _captured_egress_label(result, display):
+    """Name the surface this capture really holds, or None for the primary screen.
+
+    Consent has to cover the image about to be sent, which is not always the
+    image that was asked for: the capture layer also reads a display out of the
+    window text, so "Stremio on display 2" reaches the second screen with no
+    selector in the arguments and nothing for the argument-based label to see.
+    Judging the report closes that gap for every address form the parser has,
+    including ones added later. A report this cannot read, or one that names the
+    primary screen, keeps the answer the arguments give: the wider of the two
+    decides, so a cleared ask means both agree nothing new was taken.
+    """
+    match = _CAPTURED_SURFACE.search(result or "")
+    if match is None:
+        return _display_egress_label(display)
+    label = match.group("label")
+    if label == "primary monitor":
+        return _display_egress_label(display)
+    return "every display" if label == "all displays" else label
+
+
 def _capture_and_describe(title="", question=None, display=None):
     """Capture the screen and return its vision description with coordinates."""
     try:
@@ -7442,7 +7469,7 @@ def _capture_and_describe(title="", question=None, display=None):
         return result
 
     path = result.splitlines()[0].split("Screenshot saved:", 1)[1].strip()
-    egress = _display_egress_label(display)
+    egress = _captured_egress_label(result, display)
     if egress and not kali_bus.request_action_approval(
             f"Read {egress} with the vision model",
             [["vision", egress]], kind="screen"):
