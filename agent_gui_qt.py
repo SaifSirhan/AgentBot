@@ -383,26 +383,68 @@ def zero_layout(layout):
 
 
 class _SelectionKeeper(QObject):
-    """Remember the text a reader last highlighted in a display label.
+    """Copy a highlighted label on Ctrl+C, and never hold the prompt hostage.
 
-    Qt drops a QLabel's selection the moment focus moves, and the app re-prompts
-    on its own when a turn ends or the window is restored from the tray. Without a
-    stash, a Ctrl+C typed a beat after selecting has nothing to copy and lands on
-    the composer as a shell interrupt.
+    A QLabel has no Ctrl+C binding of its own — only its context menu copies
+    — and the window's handler is gated on the composer getting the keystroke.
+    So while the label held focus after a selection the key went nowhere: no
+    copy, and no shell interrupt to explain itself.
     """
 
     def eventFilter(self, widget, event):
         if not isinstance(widget, QLabel):
             return False
-        # Read on release and again on FocusOut: the release filter runs before Qt
-        # finishes committing the cursor, and FocusOut is the last moment the
-        # selection still exists.
-        if event.type() in (QEvent.Type.MouseButtonRelease, QEvent.Type.FocusOut):
-            text = widget.selectedText()
-            note = getattr(widget.window(), "_note_label_selection", None)
-            if text and callable(note):
-                note(text)
+        kind = event.type()
+        # Read on release and again on FocusOut: the release filter runs before
+        # Qt commits the cursor, and FocusOut is the last moment the selection
+        # still exists.
+        if kind in (QEvent.Type.MouseButtonRelease, QEvent.Type.FocusOut):
+            selected = widget.selectedText()
+            if selected:
+                self._note(widget, selected)
+            return False
+        if kind == QEvent.Type.KeyPress:
+            return self._on_key(widget, event)
         return False
+
+    @staticmethod
+    def _note(widget, text):
+        note = getattr(widget.window(), "_note_label_selection", None)
+        if callable(note):
+            note(text)
+
+    @staticmethod
+    def _composer(widget):
+        return getattr(widget.window(), "input_field", None)
+
+    def _on_key(self, widget, event):
+        modifiers = event.modifiers()
+        ctrl = Qt.KeyboardModifier.ControlModifier
+        held = (ctrl | Qt.KeyboardModifier.AltModifier
+                | Qt.KeyboardModifier.MetaModifier)
+        if event.key() == Qt.Key.Key_C and modifiers & ctrl:
+            selected = widget.selectedText()
+            if not selected:
+                return False
+            # A live selection is the reader asking for a copy even mid-turn.
+            # The interrupt keeps its meaning wherever else the focus sits.
+            QApplication.clipboard().setText(selected)
+            composer = self._composer(widget)
+            if composer is not None:
+                QTimer.singleShot(0, composer.setFocus)
+            return True
+        if modifiers & held or not event.text().strip():
+            return False
+        # The label swallows Enter, so a reader who starts typing has moved
+        # on. Forward the stroke rather than lose the character they meant.
+        composer = self._composer(widget)
+        if composer is None:
+            return False
+        composer.setFocus()
+        QApplication.sendEvent(composer, QKeyEvent(
+            event.type(), event.key(), modifiers, event.text(),
+            event.isAutoRepeat(), event.count()))
+        return True
 
 
 _selection_keeper = _SelectionKeeper()

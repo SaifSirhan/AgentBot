@@ -18,7 +18,8 @@ from unittest import mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from PySide6.QtCore import QPoint  # noqa: E402
+from PySide6.QtCore import QEvent, QPoint  # noqa: E402
+from PySide6.QtGui import QKeyEvent  # noqa: E402
 from PySide6.QtGui import QPalette  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
@@ -244,13 +245,34 @@ class ComposerYieldTests(unittest.TestCase):
         self.settle()
         return self.body.selectedText()
 
-    def press_ctrl_c(self):
+    def press_ctrl_c(self, target=None):
         self.app.clipboard().setText(SENTINEL)
         self.settle()
-        QTest.keyClick(self.window.input_field, Qt.Key.Key_C,
+        QTest.keyClick(target or self.window.input_field, Qt.Key.Key_C,
                        Qt.KeyboardModifier.ControlModifier)
         self.settle()
         return self.app.clipboard().text()
+
+    def test_ctrl_c_copies_while_the_reply_still_holds_focus(self):
+        text = self.highlight()
+        # The guard leaves focus on the label, so the composer's Ctrl+C filter never
+        # runs. A QLabel has a context-menu Copy but no Ctrl+C binding of its own, so
+        # without a label-level handler the keystroke goes nowhere: no copy, no ^C.
+        self.assertIs(self.app.focusWidget(), self.body)
+
+        self.assertEqual(self.press_ctrl_c(self.body), text)
+        # The copy hands the prompt back, so typing works straight after it.
+        self.assertIs(self.app.focusWidget(), self.window.input_field)
+
+    def test_a_plain_keystroke_goes_to_the_prompt_instead_of_nowhere(self):
+        self.highlight()
+        self.assertIs(self.app.focusWidget(), self.body)
+        # A label swallows Enter, so holding focus would leave the reader typing
+        # into nothing. The stroke belongs to the prompt, character and all.
+        QTest.keyClick(self.body, Qt.Key.Key_A)
+        self.settle()
+        self.assertIs(self.app.focusWidget(), self.window.input_field)
+        self.assertEqual(self.window.input_field.toPlainText(), "a")
 
     def test_a_live_highlight_survives_the_apps_own_refocus(self):
         self.assertTrue(self.highlight())
@@ -268,6 +290,12 @@ class ComposerYieldTests(unittest.TestCase):
 
         self.assertTrue(self.window._focus_composer())
         self.assertIs(self.app.focusWidget(), self.window.input_field)
+
+    def test_ctrl_c_on_a_label_with_no_selection_is_left_alone(self):
+        event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_C,
+                          Qt.KeyboardModifier.ControlModifier)
+
+        self.assertFalse(g._selection_keeper._on_key(self.body, event))
 
     def test_ctrl_c_copies_a_highlight_after_focus_already_moved(self):
         text = self.highlight()
