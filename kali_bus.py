@@ -339,6 +339,10 @@ APPROVAL_TITLES = {
     # Phase 14: the ask that turns a finished flow into a file that can move the
     # mouse later. Nothing leaves the PC, so the title says what is stored.
     "macro": "Macro recording approval",
+    # Multi-monitor: the ask is a screen the user never offered, and the thing
+    # leaving is its pixels. The title says a capture rather than a task because
+    # nothing is executed -- an image is sent out to be described.
+    "screen": "Screen capture approval",
 }
 
 

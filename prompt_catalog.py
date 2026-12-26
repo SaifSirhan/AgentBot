@@ -85,8 +85,10 @@ DESCRIPTIONS = {
         "open_folder, symbols, repo_map, artifact."),
     "documents": (
         "Work on a document with one action: edit 'filepath|instruction' for a "
-        ".docx, .xlsx, .pptx or .pdf, edit_safe for a locked atomic Word change, "
-        "read for all Word text, inspect to map a .docx before editing, "
+        ".docx, .xlsx, .pptx or .pdf, edit_safe for one locked atomic Word change "
+        "from a {filepath, action, data} object whose action is append_paragraph, "
+        "replace_text, add_table or add_table_row, read for all Word text, "
+        "inspect to map a .docx before editing, "
         "language to set Word's default locale."),
     "execute_python": (
         "Run Python in a fresh, network-blocked sandbox; file writes are "

@@ -46,44 +46,106 @@ def _backup(path: str) -> str:
 
 
 # ---------- DOCX ----------
+# Phrases that talk about the document's own structure or issue directives to the
+# editor. A logbook sentence about a database fix does not match any of them; a
+# replayed prompt does. This is deliberately a marker list rather than an attempt
+# to parse English: the cost of a false refusal is one more call, the cost of a
+# miss is the user's document holding their own instructions back at them.
+_INSTRUCTION_MARKERS = (
+    r"\bnew\s+(?:table|row|column|section|heading|paragraph)\b",
+    r"\bheader\s+row\b",
+    r"\b(?:table|row|column|column\s+layout)s?\s*:",
+    r"\b(?:do\s+not|don'?t|dont)\s+(?:include|add|write|use|forget|change)\b",
+    r"\bmatching\s+the\s+(?:style|format|existing|same)\b",
+    r"\b(?:add|create|build|insert|generate|append|replace)\s+(?:a|an|the|one|two|three|four|\d+)\b",
+    r"\bthen\s+(?:two|three|four|five|\d+)\s+(?:rows|entries|lines|paragraphs)\b",
+    r"\bthe\s+existing\s+(?:table|row|column|style|document)\b",
+    r'"[^"\n]*"\s*\|',
+)
+_INSTRUCTION_SHAPE_RE = re.compile("|".join(_INSTRUCTION_MARKERS), re.I)
+
+
+def instruction_shaped(text: str) -> bool:
+    """Whether text reads as a directive to an editor rather than as content."""
+    return bool(_INSTRUCTION_SHAPE_RE.search(text or ""))
+
+
 def edit_docx(path: str, instruction: str) -> str:
     """Edit a Word document. Instruction is natural language.
-    Supported operations: add paragraph, replace text, add heading, add table row."""
+
+    Supported operations: `add paragraph: <text>`, `replace "old" with "new"`,
+    `heading: <text>` and `add table row: <index>|<col>|<col>`. Every one of them
+    needs its own marker followed by the payload: an instruction that only
+    *mentions* a verb, or that asks for a table to be laid out in prose, is
+    refused instead of written into the page.
+    """
     from docx import Document
     if not os.path.exists(path):
         return f"ERROR: file not found: {path}"
+    if not instruction or not instruction.strip():
+        return "ERROR: empty instruction. Nothing was changed."
     _backup(path)
     doc = Document(path)
 
-    inst = instruction.lower()
-    if "add paragraph" in inst or "append" in inst:
-        # Extract the text after the colon or after "paragraph"
-        m = re.search(r"(?:add paragraph|append)[:\s]+(.+)", instruction, re.I)
-        text = m.group(1) if m else instruction
+    # Anchored, so the word "append" inside a sentence about a database append
+    # cannot turn the whole instruction into a paragraph.
+    para = re.match(r"\s*(?:add\s+paragraph|append)\s*[:\-]\s*(.+)",
+                    instruction, re.I | re.S)
+    if para:
+        text = para.group(1).strip()
+        if instruction_shaped(text):
+            return ("ERROR: that reads as an instruction, not paragraph text, so "
+                    "nothing was written. To add a table use documents[edit_safe] "
+                    "with action 'add_table'; to add a row use 'add table row: "
+                    "<index>|<col>|<col>'.")
         doc.add_paragraph(text)
         doc.save(path)
         return f"Added paragraph to {path}"
 
-    if "replace" in inst:
+    row = re.match(
+        r"\s*add\s+table\s+row\s*[:\-]\s*(\d+)\s*\|\s*(.+)", instruction,
+        re.I | re.S)
+    if row:
+        index = int(row.group(1))
+        values = [v.strip() for v in row.group(2).split("|")]
+        if index >= len(doc.tables):
+            return (f"ERROR: the document has {len(doc.tables)} tables, so index "
+                    f"{index} is out of range. Nothing was changed.")
+        table = doc.tables[index]
+        if len(values) != len(table.columns):
+            return (f"ERROR: table {index} has {len(table.columns)} columns but "
+                    f"{len(values)} values were given. Nothing was changed.")
+        for cell, value in zip(table.add_row().cells, values):
+            cell.text = value
+        doc.save(path)
+        return f"Added a row to table {index} in {path}"
+
+    if "replace" in instruction.lower():
         m = re.search(r'replace\s+["\'](.+?)["\']\s+with\s+["\'](.+?)["\']', instruction, re.I)
         if m:
             old, new = m.group(1), m.group(2)
             count = 0
-            for para in doc.paragraphs:
-                if old in para.text:
-                    para.text = para.text.replace(old, new)
+            for para_ in doc.paragraphs:
+                if old in para_.text:
+                    para_.text = para_.text.replace(old, new)
                     count += 1
             doc.save(path)
             return f"Replaced {count} occurrence(s) of '{old}' with '{new}'"
 
-    if "heading" in inst:
-        m = re.search(r"heading[:\s]+(.+)", instruction, re.I)
-        text = m.group(1) if m else instruction
+    head = re.match(r"\s*(?:add\s+)?heading\s*[:\-]\s*(.+)", instruction,
+                    re.I | re.S)
+    if head:
+        text = head.group(1).strip()
+        if instruction_shaped(text):
+            return ("ERROR: that reads as an instruction, not heading text, so "
+                    "nothing was written.")
         doc.add_heading(text, level=1)
         doc.save(path)
         return f"Added heading '{text}' to {path}"
 
-    return "ERROR: could not parse DOCX instruction. Try 'add paragraph: <text>' or 'replace \"old\" with \"new\"'."
+    return ('ERROR: could not parse DOCX instruction. Try "add paragraph: <text>", '
+            'replace "old" with "new", "heading: <text>", or '
+            '"add table row: <index>|<col>|<col>". Nothing was changed.')
 
 
 # ---------- XLSX ----------

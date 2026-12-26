@@ -5,7 +5,7 @@ BRIEFS = {
     'capability_health': 'Read-only capability health and safe next actions.',
     'delegate_task': 'Delegate the active task to the Qoder CLI with one approval and evidence-based completion; never completes the task.',
     'desktop': 'Work on desktop windows with one action: list returns the open window titles, focus activates the first window whose title contains the text, close shuts that',
-    'documents': "Work on a document with one action: edit applies an instruction to a .docx, .xlsx, .pptx or .pdf using 'filepath|instruction', edit_safe makes one locked Word",
+    'documents': 'Work on a document: read, inspect, language, edit, or edit_safe; edit_safe runs one locked Word act - append_paragraph, replace_text, add_table, add_table_row.',
     'execute_python': 'Run Python in a fresh, network-blocked sandbox; writes only to approved roots.',
     'files': "Work on files with one action: find = list name matches, read = a path's text, write = create/overwrite 'filename|content', patch = 'path|||old|||new', move =",
     'gmail': 'Read, draft or send your Gmail with one action: unread lists the newest unread messages (input may be a count, 1-20, default 5), read opens one message by its',
