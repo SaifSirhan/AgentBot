@@ -632,6 +632,57 @@ class OSControlTests(unittest.TestCase):
         self.assertIn("display 2", out)
         move.assert_not_called()
 
+    def test_a_point_on_no_display_is_refused_even_inside_the_all_box(self):
+        # "all displays" is a bounding box, and a box is bigger than the screens
+        # inside it: absolute (-100, 900) here sits in the step between the two
+        # monitors, so a click aimed at it lands on nothing at all.
+        self._two_display_setup()
+        with mock.patch.object(oc.time, "sleep"), \
+             mock.patch.object(oc.pyautogui, "moveTo") as move, \
+             mock.patch.object(oc.pyautogui, "click") as click:
+            out = oc.click_coordinates("@all 1500,1200")
+
+        self.assertTrue(out.startswith("ERROR:"), out)
+        self.assertIn("(-100, 900)", out)
+        move.assert_not_called()
+        click.assert_not_called()
+
+        # The same point read as a pixel would sample whatever mss returns for
+        # blank desktop, which the model then reports as a colour.
+        self.fake_mss.sct.grabs.clear()
+        out = oc.get_pixel_color("@all 1500,1200")
+        self.assertTrue(out.startswith("ERROR:"), out)
+        self.assertEqual(self.fake_mss.sct.grabs, [],
+                         "a point on no display must not be sampled")
+
+    def test_a_point_inside_a_real_display_still_passes_in_the_all_box(self):
+        # The guard rejects blank desktop, not the "all displays" address form:
+        # absolute (-1500, -250) is inside the secondary display.
+        self._two_display_setup()
+        with mock.patch.object(oc.time, "sleep"), \
+             mock.patch.object(oc.pyautogui, "moveTo") as move, \
+             mock.patch.object(oc.pyautogui, "click"):
+            out = oc.click_coordinates("@all 100,50")
+        self.assertIn("Clicked (100, 50)", out)
+        move.assert_called_once_with(-1500, -250, duration=0.1)
+
+    def test_a_window_name_cannot_widen_the_capture_to_every_display(self):
+        primary, _, union = self._two_display_setup()
+        self.fake_mss.sct.shot = FakeShot(size=(1920, 1080))
+        with mock.patch.object(oc.time, "sleep"):
+            out = oc.screenshot_background("Stremio | all")
+
+        self.assertEqual(self.fake_mss.sct.grabs[-1], {
+            "left": 0, "top": 0, "width": 1920, "height": 1080})
+        self.assertIn("(primary monitor at 0,0)", out)
+
+        # Asking with a real argument is still an unmistakable request.
+        self.fake_mss.sct.shot = FakeShot(size=(3520, 1380))
+        with mock.patch.object(oc.time, "sleep"):
+            out = oc.screenshot_background("Stremio", display=0)
+        self.assertEqual(self.fake_mss.sct.grabs[-1], union)
+        self.assertIn("(all displays at -1600,-300)", out)
+
     def test_pixel_color_on_selected_and_absolute_second_display(self):
         self._two_display_setup()
         self.fake_mss.sct.shot._pixel = (0x12, 0x34, 0xAB)

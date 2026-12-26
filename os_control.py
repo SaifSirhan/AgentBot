@@ -509,9 +509,41 @@ def _resolve_monitor_from(raw_monitors: list,
     return _normalize_monitor(raw), selector
 
 
+def _on_any_display(raw_monitors: list, x: int, y: int) -> bool:
+    """Whether an absolute point lies on a screen that exists.
+
+    The virtual-desktop entry is the bounding box of every display, and a box has
+    room in it that belongs to no monitor. A pointer moved there lands on blank
+    desktop, and whichever window Windows last parked under it receives the click.
+    """
+    for raw in raw_monitors[1:]:
+        if not _valid_monitor(raw):
+            continue
+        monitor = _normalize_monitor(raw)
+        if (monitor["left"] <= x < monitor["left"] + monitor["width"]
+                and monitor["top"] <= y < monitor["top"] + monitor["height"]):
+            return True
+    return False
+
+
 def _locate_point(raw_monitors: list, x: int, y: int,
                   selector: Optional[int]) -> Tuple[dict, int, int, int]:
-    """Map local pixel (x, y) to an absolute virtual-desktop point."""
+    """Map local pixel (x, y) to an absolute virtual-desktop point.
+
+    One exit for every address form, and a closed one: a point on no display is
+    refused here rather than by whichever branch happened to produce it, so an
+    address form added later cannot skip the test.
+    """
+    monitor, index, absolute_x, absolute_y = _resolve_point(
+        raw_monitors, x, y, selector)
+    if not _on_any_display(raw_monitors, absolute_x, absolute_y):
+        raise ValueError(f"({absolute_x}, {absolute_y}) is not on any display")
+    return monitor, index, absolute_x, absolute_y
+
+
+def _resolve_point(raw_monitors: list, x: int, y: int,
+                   selector: Optional[int]) -> Tuple[dict, int, int, int]:
+    """Resolve one address form into an absolute point, bounds unchecked."""
     if selector is not None:
         monitor, index = _resolve_monitor_from(raw_monitors, selector)
         if not (0 <= x < monitor["width"]) or not (0 <= y < monitor["height"]):
@@ -895,6 +927,13 @@ def screenshot_background(title: str = "", display=None, monitor=None,
         if all_displays or all_monitors:
             selector = 0 if selector is None else selector
         title, inline_selector = _extract_capture_selector(title)
+        if inline_selector == 0 and title:
+            # A string that names a window and every screen at once is a
+            # contradiction, and the wide reading is the one that sweeps a second
+            # monitor's contents into the shot. The window is what was named, so
+            # the capture stays on the display it was asked for; `display=0` says
+            # so with an argument instead.
+            inline_selector = None
         if selector is None:
             selector = inline_selector
 

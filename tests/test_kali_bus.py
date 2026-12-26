@@ -531,7 +531,9 @@ class ApprovalTitleTests(unittest.TestCase):
                             ("instagram", "Instagram message approval"),
                             # Phase 14: the ask that stores a flow for later replay. No
                             # message leaves, so the title names the file, not a channel.
-                            ("macro", "Macro recording approval")):
+                            ("macro", "Macro recording approval"),
+                            # Multi-monitor: pixels of a screen the user never offered.
+                            ("screen", "Screen capture approval")):
             with self.subTest(kind=kind):
                 self.assertEqual(
                     kali_bus.format_approval_title({"kind": kind}), title)

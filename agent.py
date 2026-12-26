@@ -7413,6 +7413,21 @@ def _split_display_selector_input(raw):
     return parts, _normalize_display_selector(selector)
 
 
+def _display_egress_label(display):
+    """Name a chosen display on the consent card, or None for the primary screen.
+
+    The primary monitor is not new information: it is the screen Kestrel has
+    always read and the user has always been looking at. A second display holds
+    work the user never offered, so its pixels leave the PC only on an explicit
+    yes. An unparseable selector is left to the capture layer, which refuses it
+    before anything is grabbed.
+    """
+    selector = _normalize_display_selector(display)
+    if type(selector) is not int or selector == 1:
+        return None
+    return "every display" if selector == 0 else f"display {selector}"
+
+
 def _capture_and_describe(title="", question=None, display=None):
     """Capture the screen and return its vision description with coordinates."""
     try:
@@ -7427,6 +7442,14 @@ def _capture_and_describe(title="", question=None, display=None):
         return result
 
     path = result.splitlines()[0].split("Screenshot saved:", 1)[1].strip()
+    egress = _display_egress_label(display)
+    if egress and not kali_bus.request_action_approval(
+            f"Read {egress} with the vision model",
+            [["vision", egress]], kind="screen"):
+        return (f"{result}\n"
+                f"VISION NOT APPROVED: the user did not agree to send {egress} "
+                f"off this machine, so nothing was described. The capture is at "
+                f"{path}.")
     match = re.search(r"Image: (\d+)x(\d+)", result)
     width, height = match.groups() if match else ("?", "?")
     if question:

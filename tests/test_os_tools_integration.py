@@ -308,7 +308,10 @@ class MultiMonitorAgentRoutingTests(unittest.TestCase):
         with mock.patch.object(agent, "_os_control_module",
                                return_value=fake), \
              mock.patch.object(agent, "describe_image",
-                               return_value="Search - 400,40"):
+                               return_value="Search - 400,40"), \
+             mock.patch.object(agent.kali_bus, "request_action_approval",
+                               return_value=True):
+            # The user said yes on the card, which is what lets display 2 out.
             out = agent.screenshot_background("@2|Stremio")
         fake.screenshot_background.assert_called_once_with("Stremio", display=2)
         self.assertIn("VISION:", out)
@@ -318,7 +321,9 @@ class MultiMonitorAgentRoutingTests(unittest.TestCase):
         with mock.patch.object(agent, "_os_control_module",
                                return_value=fake), \
              mock.patch.object(agent, "describe_image",
-                               return_value="Search - 400,40") as vision:
+                               return_value="Search - 400,40") as vision, \
+             mock.patch.object(agent.kali_bus, "request_action_approval",
+                               return_value=True):
             agent.analyze_screenshot("display:2|Stremio|Where is Search?")
         fake.screenshot_background.assert_called_once_with("Stremio", display=2)
         prompt = vision.call_args.args[0]
@@ -332,6 +337,67 @@ class MultiMonitorAgentRoutingTests(unittest.TestCase):
             out = agent.type_text("@2|hi")
         fake.type_text.assert_called_once_with("hi", display=2)
         self.assertEqual(out, "Typed 2 characters.")
+
+    def test_a_denied_secondary_display_never_reaches_vision(self):
+        fake = self._fake_os_control()
+        with mock.patch.object(agent, "_os_control_module",
+                               return_value=fake), \
+             mock.patch.object(agent, "describe_image",
+                               return_value="Search - 400,40") as vision, \
+             mock.patch.object(agent.kali_bus, "request_action_approval",
+                               return_value=False) as ask:
+            out = agent.screenshot_background("display:2|Stremio")
+
+        self.assertIn("display 2", ask.call_args.args[0])
+        vision.assert_not_called()
+        self.assertIn("not approved", out.lower())
+        # The capture is still on disk and still named, so the model can say
+        # where it is instead of inventing what it shows.
+        self.assertIn("C:\\tmp\\screen.png", out)
+        self.assertNotIn("VISION:", out)
+
+    def test_an_all_display_capture_is_the_widest_ask_of_all(self):
+        fake = self._fake_os_control()
+        with mock.patch.object(agent, "_os_control_module",
+                               return_value=fake), \
+             mock.patch.object(agent, "describe_image",
+                               return_value="Search - 400,40") as vision, \
+             mock.patch.object(agent.kali_bus, "request_action_approval",
+                               return_value=False) as ask:
+            out = agent.analyze_screenshot("@all|Stremio|Where is Search?")
+
+        self.assertTrue(ask.called)
+        self.assertIn("every display", ask.call_args.args[0])
+        vision.assert_not_called()
+        self.assertIn("not approved", out.lower())
+
+    def test_the_primary_screen_is_sent_without_asking(self):
+        # The gate exists for screens the user never offered. Firing it on the
+        # one they always see trains them to approve without reading.
+        fake = self._fake_os_control()
+        with mock.patch.object(agent, "_os_control_module",
+                               return_value=fake), \
+             mock.patch.object(agent, "describe_image",
+                               return_value="Search - 400,40") as vision, \
+             mock.patch.object(agent.kali_bus, "request_action_approval") as ask:
+            out = agent.screenshot_background("Stremio")
+
+        ask.assert_not_called()
+        vision.assert_called_once()
+        self.assertIn("VISION:", out)
+
+        # Naming display 1 out loud is the same screen, not a second one. Without
+        # this half the gate asks the user to approve their own desktop.
+        fake.reset_mock()
+        with mock.patch.object(agent, "_os_control_module",
+                               return_value=fake), \
+             mock.patch.object(agent, "describe_image",
+                               return_value="Search - 400,40") as vision, \
+             mock.patch.object(agent.kali_bus, "request_action_approval") as ask:
+            agent.screenshot_background("@1|Stremio")
+        ask.assert_not_called()
+        fake.screenshot_background.assert_called_once_with("Stremio", display=1)
+        vision.assert_called_once()
 
 
 if __name__ == "__main__":
