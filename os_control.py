@@ -1,19 +1,20 @@
 """OS-level automation tools with explicit safety guards.
 
-Capabilities: focus a window and capture the primary monitor, click absolute
-screenshot pixels, type text, and read a pixel colour.
+Capabilities: focus a window and capture the primary display, a chosen
+display, or all displays; click display-relative screenshot pixels, type
+text, and read a pixel colour.
 
 Guards:
 * Ctrl+Alt+Shift+Esc latches a kill switch. Every tool refuses to act while
   it is latched, and long typing is split into chunks that re-check it.
 * PyAutoGUI's corner failsafe stays enabled.
-* Coordinates are validated against the primary monitor before any action.
+* Coordinates are validated against the selected display before any action.
 
 Coordinates are pixels in the screenshot returned by ``screenshot_background``
-(origin at the primary monitor's top-left). Windows DPI awareness is set before
-PyAutoGUI/MSS use the screen so 125%/150% scaling does not skew coordinates.
-MSS is imported lazily: the rest of the app (and the kill switch) still works
-when it is not installed.
+(origin at the selected display's top-left, primary by default). Windows DPI
+awareness is set before PyAutoGUI/MSS use the screen so 125%/150% scaling does
+not skew coordinates. MSS is imported lazily: the rest of the app (and the kill
+switch) still works when it is not installed.
 """
 
 from __future__ import annotations
@@ -68,6 +69,54 @@ class _POINT(ctypes.Structure):
     _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
 
 
+class _RECT(ctypes.Structure):
+    _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+
+def _dpi_scale_for_monitor_rect(left: int, top: int,
+                                width: int, height: int) -> float:
+    """Per-monitor scale for an exact real monitor rect, or 0.0 if unknown."""
+    if os.name != "nt":
+        return 0.0
+    target = (int(left), int(top),
+              int(left) + int(width), int(top) + int(height))
+    try:
+        user32 = ctypes.windll.user32
+        found = []
+
+        class _MONITORENUMPROC(ctypes.WINFUNCTYPE(
+                ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p,
+                ctypes.POINTER(_RECT), ctypes.c_void_p)):
+            def __call__(self, hmon, hdc, rect_ptr, data):
+                rect = rect_ptr.contents
+                found.append((
+                    (int(rect.left), int(rect.top),
+                     int(rect.right), int(rect.bottom)),
+                    int(hmon or 0),
+                ))
+                return 1
+
+        user32.EnumDisplayMonitors(0, 0, _MONITORENUMPROC(), 0)
+        for rect, hmon in found:
+            if rect != target or not hmon:
+                continue
+            dpi_x = ctypes.c_uint()
+            dpi_y = ctypes.c_uint()
+            get_dpi = ctypes.windll.shcore.GetDpiForMonitor
+            get_dpi.argtypes = [
+                ctypes.c_void_p, ctypes.c_int,
+                ctypes.POINTER(ctypes.c_uint),
+                ctypes.POINTER(ctypes.c_uint)]
+            get_dpi.restype = ctypes.c_long
+            if get_dpi(hmon, 0, ctypes.byref(dpi_x),
+                       ctypes.byref(dpi_y)) == 0 and dpi_x.value:
+                return dpi_x.value / 96.0
+    except Exception:
+        pass
+    return 0.0
+
+
 def get_dpi_scale() -> float:
     """Effective DPI scale of the primary monitor (1.0, 1.25, 1.5, ...)."""
     if os.name != "nt":
@@ -99,6 +148,37 @@ def get_dpi_scale() -> float:
     except Exception:
         pass
     return 1.0
+
+
+def _monitor_scale(monitor: dict, index: int) -> float:
+    """DPI scale reported by mss (if supplied), else Win32 for that display."""
+    for key in ("scale", "dpi_scale"):
+        value = monitor.get(key) if isinstance(monitor, dict) else None
+        if value is not None:
+            try:
+                scale = float(value)
+                if scale > 0:
+                    return scale
+            except (TypeError, ValueError):
+                pass
+    if index == 1:
+        try:
+            return float(get_dpi_scale())
+        except Exception:
+            return 1.0
+    if isinstance(monitor, dict):
+        try:
+            scale = _dpi_scale_for_monitor_rect(
+                int(monitor.get("left", 0)), int(monitor.get("top", 0)),
+                int(monitor.get("width", 0)), int(monitor.get("height", 0)))
+            if scale > 0:
+                return scale
+        except Exception:
+            pass
+    try:
+        return float(get_dpi_scale())
+    except Exception:
+        return 1.0
 
 
 def _dpi_awareness() -> int:
@@ -297,16 +377,210 @@ def _load_mss():
             "mss is not installed (pip install mss)") from exc
 
 
-def _primary_monitor() -> dict:
-    mss_module = _load_mss()
-    with mss_module.mss() as sct:
-        monitor = sct.monitors[1]
+def _normalize_monitor(monitor: dict) -> dict:
     return {
         "left": int(monitor["left"]),
         "top": int(monitor["top"]),
         "width": int(monitor["width"]),
         "height": int(monitor["height"]),
     }
+
+
+def _valid_monitor(monitor) -> bool:
+    if not isinstance(monitor, dict):
+        return False
+    try:
+        return (int(monitor["width"]) > 0 and int(monitor["height"]) > 0
+                and "left" in monitor and "top" in monitor)
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _raw_monitors() -> list:
+    mss_module = _load_mss()
+    with mss_module.mss() as sct:
+        return [dict(m) if isinstance(m, dict) else {} for m in sct.monitors]
+
+
+def _primary_monitor() -> dict:
+    mss_module = _load_mss()
+    with mss_module.mss() as sct:
+        monitor = sct.monitors[1]
+    return _normalize_monitor(monitor)
+
+
+def _union_monitor(raw_monitors: list) -> dict:
+    valid = [_normalize_monitor(m) for m in raw_monitors[1:]
+             if _valid_monitor(m)]
+    if not valid:
+        raise ValueError("no displays were found")
+    left = min(m["left"] for m in valid)
+    top = min(m["top"] for m in valid)
+    right = max(m["left"] + m["width"] for m in valid)
+    bottom = max(m["top"] + m["height"] for m in valid)
+    return {"left": left, "top": top,
+            "width": right - left, "height": bottom - top}
+
+
+def _display_index(value) -> int:
+    """Normalize a display selector: 1..N, 0 = all displays."""
+    if value is None:
+        return 1
+    if isinstance(value, bool):
+        raise ValueError(f"invalid display selector {value!r}")
+    if isinstance(value, int):
+        index = value
+    else:
+        text = str(value).strip().lower()
+        if text in ("", "primary", "main", "default"):
+            return 1
+        if text in ("all", "*", "virtual", "everything"):
+            return 0
+        text = text.lstrip("@#")
+        match = re.fullmatch(
+            r"(?:(?:display|monitor|screen)\s*[:#=]?\s*)?"
+            r"(\d+|all|primary|main)", text)
+        if not match:
+            raise ValueError(
+                f"invalid display selector {value!r} "
+                "(use 1, 2, ... or 'all')")
+        token = match.group(1)
+        if token == "all":
+            return 0
+        if token in ("primary", "main"):
+            return 1
+        index = int(token)
+    if index < 0:
+        raise ValueError(
+            f"invalid display selector {value!r} "
+            "(use 1, 2, ... or 'all')")
+    return index
+
+
+_DISPLAY_TOKEN = (
+    r"(?:[#@](?:\d+|all|primary)|"
+    r"(?:display|monitor|screen)\s*[:#=]?\s*(?:\d+|all|primary))")
+_DISPLAY_PREFIX_RE = re.compile(
+    rf"^\s*({_DISPLAY_TOKEN})(?=$|[\s,;:|])", re.IGNORECASE)
+_DISPLAY_SUFFIX_RE = re.compile(
+    rf"(?:^|[\s,;])({_DISPLAY_TOKEN})\s*$", re.IGNORECASE)
+
+
+def _is_pure_display_selector(text: str) -> bool:
+    token = (text or "").strip()
+    return bool(re.fullmatch(
+        rf"(?:{_DISPLAY_TOKEN}|all|primary)", token, re.IGNORECASE))
+
+
+def _pop_display_prefix(text: str) -> Tuple[str, Optional[int]]:
+    match = _DISPLAY_PREFIX_RE.match(text or "")
+    if not match:
+        return text, None
+    selector = _display_index(match.group(1))
+    rest = (text or "")[match.end():]
+    rest = re.sub(r"^[\s:;,|]+", "", rest)
+    return rest, selector
+
+
+def _pop_display_suffix(text: str) -> Tuple[str, Optional[int]]:
+    match = _DISPLAY_SUFFIX_RE.search(text or "")
+    if not match:
+        return text, None
+    selector = _display_index(match.group(1))
+    return (text or "")[:match.start()].strip(), selector
+
+
+def _resolve_monitor_from(raw_monitors: list,
+                          selector: int) -> Tuple[dict, int]:
+    if selector == 0:
+        raw_all = raw_monitors[0] if raw_monitors else {}
+        if _valid_monitor(raw_all):
+            return _normalize_monitor(raw_all), 0
+        return _union_monitor(raw_monitors), 0
+    count = max(len(raw_monitors) - 1, 0)
+    available = f"{1 if count else 0}..{count}"
+    if selector < 1 or selector >= len(raw_monitors):
+        raise ValueError(
+            f"display {selector} not found (available: {available})")
+    raw = raw_monitors[selector]
+    if not _valid_monitor(raw):
+        raise ValueError(
+            f"display {selector} not found (available: {available})")
+    return _normalize_monitor(raw), selector
+
+
+def _locate_point(raw_monitors: list, x: int, y: int,
+                  selector: Optional[int]) -> Tuple[dict, int, int, int]:
+    """Map local pixel (x, y) to an absolute virtual-desktop point."""
+    if selector is not None:
+        monitor, index = _resolve_monitor_from(raw_monitors, selector)
+        if not (0 <= x < monitor["width"]) or not (0 <= y < monitor["height"]):
+            label = "all displays" if index == 0 else f"display {index}"
+            raise ValueError(
+                f"({x}, {y}) is outside {label} "
+                f"({monitor['width']}x{monitor['height']})")
+        return (monitor, index,
+                monitor["left"] + x, monitor["top"] + y)
+
+    primary, index = _resolve_monitor_from(raw_monitors, 1)
+    try:
+        _validate_xy(x, y, primary)
+        return primary, index, primary["left"] + x, primary["top"] + y
+    except ValueError as primary_error:
+        # Absolute virtual-desktop coordinates address other monitors /
+        # negative-coordinate layouts without adding a separate syntax.
+        for candidate_index in range(1, len(raw_monitors)):
+            raw = raw_monitors[candidate_index]
+            if not _valid_monitor(raw):
+                continue
+            monitor = _normalize_monitor(raw)
+            if (monitor["left"] <= x < monitor["left"] + monitor["width"]
+                    and monitor["top"] <= y
+                    < monitor["top"] + monitor["height"]):
+                return monitor, candidate_index, x, y
+        raise primary_error
+
+
+def list_displays() -> list:
+    """Every physical display with index, position, size and DPI scale."""
+    raw_monitors = _raw_monitors()
+    displays = []
+    for index in range(1, len(raw_monitors)):
+        raw = raw_monitors[index]
+        if not _valid_monitor(raw):
+            continue
+        rect = _normalize_monitor(raw)
+        displays.append({
+            "index": index,
+            "left": rect["left"],
+            "top": rect["top"],
+            "width": rect["width"],
+            "height": rect["height"],
+            "scale": round(float(_monitor_scale(raw, index)), 3),
+        })
+    return displays
+
+
+def list_monitors() -> list:
+    """Alias for list_displays()."""
+    return list_displays()
+
+
+get_displays = list_displays
+get_monitors = list_displays
+
+
+def format_displays(displays: Optional[list] = None) -> str:
+    """Human-readable display list for prompts and diagnostics."""
+    rows = list_displays() if displays is None else displays
+    if not rows:
+        return "No displays found."
+    lines = [f"Displays ({len(rows)}):"]
+    for row in rows:
+        lines.append(
+            f"  [{row['index']}] {row['width']}x{row['height']} at "
+            f"({row['left']},{row['top']}), {row['scale']:.0%} scale")
+    return "\n".join(lines)
 
 
 def _parse_xy(input_str: str) -> Tuple[int, int]:
@@ -326,6 +600,86 @@ def _parse_click_input(input_str: str) -> Tuple[int, int, str]:
     x, y = _parse_xy(parts[0])
     title = parts[1].strip() if len(parts) > 1 else ""
     return x, y, title
+
+
+def _parse_click_input_ex(
+    input_str: str,
+) -> Tuple[int, int, str, Optional[int]]:
+    """Parse click input with an optional inline display selector."""
+    raw = (input_str or "").strip()
+    raw, selector = _pop_display_prefix(raw)
+    parts = raw.split("|")
+    coord_text, tail_selector = _pop_display_suffix(parts[0].strip())
+    if selector is None and tail_selector is not None:
+        selector = tail_selector
+    if len(parts) == 1:
+        title = ""
+    else:
+        kept = []
+        found_selector = False
+        for part in parts[1:]:
+            candidate = part.strip()
+            if _is_pure_display_selector(candidate):
+                found_selector = True
+                if selector is None:
+                    selector = _display_index(candidate)
+            else:
+                kept.append(candidate)
+        title = "|".join(kept).strip() if found_selector else parts[1].strip()
+    x, y = _parse_xy(coord_text)
+    return x, y, title, selector
+
+
+def _parse_pixel_input(
+    input_str: str, explicit_selector=None,
+) -> Tuple[int, int, Optional[int]]:
+    raw = (input_str or "").strip()
+    raw, selector = _pop_display_prefix(raw)
+    parts = raw.split("|")
+    coord_text, tail_selector = _pop_display_suffix(parts[0].strip())
+    if selector is None and tail_selector is not None:
+        selector = tail_selector
+    for part in parts[1:]:
+        candidate = part.strip()
+        if _is_pure_display_selector(candidate):
+            if selector is None:
+                selector = _display_index(candidate)
+        elif candidate:
+            raise ValueError('format is "x,y"')
+    if explicit_selector is not None:
+        selector = explicit_selector
+    x, y = _parse_xy(coord_text)
+    return x, y, selector
+
+
+def _extract_capture_selector(title) -> Tuple[str, Optional[int]]:
+    if isinstance(title, int) and not isinstance(title, bool):
+        return "", _display_index(title)
+    text = "" if title is None else str(title).strip()
+    if not text:
+        return "", None
+    rest, selector = _pop_display_prefix(text)
+    if selector is not None:
+        return rest.strip(), selector
+    if re.fullmatch(r"\d+|all|primary", text, re.IGNORECASE):
+        return "", _display_index(text)
+    parts = text.split("|")
+    kept = []
+    found_selector = False
+    for part in parts:
+        candidate = part.strip()
+        if _is_pure_display_selector(candidate):
+            found_selector = True
+            if selector is None:
+                selector = _display_index(candidate)
+        else:
+            kept.append(part)
+    if found_selector:
+        return "|".join(kept).strip(), selector
+    text, tail_selector = _pop_display_suffix(text)
+    if tail_selector is not None:
+        return text.strip(), tail_selector
+    return text, None
 
 
 # ----------------------------------------------------------------------
@@ -482,8 +836,9 @@ def _validate_xy(x: int, y: int, monitor: dict) -> None:
             f"({monitor['width']}x{monitor['height']})")
 
 
-def _dpi_label() -> str:
-    scale = get_dpi_scale()
+def _dpi_label(scale: Optional[float] = None) -> str:
+    if scale is None:
+        scale = get_dpi_scale()
     awareness = {0: "unaware", 1: "system-aware", 2: "per-monitor-aware"}.get(
         _dpi_awareness(), "unknown")
     return f"{scale:.0%} scale, {awareness}"
@@ -517,12 +872,33 @@ def _capture_own_window() -> Optional[str]:
     )
 
 
-def screenshot_background(title: str = "") -> str:
-    """Capture the AgentBot window, or the monitor when a target is named."""
+def screenshot_background(title: str = "", display=None, monitor=None,
+                          display_index=None, monitor_index=None,
+                          all_displays: bool = False,
+                          all_monitors: bool = False) -> str:
+    """Capture the AgentBot window, primary display, a chosen one, or all.
+
+    ``display`` / ``monitor`` select 1..N (0 or "all" = every display). An
+    inline selector in ``title`` ("@2", "display:2", "@all") also works.
+    """
     hide_attempted = False
     try:
         _guard()
-        if not title:
+        explicit = display
+        if explicit is None:
+            explicit = monitor
+        if explicit is None:
+            explicit = display_index
+        if explicit is None:
+            explicit = monitor_index
+        selector = _display_index(explicit) if explicit is not None else None
+        if all_displays or all_monitors:
+            selector = 0 if selector is None else selector
+        title, inline_selector = _extract_capture_selector(title)
+        if selector is None:
+            selector = inline_selector
+
+        if not title and selector is None:
             own_window = _capture_own_window()
             if own_window is not None:
                 return own_window
@@ -553,16 +929,31 @@ def screenshot_background(title: str = "") -> str:
         path = SCREENSHOT_DIR / f"screen_{stamp}.png"
 
         with mss_module.mss() as sct:
-            monitor = dict(sct.monitors[1])
+            raw_monitors = [dict(m) if isinstance(m, dict) else {}
+                            for m in sct.monitors]
+            chosen, chosen_index = _resolve_monitor_from(
+                raw_monitors, 1 if selector is None else selector)
+            monitor = chosen
             shot = sct.grab(monitor)
             png = mss_module.tools.to_png(shot.rgb, shot.size)
         path.write_bytes(png)
 
+        if selector is None or chosen_index == 1:
+            label = "primary monitor"
+            scale = None
+        elif chosen_index == 0:
+            label = "all displays"
+            scale = None
+        else:
+            label = f"display {chosen_index}"
+            scale = _monitor_scale(
+                raw_monitors[chosen_index], chosen_index)
+
         return (
             f"Screenshot saved: {path}\n"
             f"Image: {shot.size[0]}x{shot.size[1]} pixels "
-            f"(primary monitor at {monitor['left']},{monitor['top']})\n"
-            f"DPI: {_dpi_label()}\n"
+            f"({label} at {monitor['left']},{monitor['top']})\n"
+            f"DPI: {_dpi_label(scale)}\n"
             f"GUI: {hide_note}\n"
             f"Focus: {focus_note}\n"
             "Coordinates for click_coordinates/get_pixel_color are pixels "
@@ -584,21 +975,47 @@ def screenshot_background(title: str = "") -> str:
                     pass
 
 
-def click_coordinates(input_str: str) -> str:
+def capture_display(index, title: str = "") -> str:
+    """Capture one chosen display by index."""
+    return screenshot_background(title, display=index)
+
+
+def capture_all_displays(title: str = "") -> str:
+    """Capture the virtual desktop spanning every display."""
+    return screenshot_background(title, display=0)
+
+
+capture_monitor = capture_display
+capture_all = capture_all_displays
+
+
+def click_coordinates(input_str: str, display=None, monitor=None,
+                      display_index=None, monitor_index=None) -> str:
     """Hide AgentBot, focus the target app, click, then restore AgentBot.
 
-    Format: "x,y" or "x,y | Window title" (title optional).
+    Format: "x,y", "x,y | Window title", or a display-prefixed/suffixed
+    variant such as "@2 10,20 | Window title". Local coordinates are pixels
+    in that display's capture; absolute virtual-desktop coordinates on a
+    secondary display also work without a selector.
     """
     hide_attempted = False
     target_hwnd = 0
     target_label = ""
     try:
         _guard()
-        x, y, target_title = _parse_click_input(input_str)
-        monitor = _primary_monitor()
-        _validate_xy(x, y, monitor)
-        absolute_x = monitor["left"] + x
-        absolute_y = monitor["top"] + y
+        x, y, target_title, inline_selector = _parse_click_input_ex(input_str)
+        explicit = display
+        if explicit is None:
+            explicit = monitor
+        if explicit is None:
+            explicit = display_index
+        if explicit is None:
+            explicit = monitor_index
+        selector = (_display_index(explicit) if explicit is not None
+                    else inline_selector)
+        raw_monitors = _raw_monitors()
+        _, _, absolute_x, absolute_y = _locate_point(
+            raw_monitors, x, y, selector)
 
         hide, _ = _visibility_handlers()
         if hide is not None:
@@ -645,7 +1062,27 @@ def click_coordinates(input_str: str) -> str:
                 _activate_hwnd(target_hwnd)
 
 
-def hotkey(keys) -> str:
+def _focus_window_on_display(display) -> Tuple[int, str]:
+    """Best-effort focus of a window on the chosen display for keyboard input."""
+    selector = _display_index(display)
+    raw_monitors = _raw_monitors()
+    monitor, _ = _resolve_monitor_from(raw_monitors, selector)
+    center_x = monitor["left"] + monitor["width"] // 2
+    center_y = monitor["top"] + monitor["height"] // 2
+    try:
+        hwnd, label = _window_at_point(center_x, center_y)
+    except Exception:
+        return 0, ""
+    if hwnd:
+        try:
+            _activate_hwnd(hwnd)
+            time.sleep(FOCUS_SETTLE_SECONDS)
+        except Exception:
+            pass
+    return hwnd, label
+
+
+def hotkey(keys, display=None, monitor=None, display_index=None) -> str:
     """Press a key combination in the focused window, e.g. ["ctrl", "f"]."""
     try:
         _guard()
@@ -656,6 +1093,14 @@ def hotkey(keys) -> str:
             if not isinstance(key, str) or not key.strip():
                 return "ERROR: hotkey keys must be non-empty strings."
             combo.append(key.strip().lower())
+        target_display = display
+        if target_display is None:
+            target_display = monitor
+        if target_display is None:
+            target_display = display_index
+        if target_display is not None:
+            _focus_window_on_display(target_display)
+            _guard()
         pyautogui.hotkey(*combo)
         time.sleep(CLICK_SETTLE_SECONDS)
         return f"Pressed {'+'.join(combo)}."
@@ -665,13 +1110,22 @@ def hotkey(keys) -> str:
         return f"ERROR: hotkey failed: {exc}"
 
 
-def type_text(text: str) -> str:
+def type_text(text: str, display=None, monitor=None, display_index=None) -> str:
     """Type text into the focused window (ASCII fast path, clipboard Unicode).
 
-    A trailing ``{enter}`` is removed and Enter is pressed after typing.
+    A trailing ``{enter}`` is removed and Enter is pressed after typing. When
+    ``display`` is given, a window on that display is focused first.
     """
     try:
         _guard()
+        target_display = display
+        if target_display is None:
+            target_display = monitor
+        if target_display is None:
+            target_display = display_index
+        if target_display is not None:
+            _focus_window_on_display(target_display)
+            _guard()
         text = "" if text is None else str(text)
         press_enter = text.lower().endswith("{enter}")
         if press_enter:
@@ -727,19 +1181,34 @@ def type_text(text: str) -> str:
         return f"ERROR: type_text failed: {exc}"
 
 
-def get_pixel_color(input_str: str) -> str:
-    """Return the hex colour at screenshot pixel coordinates. Format: "x,y"."""
+def get_pixel_color(input_str: str, display=None, monitor=None,
+                    display_index=None, monitor_index=None) -> str:
+    """Return the hex colour at screenshot pixel coordinates. Format: "x,y".
+
+    Optional display selectors (@2 5,6, 5,6 @2, display=2) address another
+    display; without one, absolute points on secondary displays fall back.
+    """
     try:
         _guard()
-        x, y = _parse_xy(input_str)
-        monitor = _primary_monitor()
-        _validate_xy(x, y, monitor)
+        explicit = display
+        if explicit is None:
+            explicit = monitor
+        if explicit is None:
+            explicit = display_index
+        if explicit is None:
+            explicit = monitor_index
+        explicit_selector = (_display_index(explicit)
+                             if explicit is not None else None)
+        x, y, selector = _parse_pixel_input(input_str, explicit_selector)
+        raw_monitors = _raw_monitors()
+        _, _, absolute_x, absolute_y = _locate_point(
+            raw_monitors, x, y, selector)
         mss_module = _load_mss()
 
         with mss_module.mss() as sct:
             shot = sct.grab({
-                "left": monitor["left"] + x,
-                "top": monitor["top"] + y,
+                "left": absolute_x,
+                "top": absolute_y,
                 "width": 1,
                 "height": 1,
             })

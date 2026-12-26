@@ -296,5 +296,43 @@ class DescribeImageBudgetTests(unittest.TestCase):
             post.call_args.kwargs["json"]["max_tokens"], 8192)
 
 
+class MultiMonitorAgentRoutingTests(unittest.TestCase):
+    def _fake_os_control(self):
+        fake = mock.Mock()
+        fake.screenshot_background.return_value = SHOT_OK
+        fake.type_text.return_value = "Typed 2 characters."
+        return fake
+
+    def test_screenshot_selector_splits_display_from_title(self):
+        fake = self._fake_os_control()
+        with mock.patch.object(agent, "_os_control_module",
+                               return_value=fake), \
+             mock.patch.object(agent, "describe_image",
+                               return_value="Search - 400,40"):
+            out = agent.screenshot_background("@2|Stremio")
+        fake.screenshot_background.assert_called_once_with("Stremio", display=2)
+        self.assertIn("VISION:", out)
+
+    def test_analyze_selector_splits_display_title_and_question(self):
+        fake = self._fake_os_control()
+        with mock.patch.object(agent, "_os_control_module",
+                               return_value=fake), \
+             mock.patch.object(agent, "describe_image",
+                               return_value="Search - 400,40") as vision:
+            agent.analyze_screenshot("display:2|Stremio|Where is Search?")
+        fake.screenshot_background.assert_called_once_with("Stremio", display=2)
+        prompt = vision.call_args.args[0]
+        self.assertIn("Where is Search?", prompt)
+        self.assertIn(agent.VISION_COORDINATE_RULE, prompt)
+
+    def test_type_selector_splits_display_from_text(self):
+        fake = self._fake_os_control()
+        with mock.patch.object(agent, "_os_control_module",
+                               return_value=fake):
+            out = agent.type_text("@2|hi")
+        fake.type_text.assert_called_once_with("hi", display=2)
+        self.assertEqual(out, "Typed 2 characters.")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

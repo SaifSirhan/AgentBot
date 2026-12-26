@@ -526,6 +526,158 @@ class OSControlTests(unittest.TestCase):
         self.assertEqual(out, "Pressed Enter.")
 
     # ------------------------------------------------------------------
+    # Multi-monitor displays
+    # ------------------------------------------------------------------
+    def _two_display_setup(self):
+        primary = {
+            "left": 0, "top": 0, "width": 1920, "height": 1080, "scale": 1.0}
+        secondary = {
+            "left": -1600, "top": -300, "width": 1600, "height": 900,
+            "scale": 1.5}
+        union = {
+            "left": -1600, "top": -300, "width": 3520, "height": 1380}
+        self.fake_mss.sct.monitors = [union, primary, secondary]
+        return primary, secondary, union
+
+    def test_list_displays_reports_index_position_size_and_scale(self):
+        self._two_display_setup()
+        with mock.patch.object(oc, "get_dpi_scale", return_value=1.0):
+            displays = oc.list_displays()
+        self.assertEqual(displays, [
+            {"index": 1, "left": 0, "top": 0, "width": 1920,
+             "height": 1080, "scale": 1.0},
+            {"index": 2, "left": -1600, "top": -300, "width": 1600,
+             "height": 900, "scale": 1.5},
+        ])
+        self.assertEqual(oc.list_monitors(), displays)
+        report = oc.format_displays(displays)
+        self.assertIn("[2] 1600x900 at (-1600,-300), 150% scale", report)
+
+    def test_capture_chosen_display_grabs_that_displays_rect(self):
+        self._two_display_setup()
+        self.fake_mss.sct.shot = FakeShot(size=(1600, 900))
+        oc.set_gui_capture_handler(
+            lambda: self.fail("a chosen display must not self-capture"))
+        with mock.patch.object(oc.time, "sleep"):
+            out = oc.screenshot_background(display=2)
+
+        self.assertEqual(self.fake_mss.sct.grabs[-1], {
+            "left": -1600, "top": -300, "width": 1600, "height": 900})
+        self.assertIn("Image: 1600x900 pixels (display 2 at -1600,-300)", out)
+        self.assertIn("DPI: 150% scale", out)
+
+        with mock.patch.object(oc.time, "sleep"):
+            inline = oc.screenshot_background("@2 Stremio")
+        self.assertEqual(self.fake_mss.sct.grabs[-1], {
+            "left": -1600, "top": -300, "width": 1600, "height": 900})
+        self.assertIn("Focus: not found (Stremio)", inline)
+
+    def test_capture_all_displays_uses_virtual_desktop_rect(self):
+        _, _, union = self._two_display_setup()
+        self.fake_mss.sct.shot = FakeShot(size=(3520, 1380))
+        with mock.patch.object(oc.time, "sleep"):
+            out = oc.capture_all_displays()
+        self.assertEqual(self.fake_mss.sct.grabs[-1], union)
+        self.assertIn("Image: 3520x1380 pixels (all displays at -1600,-300)",
+                      out)
+
+        # Without a supplied monitor[0], the union is computed from displays.
+        self.fake_mss.sct.monitors[0] = {}
+        with mock.patch.object(oc.time, "sleep"):
+            oc.screenshot_background("all")
+        self.assertEqual(self.fake_mss.sct.grabs[-1], union)
+
+    def test_click_on_second_display_maps_local_coordinate_onto_it(self):
+        self._two_display_setup()
+        self.focus_calls.clear()
+        with mock.patch.object(oc.time, "sleep"), \
+             mock.patch.object(oc.pyautogui, "moveTo") as move, \
+             mock.patch.object(oc.pyautogui, "click") as click:
+            out = oc.click_coordinates("@2 100,50")
+
+        move.assert_called_once_with(-1500, -250, duration=0.1)
+        click.assert_called_once()
+        self.assertEqual(self.focus_calls, [("", -1500, -250)])
+        self.assertIn("Clicked (100, 50)", out)
+        self.assertIn("(-1500, -250)", out)
+
+        with mock.patch.object(oc.time, "sleep"), \
+             mock.patch.object(oc.pyautogui, "moveTo") as move, \
+             mock.patch.object(oc.pyautogui, "click"):
+            oc.click_coordinates("100,50", display=2)
+            move.assert_called_once_with(-1500, -250, duration=0.1)
+
+        with mock.patch.object(oc.time, "sleep"), \
+             mock.patch.object(oc.pyautogui, "moveTo") as move, \
+             mock.patch.object(oc.pyautogui, "click"):
+            oc.click_coordinates("100,50 @2")
+            move.assert_called_once_with(-1500, -250, duration=0.1)
+
+    def test_click_accepts_negative_absolute_second_display_coordinates(self):
+        self._two_display_setup()
+        self.focus_calls.clear()
+        with mock.patch.object(oc.time, "sleep"), \
+             mock.patch.object(oc.pyautogui, "moveTo") as move, \
+             mock.patch.object(oc.pyautogui, "click"):
+            out = oc.click_coordinates("-1500,-250")
+        move.assert_called_once_with(-1500, -250, duration=0.1)
+        self.assertIn("Clicked (-1500, -250)", out)
+
+    def test_click_rejects_point_outside_the_selected_display(self):
+        self._two_display_setup()
+        with mock.patch.object(oc.time, "sleep"), \
+             mock.patch.object(oc.pyautogui, "moveTo") as move:
+            out = oc.click_coordinates("@2 2000,10")
+        self.assertTrue(out.startswith("ERROR:"), out)
+        self.assertIn("display 2", out)
+        move.assert_not_called()
+
+    def test_pixel_color_on_selected_and_absolute_second_display(self):
+        self._two_display_setup()
+        self.fake_mss.sct.shot._pixel = (0x12, 0x34, 0xAB)
+        out = oc.get_pixel_color("@2 5,6")
+        self.assertEqual(out, "#1234AB at (5, 6)")
+        self.assertEqual(self.fake_mss.sct.grabs[-1], {
+            "left": -1595, "top": -294, "width": 1, "height": 1})
+
+        out = oc.get_pixel_color("-1595,-294")
+        self.assertEqual(out, "#1234AB at (-1595, -294)")
+        self.assertEqual(self.fake_mss.sct.grabs[-1], {
+            "left": -1595, "top": -294, "width": 1, "height": 1})
+
+        out = oc.get_pixel_color("5,6", display=2)
+        self.assertEqual(out, "#1234AB at (5, 6)")
+        self.assertEqual(self.fake_mss.sct.grabs[-1], {
+            "left": -1595, "top": -294, "width": 1, "height": 1})
+
+    def test_keyboard_input_focuses_a_window_on_the_selected_display(self):
+        self._two_display_setup()
+        with mock.patch.object(oc, "_window_at_point",
+                               return_value=(321, "Second App")) as at, \
+             mock.patch.object(oc, "_activate_hwnd",
+                               return_value=True) as activate, \
+             mock.patch.object(oc.pyautogui, "write") as write, \
+             mock.patch.object(oc.time, "sleep"):
+            out = oc.type_text("hi", display=2)
+
+        at.assert_called_once_with(-800, 150)
+        activate.assert_called_once_with(321)
+        write.assert_called_once_with("hi", interval=0.01)
+        self.assertIn("Typed 2", out)
+
+        with mock.patch.object(oc, "_window_at_point",
+                               return_value=(321, "Second App")) as at, \
+             mock.patch.object(oc, "_activate_hwnd",
+                               return_value=True) as activate, \
+             mock.patch.object(oc.pyautogui, "hotkey") as hotkey, \
+             mock.patch.object(oc.time, "sleep"):
+            out = oc.hotkey(["ctrl", "f"], display=2)
+        at.assert_called_once_with(-800, 150)
+        activate.assert_called_once_with(321)
+        hotkey.assert_called_once_with("ctrl", "f")
+        self.assertIn("ctrl+f", out)
+
+    # ------------------------------------------------------------------
     # Kill switch
     # ------------------------------------------------------------------
     def test_kill_switch_blocks_every_tool(self):

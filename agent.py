@@ -7363,10 +7363,64 @@ def _os_control_module():
     return _os_control
 
 
-def _capture_and_describe(title="", question=None):
+_DISPLAY_SELECTOR_TOKEN = (
+    r"(?:[#@](?:\d+|all|primary)|"
+    r"(?:display|monitor|screen)\s*[:#=]?\s*(?:\d+|all|primary))")
+_DISPLAY_SELECTOR_PREFIX = re.compile(
+    rf"^\s*({_DISPLAY_SELECTOR_TOKEN})(?=$|[\s,;:|])", re.IGNORECASE)
+_DISPLAY_SELECTOR_PURE = re.compile(
+    rf"^(?:{_DISPLAY_SELECTOR_TOKEN}|all|primary)$", re.IGNORECASE)
+
+
+def _normalize_display_selector(token):
+    if token is None:
+        return None
+    text = str(token).strip().lower().lstrip("@#")
+    if text in ("", "primary", "main", "default"):
+        return 1
+    if text in ("all", "*", "virtual", "everything"):
+        return 0
+    match = re.fullmatch(
+        r"(?:(?:display|monitor|screen)\s*[:#=]?\s*)?"
+        r"(\d+|all|primary|main)", text)
+    if not match:
+        return token
+    value = match.group(1)
+    if value == "all":
+        return 0
+    if value in ("primary", "main"):
+        return 1
+    return int(value)
+
+
+def _split_display_selector_input(raw):
+    """Split optional inline display selector from capture/type input."""
+    text = "" if raw is None else str(raw).strip()
+    selector = None
+    match = _DISPLAY_SELECTOR_PREFIX.match(text)
+    if match:
+        selector = match.group(1)
+        text = text[match.end():]
+        text = re.sub(r"^[\s:;,|]+", "", text)
+    parts = []
+    for part in text.split("|"):
+        token = part.strip()
+        if _DISPLAY_SELECTOR_PURE.match(token):
+            if selector is None:
+                selector = token
+        else:
+            parts.append(part)
+    return parts, _normalize_display_selector(selector)
+
+
+def _capture_and_describe(title="", question=None, display=None):
     """Capture the screen and return its vision description with coordinates."""
     try:
-        result = _os_control_module().screenshot_background(title)
+        os_control = _os_control_module()
+        if display is None:
+            result = os_control.screenshot_background(title)
+        else:
+            result = os_control.screenshot_background(title, display=display)
     except Exception as exc:
         return f"ERROR: OS control unavailable: {exc}"
     if not result.startswith("Screenshot saved:"):
@@ -7397,23 +7451,28 @@ def screenshot_background(input_str=""):
     """Hide GUI, focus an optional app, capture, and describe with vision.
 
     Input: optional window title to focus before capture, e.g. "Stremio".
+    Optional display selector: "@2|Stremio", "display:2|Stremio", "@all".
     """
-    title = (input_str or "").split("|", 1)[0].strip().strip('"').strip("'")
-    return _capture_and_describe(title)
+    parts, display = _split_display_selector_input(input_str or "")
+    title = (parts[0] if parts else "").strip().strip('"').strip("'")
+    return _capture_and_describe(title, display=display)
 
 
 def analyze_screenshot(input_str=""):
     """Capture the screen and answer a vision question about it.
 
-    Format: "question" or "App title|question".
+    Format: "question" or "App title|question"; an inline display selector
+    ("@2|App|question") is optional.
     """
-    title, question = "", (input_str or "").strip()
-    if "|" in question:
-        title, question = question.split("|", 1)
-        title, question = title.strip(), question.strip()
+    parts, display = _split_display_selector_input(input_str or "")
+    if len(parts) > 1:
+        title = parts[0].strip()
+        question = "|".join(parts[1:]).strip()
+    else:
+        title, question = "", (parts[0].strip() if parts else "")
     if question:
         question = f"{question}\n{VISION_COORDINATE_RULE}"
-    return _capture_and_describe(title, question or None)
+    return _capture_and_describe(title, question or None, display=display)
 
 
 # Shared by every cluster dispatcher below. The `screen` cluster's own table and
@@ -7896,7 +7955,16 @@ def click_coordinates(input_str):
 
 def type_text(input_str):
     try:
-        return _os_control_module().type_text(input_str)
+        raw = "" if input_str is None else str(input_str)
+        display = None
+        match = _DISPLAY_SELECTOR_PREFIX.match(raw)
+        if match:
+            display = _normalize_display_selector(match.group(1))
+            raw = re.sub(r"^[\s:;,|]+", "", raw[match.end():])
+        os_control = _os_control_module()
+        if display is None:
+            return os_control.type_text(raw)
+        return os_control.type_text(raw, display=display)
     except Exception as exc:
         return f"ERROR: OS control unavailable: {exc}"
 
