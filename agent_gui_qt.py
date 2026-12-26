@@ -382,10 +382,42 @@ def zero_layout(layout):
     return layout
 
 
-def make_selectable(widget):
-    """Union the selection flags onto a display widget, keeping what it had."""
+class _SelectionKeeper(QObject):
+    """Remember the text a reader last highlighted in a display label.
+
+    Qt drops a QLabel's selection the moment focus moves, and the app re-prompts
+    on its own when a turn ends or the window is restored from the tray. Without a
+    stash, a Ctrl+C typed a beat after selecting has nothing to copy and lands on
+    the composer as a shell interrupt.
+    """
+
+    def eventFilter(self, widget, event):
+        if not isinstance(widget, QLabel):
+            return False
+        # Read on release and again on FocusOut: the release filter runs before Qt
+        # finishes committing the cursor, and FocusOut is the last moment the
+        # selection still exists.
+        if event.type() in (QEvent.Type.MouseButtonRelease, QEvent.Type.FocusOut):
+            text = widget.selectedText()
+            note = getattr(widget.window(), "_note_label_selection", None)
+            if text and callable(note):
+                note(text)
+        return False
+
+
+_selection_keeper = _SelectionKeeper()
+
+
+def make_selectable(widget, also=Qt.TextInteractionFlag.NoTextInteraction):
+    """Union the selection flags onto a display widget, keeping what it had.
+
+    The keeper filter belongs here rather than at each call site: several labels
+    also want links or plain-text behaviour, and a label that gets its flags from a
+    direct setTextInteractionFlags call silently loses the highlight stash.
+    """
     widget.setTextInteractionFlags(
-        widget.textInteractionFlags() | SELECTABLE_TEXT)
+        widget.textInteractionFlags() | SELECTABLE_TEXT | also)
+    widget.installEventFilter(_selection_keeper)
     return widget
 
 
@@ -1514,11 +1546,7 @@ class CodeBlock(QFrame):
         bar_row.addWidget(self.copy_btn)
         outer.addWidget(bar)
 
-        self.code_label = QLabel(code)
-        self.code_label.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-            | Qt.TextInteractionFlag.TextSelectableByKeyboard
-        )
+        self.code_label = make_selectable(QLabel(code))
         self.code_label.setWordWrap(False)
         self.code_label.setStyleSheet(
             f'font-family: "{FONT_MONO}"; font-size: 13px;'
@@ -1746,11 +1774,7 @@ class MessageBase(ShrinkableWidget):
         lbl.setText(rendered)
         lbl.setWordWrap(True)
         lbl.setMinimumWidth(0)
-        lbl.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-            | Qt.TextInteractionFlag.TextSelectableByKeyboard
-            | Qt.TextInteractionFlag.LinksAccessibleByMouse
-        )
+        make_selectable(lbl, Qt.TextInteractionFlag.LinksAccessibleByMouse)
         lbl.setOpenExternalLinks(True)
         lbl.setStyleSheet("font-size: 15px;")
         return lbl
@@ -3731,8 +3755,7 @@ class TelegramEntry(QFrame):
             file_name, size=10, mono=True, color=COLOR_TEXT_LOW)
         for lbl in (self.sender_label, self.file_label):
             lbl.setTextFormat(Qt.TextFormat.PlainText)
-            lbl.setTextInteractionFlags(
-                Qt.TextInteractionFlag.TextSelectableByMouse)
+            make_selectable(lbl)
         head.addWidget(self.sender_label)
         head.addWidget(self.file_label, 1)
         lay.addLayout(head)
@@ -3740,8 +3763,7 @@ class TelegramEntry(QFrame):
         self.summary_label = _dim_label(
             summary, size=11, mono=True, color=COLOR_TEXT_MID, wrap=True)
         self.summary_label.setTextFormat(Qt.TextFormat.PlainText)
-        self.summary_label.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse)
+        make_selectable(self.summary_label)
         lay.addWidget(self.summary_label)
 
 
@@ -3869,8 +3891,7 @@ class RightPanel(QFrame):
         self.activity_labels = []
         for _ in range(ACTIVITY_MAX_LINES):
             lbl = _dim_label("", size=11, mono=True, color=COLOR_TEXT_MID)
-            lbl.setTextInteractionFlags(
-                Qt.TextInteractionFlag.TextSelectableByMouse)
+            make_selectable(lbl)
             lbl.setVisible(False)
             card.body_layout.insertWidget(card.body_layout.count() - 1, lbl)
             self.activity_labels.append(lbl)
@@ -4434,8 +4455,7 @@ class MemoryConstellationView(QFrame):
         self.detail_text = QLabel("Select a node to inspect its source data.")
         self.detail_text.setWordWrap(True)
         self.detail_text.setTextFormat(Qt.TextFormat.PlainText)
-        self.detail_text.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse)
+        make_selectable(self.detail_text)
         self.detail_text.setProperty("tone", "hi")
         self.detail_text.setStyleSheet(
             f'font-family: "{FONT_UI}"; font-size: 14px; font-weight: bold;')
@@ -4851,8 +4871,7 @@ class MemoryManager(QWidget):
             text = text[:597].rstrip() + "..."
         content = QLabel(text)
         content.setWordWrap(True)
-        content.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse)
+        make_selectable(content)
         content.setStyleSheet(
             f'color: {COLOR_TEXT_MID}; font-family: "{FONT_MONO}"; '
             f"font-size: 11px; background: transparent;")
@@ -4988,6 +5007,8 @@ class AgentWindow(QMainWindow):
         self._stop_event = threading.Event()
         # Only agent turns can be cancelled; slash-command jobs cannot.
         self._turn_cancellable = False
+        # Text the reader highlighted most recently, consumed by the next copy.
+        self._highlighted_text = ""
         self._settings_overlay = None
         self._memory_overlay = None
         self._tray_icon = None
@@ -5887,10 +5908,41 @@ class AgentWindow(QMainWindow):
         self.input_field.ensureCursorVisible()
         self.input_field.setFocus()
 
+    def _focus_composer(self):
+        """Focus the prompt, unless the reader is holding a highlight.
+
+        Returning False without moving focus is the point: a QLabel loses its
+        selection when focus leaves, and that selection is what the next Ctrl+C
+        is meant to copy.
+        """
+        holder = self.focusWidget()
+        if isinstance(holder, QLabel) and holder.selectedText():
+            return False
+        self.input_field.setFocus()
+        return True
+
+    def _note_label_selection(self, text):
+        self._highlighted_text = text
+
+    def _copy_highlighted_text(self):
+        """Copy the last highlight when the keystroke can only have meant that.
+
+        Scoped to an idle, empty prompt: while a turn runs Ctrl+C means stop, and
+        with text queued it means clear the line. Neither should be hijacked.
+        """
+        text = self._highlighted_text
+        if not text or self._processing or self._voice_active():
+            return False
+        if self.input_field.toPlainText().strip():
+            return False
+        self._highlighted_text = ""
+        QApplication.clipboard().setText(text)
+        return True
+
     def showEvent(self, event):
         super().showEvent(event)
         # A terminal always has the prompt focused and the cursor visible.
-        QTimer.singleShot(0, self.input_field.setFocus)
+        QTimer.singleShot(0, self._focus_composer)
 
     def keyPressEvent(self, event):
         if (event.key() == Qt.Key.Key_Escape
@@ -6185,6 +6237,8 @@ class AgentWindow(QMainWindow):
         """Shell interrupt: copy wins over interrupting when text is selected."""
         if self.input_field.textCursor().hasSelection():
             return False
+        if self._copy_highlighted_text():
+            return True
         if self._voice_active():
             self._cancel_voice()
         elif self._processing:
@@ -6537,7 +6591,7 @@ class AgentWindow(QMainWindow):
             and item._thread.is_alive()
         ]
         self.input_field.setEnabled(True)
-        self.input_field.setFocus()
+        self._focus_composer()
         self.set_status("Ready", busy=False)
         # A scheduled task may have fired while this turn was running.
         self._drain_scheduled_queue()
@@ -7708,7 +7762,7 @@ class AgentWindow(QMainWindow):
             self.task_workspace.set_activity(self._live_steps)
         if self._log_panel is not None:
             self._refresh_log_panel()
-        self.input_field.setFocus()
+        self._focus_composer()
 
     def _chat_as_text(self) -> str:
         """Format the recorded chat like agent_gui._copy_all does."""
