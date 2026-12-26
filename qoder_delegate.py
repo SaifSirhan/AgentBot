@@ -100,8 +100,14 @@ def _git_result(repo_root, *args):
 def _git(repo_root, *args) -> str:
     result = _git_result(repo_root, *args)
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or "git command failed").strip()
-        raise DelegateError(detail)
+        # Measured: a preflight leg can come back non-zero with both streams
+        # empty, and this refusal is the only thing the caller ever sees, so the
+        # command, the tree and the status are the only facts that survive it.
+        # Without them six different legs collapse into one unlocatable line.
+        detail = (result.stderr or result.stdout or "git gave no reason").strip()
+        raise DelegateError(
+            f"git {' '.join(args)} in {Path(repo_root).name} "
+            f"exited {result.returncode}: {detail}")
     return result.stdout.strip()
 
 
