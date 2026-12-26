@@ -235,6 +235,7 @@ class DispatcherOutcomeTests(unittest.TestCase):
         self.env = launcher.env
         self.env.update({
             "sys": sys, "json": importlib.import_module("json"),
+            "ast": ast,
             "resolve_alias": tool_registry.resolve_alias,
             "resolve_alias_target": tool_registry.resolve_alias_target,
             "call_action": tool_registry.call_action,
@@ -259,14 +260,17 @@ class DispatcherOutcomeTests(unittest.TestCase):
             "_mcp_settle": lambda result: None,
         })
         constants = {"SYSTEM_ACTIONS", "SYSTEM_ACTION_EFFECTS",
-                     "SYSTEM_POLLING_ACTIONS", "OBJECT_INPUT_MEMBERS"}
+                     "SYSTEM_POLLING_ACTIONS", "OBJECT_INPUT_MEMBERS",
+                     "_DOUBLE_WRAP_KEYS"}
         for node in TREE.body:
             if isinstance(node, ast.Assign) and any(
                     isinstance(target, ast.Name) and target.id in constants
                     for target in node.targets):
                 exec(compile(ast.Module(body=[node], type_ignores=[]), "<constants>", "exec"), self.env)
         for name in ("_canonical_tool", "_cluster_input_text", "_live_tool_func",
-                     "_domain_payload", "_guard_identity", "system_tool",
+                     "_domain_payload", "_nested_argument",
+                     "_strip_serialized_quotes", "_guard_identity",
+                     "system_tool",
                      "note_tool_result", "_execute_tool_impl", "execute_tool",
                      "run_read_only_batch"):
             extract(name, self.env)
