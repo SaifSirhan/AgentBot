@@ -58,7 +58,12 @@ root = Path(__file__).resolve().parent.parent
 # user's own zone rather than UTC, and a bare date means all-day -- because a model
 # that sends 09:00Z books the user a meeting six hours out and reports it done. The
 # approval sentence is the third line the row is not allowed to lose.
-MANUAL_BASELINE_CHARS = 42_888   # measured 2026-12-12, skills/core_tools/SKILL.md
+# `qoder_settings` nets +233 over that parent (43,105 measured 2026-12-28): one row,
+# three lines, for the only config key the agent may move by itself. It cannot be a
+# verb list either -- the row has to say that a blank value hands the choice back to
+# the CLI, because a run nobody priced landed on the priciest tier and billed 9.92
+# credits, and because the key is worth nothing unless the reader knows it is settable.
+MANUAL_BASELINE_CHARS = 43_105   # measured 2026-12-28, skills/core_tools/SKILL.md
 
 
 def write_skill(root, name, description, body):

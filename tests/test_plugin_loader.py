@@ -243,7 +243,8 @@ class ScreenToolFileTests(unittest.TestCase):
             "calendar", "capability_health", "delegate_task", "desktop", "documents",
             "execute_python", "files", "gmail", "goals", "images", "info",
             "input_control",
-            "kali_scope", "kali_task", "media", "memory", "presence", "screen",
+            "kali_scope", "kali_task", "media", "memory", "presence",
+            "qoder_settings", "screen",
             "screen_copilot", "security_lab", "skills", "sprite_control", "system",
             "tasks", "telegram", "web"])
 

@@ -102,7 +102,7 @@ DECLARATIONS_AFTER = 22
 # `presence` raised the live census to 25 on 2026-12-14: it is the first row a
 # `tools/` file declares, so the census now counts two kinds of site. `goals`
 # made it 26 the same day.
-DECLARATIONS_NOW = 26
+DECLARATIONS_NOW = 27
 
 
 def _call(action, text=None):
@@ -870,7 +870,7 @@ class GmailPromptTests(unittest.TestCase):
         # nothing. `presence` and `goals` each add an advertised row that retires
         # nothing: 25, then 26.
         names = [n.strip() for n in agent._PROMPT_TOOL_NAMES.split(",")]
-        self.assertEqual(len(names), 26)
+        self.assertEqual(len(names), 27)
         self.assertIn("gmail", names)
         for old in RETIRED:
             self.assertNotIn(old, names, old)

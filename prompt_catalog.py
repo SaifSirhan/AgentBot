@@ -17,7 +17,7 @@ FILE_TOOLS = frozenset({
 # because it is standalone by the same §F ruling that keeps `load_skill` standalone.
 OS_TOOLS = frozenset({
     "system", "desktop", "screen", "input_control",
-    "screen_copilot", "delegate_task", "presence",
+    "screen_copilot", "delegate_task", "qoder_settings", "presence",
 })
 
 # The three tools the Stremio skill actually needs before it can see, click and
@@ -77,6 +77,9 @@ DESCRIPTIONS = {
     "delegate_task": (
         "Delegate the active persistent task to Qoder with one approval and "
         "bounded monitoring; does not complete the task."),
+    "qoder_settings": (
+        "Read or set the Qoder model tier a delegation bills; one key only, and "
+        "approval, permissions and API keys stay with the human."),
     "capability_health": "Read-only capability health and safe next actions.",
     "files": (
         "Work on files with one action: find or read a path, write "
@@ -249,6 +252,10 @@ EXTRA_KEYWORDS = {
     "delegate_task": (
         "task", "tasks", "delegate", "qoder", "active", "monitor", "coding",
         "build", "workspace",
+    ),
+    "qoder_settings": (
+        "model", "tier", "qoder", "delegation", "credits", "cost", "expensive",
+        "cheap", "efficient", "billing",
     ),
     "capability_health": ("health", "status", "capabilities", "capability",
                           "preflight", "diagnostic", "diagnostics",

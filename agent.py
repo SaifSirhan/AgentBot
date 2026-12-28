@@ -6912,6 +6912,7 @@ VALID_TOOLS = {
     # still spell them.
     "input_control",
     "delegate_task",
+    "qoder_settings",
     "beep", "done", "set_reminder_at", "list_reminders", "list_brains",
     "close_window", "watch_folder", "stop_watching", "watch_system_condition",
     "gmail_unread", "gmail_read", "gmail_search",
@@ -8088,6 +8089,12 @@ def _qoder_approval_payload(task, goal, workspace, previous_unobserved,
         # copy, so a top-level string cannot be edited by the card but one
         # nested dict can. QoderApprovalCard edits the command through this ref.
         "verify_cmd_ref": {"verify_cmd": verify_cmd or ""},
+        # The same channel carries the refusal back. Four of the five ways a
+        # denial happens never open a card at all, and a permission nobody was
+        # asked for is not the same fact as a human saying no — so the window
+        # writes which gate refused here and delegate_task reports that instead
+        # of one string covering every cause.
+        "decision": {"reason": ""},
         "policy": (
             "Granted now, for this run only: Qoder runs with your own file "
             "access and will edit files and run commands in this worktree "
@@ -8099,6 +8106,11 @@ def _qoder_approval_payload(task, goal, workspace, previous_unobserved,
             f"{Path(workspace).name} without asking again until it finishes, "
             "Stop is pressed, or 30 minutes pass."),
         "monitor_limit": "30 minutes",
+        # The tier is what the run bills, and whoever reads this card is the only
+        # party able to veto that spend, so the card names it before approval.
+        "model": "Model: " + (str(_cfg.get("QODER_MODEL", "") or "").strip()
+                              or "the Qoder CLI's own default")
+                 + " - billed on your Qoder credits",
         "cancellation": (
             "Stop kills the Qoder process tree through a Windows job object; "
             "if that mechanism is unavailable it falls back to taskkill."),
@@ -8109,6 +8121,53 @@ def _qoder_approval_payload(task, goal, workspace, previous_unobserved,
         # same value plus its own grace.
         "timeout_seconds": 180,
     }
+
+
+# The only delegation settings the agent may move by itself. Everything else in
+# the config file stays the human's: approval behaviour, permissions, provider
+# keys. A wider allowlist would turn this tool into a way to edit its own leash.
+QODER_SETTING_KEYS = {"model": "QODER_MODEL"}
+QODER_SETTING_MAX_CHARS = 40
+QODER_SETTING_VALUE_RE = re.compile(r"[A-Za-z0-9._-]{0,%d}" % QODER_SETTING_MAX_CHARS)
+
+
+def qoder_settings(input_value):
+    """Read or set the Qoder tier a delegated run bills, and nothing else.
+
+    Empty input reports, a ``model`` writes. Blank hands the choice back to the
+    CLI, and that measured "Auto" on a run that billed credits without anyone
+    picking a tier, so the report always says which of the two is in force.
+    """
+    if not isinstance(input_value, dict):
+        input_value = {}
+    stray = set(input_value) - set(QODER_SETTING_KEYS)
+    if stray:
+        return ("ERROR: qoder_settings only changes "
+                + ", ".join(sorted(QODER_SETTING_KEYS)) + "; "
+                + ", ".join(sorted(stray)) + " stays with the human.")
+    override = (" It is being overridden by an environment variable, so that "
+                "value wins until it is removed."
+                if os.environ.get("QODER_MODEL") else "")
+    if "model" not in input_value:
+        current = str(_cfg.get("QODER_MODEL", "") or "").strip()
+        return ("Qoder model tier: " + (current or "not set - the CLI chooses")
+                + "." + override + " A delegation bills your Qoder credits and "
+                "still needs your approval every time. Change it with "
+                "qoder_settings(model=\"Efficient\").")
+    value = input_value["model"]
+    if not isinstance(value, str):
+        return "ERROR: qoder_settings model must be text."
+    value = value.strip()
+    if not QODER_SETTING_VALUE_RE.fullmatch(value):
+        return ("ERROR: qoder_settings model must be one tier name of at most "
+                f"{QODER_SETTING_MAX_CHARS} characters using letters, digits, "
+                "dot, underscore or dash. Blank hands the choice back to the CLI.")
+    ok, error = _cfg.write_keys({"QODER_MODEL": value})
+    if not ok:
+        return f"ERROR: qoder_settings could not be saved: {error}"
+    return ("Qoder model tier set to " + (value or "the CLI's own default")
+            + "." + override + " It applies to the next delegation, and the "
+            "approval card still names the tier before you spend.")
 
 
 def delegate_task(input_value):
@@ -8196,7 +8255,13 @@ def delegate_task(input_value):
     except Exception as exc:
         return f"ERROR: Qoder approval failed: {type(exc).__name__}."
     if not approved:
-        return "Qoder delegation was not approved; nothing was submitted."
+        # The window records which gate refused on the nested decision channel.
+        # A refusal that never opened a card needs a different remedy from a
+        # human pressing Deny, so one string for both is not a report. An empty
+        # reason means nothing ever answered the request.
+        reason = (payload.get("decision") or {}).get("reason") or (
+            "no approval card answered before the wait ended")
+        return f"Qoder delegation was refused: {reason}; nothing was submitted."
     # Read the command back off the mutable inner dict, which is the one shape
     # that survives the bridge's shallow copy. QoderApprovalCard writes the human's
     # edit into that same dict, so this is what they approved, not what was proposed.
@@ -8291,9 +8356,13 @@ def delegate_task(input_value):
             # came back `unobserved`. Nothing here retries a failed run (R9).
             # on_event is the runner's stream hook, and without it the monitor
             # would get no progress beats from the run at all.
+            # QODER_MODEL picks the billed tier. It is a config key rather than
+            # a constant because a delegation spends credits, and changing the
+            # tier must not need an edit to the code that spawns it.
             return qr.run_task(
                 task=prompt, workspace=target.workspace,
                 base_commit=target.base_commit, cli=target.cli_path,
+                model=str(_cfg.get("QODER_MODEL", "") or ""),
                 verify_cmd=approved_cmd, raw_path=_delegation_capture_path(),
                 stop_event=context.stop_event,
                 kill_active=context.kill_active, on_event=context.report,
@@ -9731,6 +9800,25 @@ def _build_tool_registry():
             effect_class="system_control",
             timeout=90,
             func=delegate_task,
+        ),
+        ToolSpec(
+            name="qoder_settings",
+            description=(
+                "Read or set the Qoder model tier a delegation bills, one key "
+                "only; approval, permissions and API keys stay with the human."),
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "model": {
+                        "type": "string", "minLength": 0,
+                        "maxLength": QODER_SETTING_MAX_CHARS,
+                    },
+                },
+                "additionalProperties": False,
+            },
+            effect_class="system_control",
+            timeout=5,
+            func=qoder_settings,
         ),
         ToolSpec(
             name="capability_health",

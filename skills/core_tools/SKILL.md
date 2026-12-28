@@ -743,6 +743,9 @@ OS CONTROL
     One submission per approval, never retried. A successful return means the
     run started, not that the Task Master task is done; tasks(list) shows the
     bounded status. Do not try to write the code yourself for a build request.
+  qoder_settings(model?) — read or set the tier a delegation bills, the only
+    config key you may move: {} asks, {"model":"Efficient"} saves, "" leaves the
+    choice to the CLI. Approval, permissions and keys stay with the human.
 
 MACROS
   For repetitive tasks (like opening a specific folder or app), first try

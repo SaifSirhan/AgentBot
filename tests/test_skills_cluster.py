@@ -165,8 +165,8 @@ BUILT_KEYWORDS_AFTER = 28
 # `test_the_chain_arithmetic_closes` reads.
 # `presence` raised the live census to 25 on 2026-12-14: it is the first row a
 # `tools/` file declares, so the census now counts two kinds of site.
-DECLARATIONS_NOW, VALID_TOOLS_NOW = 26, 140
-ADVERTISED_NOW, DESCRIPTIONS_NOW, KEYWORDS_NOW = 26, 27, 27
+DECLARATIONS_NOW, VALID_TOOLS_NOW = 27, 141
+ADVERTISED_NOW, DESCRIPTIONS_NOW, KEYWORDS_NOW = 27, 28, 28
 
 # The pre-collapse read-only statement, recorded here because the live set no
 # longer holds it once the spec states the act.
@@ -1120,7 +1120,7 @@ class SkillsCatalogTests(unittest.TestCase):
         self.assertFalse(set(pc.FILE_TOOLS) & set(RETIRED))
         self.assertFalse(set(pc.OS_TOOLS) & set(RETIRED))
         self.assertEqual(len(pc.FILE_TOOLS), 3)
-        self.assertEqual(len(pc.OS_TOOLS), 7)
+        self.assertEqual(len(pc.OS_TOOLS), 8)
 
     def test_the_cluster_has_its_own_group_list(self):
         self.assertIn(CLUSTER, pc.SKILLS_TOOLS)

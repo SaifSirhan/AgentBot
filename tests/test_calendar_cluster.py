@@ -71,7 +71,7 @@ HANDLERS = {
 # so the census now counts two kinds of site. `goals` made it 26 the same day.
 DECLARATIONS_BEFORE = 23
 DECLARATIONS_AFTER = 24
-DECLARATIONS_NOW = 26
+DECLARATIONS_NOW = 27
 
 # What the library answers, so a leg can name the difference between a write that
 # happened and one that was only shown.

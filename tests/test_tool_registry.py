@@ -365,6 +365,9 @@ class AgentRegistryIntegrationTests(unittest.TestCase):
         "kali_scope",
         "tasks",
         "delegate_task",
+        # The one delegation knob the agent may move by itself; approval behaviour,
+        # permissions and provider keys stay outside this tool's allowlist.
+        "qoder_settings",
         "capability_health",
         # Phase 13: the first row a file declares instead of `_build_tool_registry`.
         # `tools/presence.py` carries its own spec and dispatcher, so this inventory is

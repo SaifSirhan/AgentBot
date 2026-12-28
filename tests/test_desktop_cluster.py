@@ -95,7 +95,7 @@ DECLARATIONS_BEFORE = 23
 # `skills` added a cluster row of its own to reach 23 and the Phase 6b `calendar`
 # cluster added one more to reach 24. `presence` raised it to 25 on 2026-12-14
 # and `goals` raised it to 26 the same day.
-DECLARATIONS_AFTER = 26
+DECLARATIONS_AFTER = 27
 ALIASES_BEFORE = 79
 # 82 where `desktop` stopped; the `input_control` collapse added seven rows, the
 # `images` collapse four more, the `security_lab` collapse four again, the `info`
@@ -107,7 +107,7 @@ VALID_TOOLS_BEFORE = 131
 # `images` one more, `security_lab` one more, `info` one more, `skills` one
 # more, `calendar` one more to reach 138, `presence` one more on 2026-12-14 and
 # `goals` one more the same day.
-VALID_TOOLS_AFTER = 140
+VALID_TOOLS_AFTER = 141
 # The advertised static line loses the three retired spellings and gains one:
 # 50 measured at the pre-collapse tree, 50 - 3 + 1. `input_control` then took
 # seven member names out and put one cluster name back (42), `images` took four
@@ -117,7 +117,7 @@ VALID_TOOLS_AFTER = 140
 # adding a row that retires nothing. `presence` and `goals` each add a name and
 # retire none: 25, then 26.
 STATIC_BEFORE = 50
-STATIC_AFTER = 26
+STATIC_AFTER = 27
 
 
 def _call(action, text=None):

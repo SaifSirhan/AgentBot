@@ -120,6 +120,10 @@ DEFAULTS = {
     # Not a knob. Any other value is written back to "deny" and the attempt is named in
     # the morning report: a permission given in words is not revoked by a typo in JSON.
     "SLEEP_OUTBOUND": "deny",
+    # The Qoder tier a delegated run bills, passed to the CLI as -m. Blank means
+    # the CLI decides, which measured "auto" and spent credits on a run that
+    # never chose a tier. Set it to a name from `qodercli --list-models`.
+    "QODER_MODEL": "",
 }
 
 
@@ -219,6 +223,30 @@ def save_config(cfg):
     try:
         with open(CONFIG_PATH, "w", encoding="utf-8") as f:
             json.dump(cfg, f, indent=2)
+        return True, None
+    except Exception as e:
+        return False, str(e)
+
+
+def write_keys(updates):
+    """Merge the named keys into the config file and keep every other entry.
+
+    ``save_config`` writes whatever dict it is handed, and the dict
+    ``load_config`` returns has environment variables overlaid on the file, so a
+    caller that round-trips it bakes env-only secrets into the plaintext file.
+    This reads the file itself instead, and refuses a file it cannot parse rather
+    than replacing an unreadable config with a two-key one.
+    """
+    _ensure_dir()
+    if not isinstance(updates, dict) or not updates:
+        return False, "updates must be a non-empty dict"
+    values, diagnostic = _read_config_file()
+    if os.path.exists(CONFIG_PATH) and diagnostic.get("category") != "ok":
+        return False, "config file is not safe to rewrite: " + str(
+            diagnostic.get("category"))
+    try:
+        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump({**values, **updates}, f, indent=2)
         return True, None
     except Exception as e:
         return False, str(e)
