@@ -704,30 +704,29 @@ OS CONTROL
   refuse a UI task for lack of a Python API.
   You have a vision model. Use screen to read the screen.
   screen(input) — one object: {"action": "read" | "describe" | "analyze" |
-    "screenshot" | "save" | "dump_tree", "input": "optional text"}.
-    read / describe — OCR the visible screen and return its text.
-    analyze — capture and answer a vision question. Input is "question" or
-      "App title|question". To click, analyze, read X/Y, then
-      click at the returned coordinates. Never ask the user for coordinates. Missing button
-      twice: Stop, take a fresh screenshot, and look again.
-    screenshot — hide the GUI, focus the app (title optional), capture,
-      return vision coordinates.
-    save — write a PNG to Downloads; the only action that writes there.
-    dump_tree — list interactive UI Automation elements by window title (or
-      partial title). Returns JSON with name/type/automation_id.
-  input_control(input) — one object; its action is one of
-    input_control[click], input_control[type], input_control[read_pixel],
-    input_control[uia_click], input_control[uia_type],
-    input_control[save_macro], input_control[play_macro], and "input" holds
-    the argument.
-    input_control[click] — hide GUI, focus the target, click "x,y" in
-      screenshot pixels, restore GUI. Format: "x,y" or "x,y | App title".
-    input_control[type] — types in the focused window; append "{enter}" to submit.
+    "screenshot" | "save" | "dump_tree" | "displays", "input": "optional"}.
+    read / describe — OCR the visible screen as text.
+    analyze — vision question on the screen. Input "question" or
+      "App title|question". To click, analyze, read X/Y, then click there.
+      Never ask the user for coordinates. Missing button twice: Stop,
+      take a fresh screenshot, and look again.
+    screenshot — hide GUI, focus app (title optional), capture, return
+      vision coordinates.
+    save — write PNG to Downloads; the only action that writes there.
+    dump_tree — list interactive UIA elements by window title (or partial).
+      JSON with name/type/automation_id.
+    displays — list every display: index, position, size, DPI scale.
+    Prefix captures with "@2" or "@all" (e.g. "@2|App") for another display.
+  input_control(input) — one object; pick the action from the [action] rows
+    below and put its argument in "input".
+    input_control[click] — hide GUI, focus target, click "x,y" in screenshot
+      pixels, restore GUI. "x,y" or "x,y | App title".
+    input_control[type] — type in focused window; append "{enter}" to submit.
     input_control[read_pixel] — hex colour at "x,y".
-    input_control[uia_click] — click a UI Automation element: "window|element".
-      Element may be a visible name or automation_id from a dump_tree call.
-    input_control[uia_type] — type into a UI Automation field:
-      "window|element|text".
+    input_control[uia_click] — click a UI Automation element: "window|element"
+      (name or automation_id from dump_tree).
+    input_control[uia_type] — type in a UI Automation field: "window|element|text".
+    Click/type/pixel inputs accept a "@2 " prefix or "@2" suffix display selector.
 
   QODER DELEGATION
   delegate_task(task_title, goal, verify_cmd?) — run the active persistent

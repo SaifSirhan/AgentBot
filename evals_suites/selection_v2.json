@@ -60,6 +60,7 @@
     {"id": "screen_analyze", "request": "Look at my screen and count how many icons are on the desktop", "expected_tool": "screen", "expected_action": "analyze"},
     {"id": "screen_background", "request": "Take a screenshot in the background without opening it", "expected_tool": "screen", "expected_action": "screenshot"},
     {"id": "screen_dump_tree", "request": "Dump the UI Automation tree of the Notepad window", "expected_tool": "screen", "expected_action": "dump_tree"},
+    {"id": "screen_displays", "request": "List all my monitors and their positions", "expected_tool": "screen", "expected_action": "displays"},
 
     {"id": "doc_edit_safe", "request": "Fix the typos in C:\\Users\\USER\\report.docx", "expected_tool": "edit_docx_safe", "forbidden_tools": ["write_file"]},
     {"id": "doc_edit_document", "request": "Write a two-page essay on AI safety into C:\\Users\\USER\\Documents\\essay.docx", "expected_tool": "edit_document", "forbidden_tools": ["write_file"]},

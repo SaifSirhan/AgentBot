@@ -1321,7 +1321,7 @@ class InputControlEvalTests(unittest.TestCase):
             sizes[rel] = len(json.loads(
                 (ROOT / rel).read_text(encoding="utf-8"))["cases"])
         self.assertEqual(sizes, {"evals_suites/selection_v1.json": 60,
-                                 "evals_suites/selection_v2.json": 61})
+                                 "evals_suites/selection_v2.json": 62})
 
 
 class InputControlAuditTests(unittest.TestCase):
