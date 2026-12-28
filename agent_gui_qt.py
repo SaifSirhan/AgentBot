@@ -59,12 +59,15 @@ from PySide6.QtGui import (
     QFont,
     QFontDatabase,
     QFontMetrics,
+    QCursor,
     QGuiApplication,
     QIcon,
     QImage,
     QKeyEvent,
+    QKeySequence,
     QPainter,
     QPen,
+    QShortcut,
     QPixmap,
     QTextBlockFormat,
     QTextCursor,
@@ -81,6 +84,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QInputDialog,
     QLabel,
+    QLayout,
     QLineEdit,
     QMainWindow,
     QMenu,
@@ -96,6 +100,7 @@ from PySide6.QtWidgets import (
     QTabWidget,
     QTextEdit,
     QToolButton,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -237,7 +242,7 @@ THINKING_DOT_MS = 360     # per-dot step in the 3-dot thinking indicator
 FADE_MS = 150
 
 INPUT_LINE_H = 22     # single-line height for the input field
-INPUT_MAX_LINES = 6   # auto-grow ceiling (~150px)
+INPUT_MAX_LINES = 6   # starting auto-grow ceiling (~150px)
 
 SCHEDULED_QUEUE_CAP = 5   # pending scheduled triggers before oldest is dropped
 
@@ -814,6 +819,226 @@ def write_config_keys(updates):
     with open(cfg.CONFIG_PATH, "w", encoding="utf-8") as f:
         json.dump(raw, f, indent=2)
     return True
+
+
+# ----------------------------------------------------------------------
+# UI zoom — one factor across the whole window
+# ----------------------------------------------------------------------
+# Sizes are authored in design pixels: three theme sheets, a hundred-odd
+# inline ones, and the fixed sizes of the chrome. Rewriting every literal
+# would scatter the scale across the file, so the style setters are wrapped
+# once and they remember what they were handed. A zoom step then rebuilds
+# from the design values instead of compounding a scale onto something
+# already scaled, and at zoom 1.0 every wrapper is a straight passthrough —
+# a widget's styleSheet() still reads exactly what the code wrote.
+ZOOM_KEY = "GUI_ZOOM"
+ZOOM_MIN = 0.60
+ZOOM_MAX = 1.60
+ZOOM_STEP = 0.05
+ZOOM_DEFAULT = 1.0
+
+# How many prompt lines stay visible before the editor scrolls. Ctrl+wheel
+# over the composer moves this; INPUT_MAX_LINES is only its starting value.
+INPUT_LINES_KEY = "GUI_INPUT_LINES"
+INPUT_LINES_MIN = 1
+INPUT_LINES_MAX = 24
+INPUT_LINES_DEFAULT = INPUT_MAX_LINES
+
+_SHEET_ATTR = "_kestrelSheet"
+_FIXED_ATTR = "_kestrelFixed"
+_FIXED_W_ATTR = "_kestrelFixedW"
+_MARGINS_ATTR = "_kestrelMargins"
+_SPACING_ATTR = "_kestrelSpacing"
+
+_PX_RE = re.compile(r"(\d+(?:\.\d+)?)px")
+
+_zoom = ZOOM_DEFAULT
+_app_font_base = None
+
+
+def current_zoom() -> float:
+    return _zoom
+
+
+def clamp_zoom(value) -> float:
+    """Nearest detent inside the range, so a stray value never sticks."""
+    try:
+        stepped = round(float(value) / ZOOM_STEP) * ZOOM_STEP
+    except (TypeError, ValueError):
+        stepped = ZOOM_DEFAULT
+    return round(min(ZOOM_MAX, max(ZOOM_MIN, stepped)), 2)
+
+
+def zoom_px(value) -> int:
+    """One design-pixel measurement as it should be drawn right now."""
+    value = float(value)
+    if value == 0 or _zoom == 1.0:
+        return int(value)
+    return max(1, round(value * _zoom))
+
+
+def scale_qss(css, factor) -> str:
+    """Multiply every px length in a sheet. The same sheet when factor is 1.
+
+    Nothing in the themes or the inline sheets hides a path inside a px
+    literal, so every match is a length and safe to grow.
+    """
+    if not css or factor == 1.0:
+        return css
+
+    def grow(match):
+        raw = float(match.group(1))
+        if raw == 0:
+            return match.group(0)
+        return f"{max(1, round(raw * factor))}px"
+
+    return _PX_RE.sub(grow, css)
+
+
+def read_zoom() -> float:
+    return clamp_zoom(read_config_key(ZOOM_KEY, ZOOM_DEFAULT))
+
+
+def read_config_key(key, default):
+    try:
+        return read_config_file_raw().get(key, default)
+    except Exception:
+        return default
+
+
+def read_int_config_key(key, default, lo, hi) -> int:
+    try:
+        value = int(read_config_key(key, default))
+    except (TypeError, ValueError):
+        return default
+    return min(hi, max(lo, value))
+
+
+# --- design-value recorders -------------------------------------------
+# Every helper below takes the authored number, stores it on the object and
+# draws it scaled. rescale_from_design() replays the stored numbers, which is
+# what keeps repeated zoom steps from drifting.
+
+def zoom_fixed(widget, width, height):
+    widget.setProperty(_FIXED_ATTR, (int(width), int(height)))
+    widget.setFixedSize(zoom_px(width), zoom_px(height))
+    return widget
+
+
+def zoom_fixed_width(widget, width):
+    widget.setProperty(_FIXED_W_ATTR, int(width))
+    widget.setFixedWidth(zoom_px(width))
+    return widget
+
+
+def zoom_margins(layout, left, top, right, bottom):
+    layout.setProperty(_MARGINS_ATTR, (left, top, right, bottom))
+    layout.setContentsMargins(zoom_px(left), zoom_px(top),
+                              zoom_px(right), zoom_px(bottom))
+    return layout
+
+
+def zoom_spacing(layout, value):
+    layout.setProperty(_SPACING_ATTR, int(value))
+    layout.setSpacing(zoom_px(value))
+    return layout
+
+
+# --- the wrappers ------------------------------------------------------
+
+_widget_sheet = QWidget.setStyleSheet
+_app_sheet = QApplication.setStyleSheet
+
+
+def _scaled_widget_sheet(self, css):
+    self.setProperty(_SHEET_ATTR, css)
+    _widget_sheet(self, scale_qss(css, _zoom))
+
+
+def _scaled_app_sheet(self, css):
+    self.setProperty(_SHEET_ATTR, css)
+    _app_sheet(self, scale_qss(css, _zoom))
+
+
+QWidget.setStyleSheet = _scaled_widget_sheet
+QApplication.setStyleSheet = _scaled_app_sheet
+
+
+def _rescale_widget(widget):
+    sheet = widget.property(_SHEET_ATTR)
+    if isinstance(sheet, str):
+        widget.setStyleSheet(sheet)
+    size = widget.property(_FIXED_ATTR)
+    if size is not None:
+        widget.setFixedSize(zoom_px(size[0]), zoom_px(size[1]))
+    width = widget.property(_FIXED_W_ATTR)
+    if width is not None:
+        widget.setFixedWidth(zoom_px(width))
+
+
+def _rescale_layout(layout):
+    margins = layout.property(_MARGINS_ATTR)
+    if margins is not None:
+        layout.setContentsMargins(*(zoom_px(v) for v in margins))
+    spacing = layout.property(_SPACING_ATTR)
+    if spacing is not None:
+        layout.setSpacing(zoom_px(spacing))
+
+
+def _push_app_font():
+    """The app-wide font is the fallback under the sheets, so it scales too."""
+    app = QApplication.instance()
+    if app is None or _app_font_base is None:
+        return
+    scaled = QFont(_app_font_base)
+    if _zoom != 1.0:
+        if scaled.pointSize() > 0:
+            scaled.setPointSize(max(6, round(scaled.pointSize() * _zoom)))
+        elif scaled.pixelSize() > 0:
+            scaled.setPixelSize(max(6, round(scaled.pixelSize() * _zoom)))
+    app.setFont(scaled)
+
+
+def set_app_font(font):
+    """Remember the authored app font, then install it at the live zoom."""
+    global _app_font_base
+    _app_font_base = QFont(font)
+    _push_app_font()
+
+
+def rescale_from_design():
+    """Re-apply every recorded design value at the current zoom."""
+    app = QApplication.instance()
+    if app is None:
+        return
+    _push_app_font()
+    sheet = app.property(_SHEET_ATTR)
+    if isinstance(sheet, str):
+        app.setStyleSheet(sheet)
+    for root in list(app.topLevelWidgets()):
+        try:
+            widgets = [root] + root.findChildren(QWidget)
+            layouts = root.findChildren(QLayout)
+        except RuntimeError:        # the window was torn down mid-walk
+            continue
+        for widget in widgets:
+            _rescale_widget(widget)
+        for layout in layouts:
+            _rescale_layout(layout)
+
+
+def apply_zoom(factor, persist=True) -> float:
+    """Scale the UI. Returns the factor now in force; False if unchanged."""
+    global _zoom
+    value = clamp_zoom(factor)
+    if value == _zoom:
+        return value
+    _zoom = value
+    rescale_from_design()
+    if persist:
+        with contextlib.suppress(Exception):
+            write_config_keys({ZOOM_KEY: value})
+    return value
 
 
 # ----------------------------------------------------------------------
@@ -1506,7 +1731,7 @@ class CodeBlock(QFrame):
 
         self.copy_btn = QPushButton("\u2398")  # copy glyph
         self.copy_btn.setToolTip("Copy")
-        self.copy_btn.setFixedSize(28, 28)
+        zoom_fixed(self.copy_btn, 28, 28)
         self.copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.copy_btn.setStyleSheet("font-size: 14px;")
         self.copy_btn.clicked.connect(self._copy)
@@ -3270,7 +3495,7 @@ class NavRail(QFrame):
     def __init__(self):
         super().__init__()
         self.setObjectName("navRail")
-        self.setFixedWidth(NAV_RAIL_W)
+        zoom_fixed_width(self, NAV_RAIL_W)
         self.setStyleSheet(
             f"QFrame#navRail {{ background: {COLOR_BG_ALT}; "
             f"border-right: 1px solid {COLOR_BORDER}; }}")
@@ -3964,7 +4189,7 @@ class RightPanel(QFrame):
         self.media_art = QLabel()
         self.media_art.setObjectName("mediaArt")
         self.media_art.setProperty("tone", "dim")
-        self.media_art.setFixedSize(60, 60)
+        zoom_fixed(self.media_art, 60, 60)
         self.media_art.setAlignment(Qt.AlignmentFlag.AlignCenter)
         mrow.addWidget(self.media_art)
 
@@ -4424,7 +4649,7 @@ class MemoryConstellationView(QFrame):
         self.detail_panel = QFrame()
         self.detail_panel.setObjectName("memoryDetailPanel")
         self.detail_panel.setProperty("panel", "true")
-        self.detail_panel.setFixedWidth(280)
+        zoom_fixed_width(self.detail_panel, 280)
         details = zero_layout(QVBoxLayout(self.detail_panel))
         details.setContentsMargins(14, 14, 14, 14)
         details.setSpacing(8)
@@ -4943,6 +5168,55 @@ def _ensure_activity_filter():
     return _activity_filter
 
 
+class _ZoomFilter(QObject):
+    """Ctrl+wheel: the prompt sets its own height, everything else the UI's.
+
+    Installed on the application rather than the window because the widget
+    under the cursor — the chat scroll area, the editor — takes the wheel
+    first, and an ignored event only reaches the window after it has scrolled.
+    """
+
+    @staticmethod
+    def _direction(event):
+        delta = event.angleDelta().y()
+        if delta > 0:
+            return 1
+        if delta < 0:
+            return -1
+        return 0
+
+    def eventFilter(self, obj, event):
+        if event.type() != QEvent.Type.Wheel:
+            return False
+        if not event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            return False
+        direction = self._direction(event)
+        if not direction:
+            return False
+        window = obj.window() if isinstance(obj, QWidget) else None
+        if window is None or not hasattr(window, "input_field"):
+            return False
+        where = event.globalPosition().toPoint()
+        if window.is_prompt_target(obj):
+            window.step_input_lines(direction, where)
+        else:
+            window.step_zoom(direction, where)
+        return True
+
+
+_zoom_filter = None
+
+
+def _ensure_zoom_filter():
+    global _zoom_filter
+    if _zoom_filter is None:
+        app = QApplication.instance()
+        if app is not None:
+            _zoom_filter = _ZoomFilter(app)
+            app.installEventFilter(_zoom_filter)
+    return _zoom_filter
+
+
 class AgentWindow(QMainWindow):
     _command_done = Signal(str)      # background slash-command result
     _scheduled_triggered = Signal(str)  # scheduler fired (from its own thread)
@@ -5203,13 +5477,13 @@ class AgentWindow(QMainWindow):
         layout.addWidget(header)
 
         body = QHBoxLayout()
-        body.setContentsMargins(18, 0, 18, 0)
-        body.setSpacing(16)
+        zoom_margins(body, 18, 0, 18, 0)
+        zoom_spacing(body, 16)
         self.conversation_column = QWidget()
         self.conversation_column.setObjectName("conversationColumn")
-        self.conversation_column.setFixedWidth(TEXT_COLUMN_W)
+        zoom_fixed_width(self.conversation_column, TEXT_COLUMN_W)
         conversation_layout = zero_layout(QVBoxLayout(self.conversation_column))
-        conversation_layout.setSpacing(12)
+        zoom_spacing(conversation_layout, 12)
         self.chat = ChatView()
         self.memory_view = MemoryConstellationView()
         self.memory_view.back_requested.connect(self._show_chat_page)
@@ -5932,8 +6206,8 @@ class AgentWindow(QMainWindow):
             f"QFrame#promptRow {{ background: {COLOR_CODE_BG}; "
             f"border: 1px solid {COLOR_BORDER}; border-radius: 12px; }}")
         pill_row = QHBoxLayout(self.input_pill)
-        pill_row.setContentsMargins(12, 8, 10, 8)
-        pill_row.setSpacing(8)
+        zoom_margins(pill_row, 12, 8, 10, 8)
+        zoom_spacing(pill_row, 8)
 
         self.prompt_prefix = QLabel("› ")
         self.prompt_prefix.setObjectName("promptPrefix")
@@ -5942,6 +6216,9 @@ class AgentWindow(QMainWindow):
         self.prompt_prefix.setAlignment(
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
 
+        self._input_lines = read_int_config_key(
+            INPUT_LINES_KEY, INPUT_LINES_DEFAULT,
+            INPUT_LINES_MIN, INPUT_LINES_MAX)
         self.input_field = TerminalInput()
         self.input_field.setObjectName("commandInput")
         # Let file drops bubble to AgentWindow instead of the editor.
@@ -5957,10 +6234,12 @@ class AgentWindow(QMainWindow):
         self.input_field.document().setDocumentMargin(0)
         self.input_field.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.input_field.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.input_field.setFixedHeight(INPUT_LINE_H)
+        self.input_field.setFixedHeight(zoom_px(INPUT_LINE_H))
         self.input_field.textChanged.connect(self._on_input_changed)
         self.input_field.installEventFilter(self)
         _ensure_activity_filter()
+        _ensure_zoom_filter()
+        self._install_zoom_shortcuts()
 
         # Prefix and editor share one top edge.
         text_host = QWidget()
@@ -5976,7 +6255,7 @@ class AgentWindow(QMainWindow):
         self.send_button = QPushButton("Send")
         self.send_button.setObjectName("sendButton")
         self.send_button.setIcon(_svg_icon("send", 16, COLOR_ACCENT))
-        self.send_button.setFixedSize(82, 38)
+        zoom_fixed(self.send_button, 82, 38)
         self.send_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.send_button.setStyleSheet(
             f"""
@@ -5995,7 +6274,7 @@ class AgentWindow(QMainWindow):
         self.voice_button = QPushButton("F9 push-to-talk")
         self.voice_button.setObjectName("voiceButton")
         self.voice_button.setIcon(_svg_icon("mic", 16, COLOR_TEXT_MID))
-        self.voice_button.setFixedSize(142, 38)
+        zoom_fixed(self.voice_button, 142, 38)
         self.voice_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.voice_button.setStyleSheet(
             f"""
@@ -6078,12 +6357,89 @@ class AgentWindow(QMainWindow):
             self._resume_wake_word()
 
     def _autogrow_input(self):
-        doc = self.input_field.document()
-        lines = int(doc.size().height())
-        target = max(1, min(INPUT_MAX_LINES, lines))
-        height = target * INPUT_LINE_H + 4
+        # QPlainTextDocumentLayout reports the document height in lines,
+        # wrapped rows included, which is the count wanted — not pixels.
+        lines = int(self.input_field.document().size().height())
+        target = max(1, min(self._input_lines, lines))
+        height = target * zoom_px(INPUT_LINE_H) + zoom_px(4)
         if abs(self.input_field.height() - height) > 2:
             self.input_field.setFixedHeight(height)
+    # ------------------------------------------------------------------
+    # Zoom — Ctrl+wheel over the chat scales the window; over the prompt it
+    # sets how much of a draft stays visible
+    # ------------------------------------------------------------------
+    def is_prompt_target(self, widget) -> bool:
+        """The editor, its viewport, or the pill that frames them."""
+        composer = getattr(self, "input_field", None)
+        if composer is None:
+            return False
+        return (widget is composer or widget is getattr(self, "input_pill", None)
+                or composer.isAncestorOf(widget))
+
+    def step_zoom(self, direction, at=None) -> float:
+        """One detent in or out, remembered, with the percentage shown."""
+        return self.set_zoom(current_zoom() + direction * ZOOM_STEP, at)
+
+    def set_zoom(self, factor, at=None) -> float:
+        value = apply_zoom(factor, persist=False)
+        self._autogrow_input()
+        self._queue_config_save(ZOOM_KEY, value)
+        self._zoom_readout(f"{int(round(value * 100))}%", at)
+        return value
+
+    def step_input_lines(self, direction, at=None) -> int:
+        """Raise or lower how many prompt lines the composer will grow to."""
+        value = min(INPUT_LINES_MAX,
+                    max(INPUT_LINES_MIN, self._input_lines + direction))
+        if value != self._input_lines:
+            self._input_lines = value
+            self._queue_config_save(INPUT_LINES_KEY, value)
+            self._autogrow_input()
+        self._zoom_readout(f"prompt: {value} lines", at)
+        return value
+
+    def _zoom_readout(self, text, at=None):
+        """A badge at the cursor; the status line belongs to the agent."""
+        pill = getattr(self, "input_pill", None)
+        QToolTip.showText(at if at is not None else QCursor.pos(), text, pill)
+
+    def _install_zoom_shortcuts(self):
+        """The same two dials without a mouse, for hands on the home row."""
+        combos = (
+            ("Ctrl+=", lambda: self.step_zoom(1)),
+            ("Ctrl++", lambda: self.step_zoom(1)),
+            ("Ctrl+-", lambda: self.step_zoom(-1)),
+            ("Ctrl+0", lambda: self.set_zoom(ZOOM_DEFAULT)),
+            ("Ctrl+Shift+=", lambda: self.step_input_lines(1)),
+            ("Ctrl+Shift+-", lambda: self.step_input_lines(-1)),
+        )
+        self._zoom_shortcuts = []
+        for keys, fire in combos:
+            shot = QShortcut(QKeySequence(keys), self)
+            shot.activated.connect(fire)
+            self._zoom_shortcuts.append(shot)
+
+    def _queue_config_save(self, key, value):
+        """Coalesce a wheel burst into one write of config.json."""
+        if not hasattr(self, "_pending_config"):
+            self._pending_config = {}
+            self._config_save_timer = QTimer(self)
+            self._config_save_timer.setSingleShot(True)
+            self._config_save_timer.setInterval(400)
+            self._config_save_timer.timeout.connect(self._flush_config_save)
+        self._pending_config[key] = value
+        self._config_save_timer.start()
+
+    def _flush_config_save(self):
+        pending = self._pending_config
+        self._pending_config = {}
+        if not pending:
+            return
+        try:
+            write_config_keys(pending)
+        except Exception as exc:
+            self.set_status(f"Not saved: {exc}", busy=False)
+
 
     # ------------------------------------------------------------------
     # Attachments — drag & drop only; the paperclip button was removed.
@@ -6133,7 +6489,7 @@ class AgentWindow(QMainWindow):
             ch.addWidget(label)
 
             remove = QPushButton("\u2715")
-            remove.setFixedSize(20, 20)
+            zoom_fixed(remove, 20, 20)
             remove.setCursor(Qt.CursorShape.PointingHandCursor)
             remove.setStyleSheet(
                 f"""
@@ -9805,12 +10161,15 @@ def main():
     app.setStyle("Fusion")
     # A terminal caret blinks; setCursorWidth(8) gives it the block weight.
     app.setCursorFlashTime(CURSOR_FLASH_MS)
-    app.setFont(terminal_font())
+    set_app_font(terminal_font())
     theme = read_theme_name()
     try:
         app.setStyleSheet(theme_stylesheet(theme))
     except OSError as exc:
         print(f"[gui] theme {theme!r} not loaded: {exc}")
+    # Before the window exists, so every sheet and fixed size it authors on the
+    # way in is already drawn at the scale the reader left it on.
+    apply_zoom(read_zoom(), persist=False)
     app.setQuitOnLastWindowClosed(False)  # app lives in the tray
     window = AgentWindow()
     window.show_greeting()
