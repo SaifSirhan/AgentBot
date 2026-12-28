@@ -1,10 +1,15 @@
 """Drive one headless Qoder run to its verdict on a bounded daemon thread.
 
-The monitor no longer observes anything. It *runs*: it hands a
+The monitor no longer judges what a run did. It *runs*: it hands a
 ``SupervisorContext`` to a callable that owns the ``qodercli`` subprocess
 (``qoder_runner.run_task`` in production), and it records whatever verdict that
 run measured. Capture, vision prompts and the Z-order of an IDE window can no
 longer decide what Kestrel believes, because none of them are consulted.
+
+The one thing it does read while a run is in flight is the run's own stdout, and
+only to copy out the numbers ``qodercli`` printed for itself — credits, replies,
+files written — into a throttled beat on the delegation record. That is a
+transcript, not an opinion: it never decides the status.
 
 The contract the GUI depends on is preserved on purpose: ``stop_event``,
 ``release_guard``, ``kill_active``, a bounded lifetime and ``report_progress``
@@ -15,6 +20,7 @@ enforces. ``redact_text`` and ``bounded_observation`` stay here because
 from __future__ import annotations
 
 import dataclasses
+import json
 import re
 import threading
 import time
@@ -22,6 +28,14 @@ import time
 MAX_DURATION_SECONDS = 1800
 MAX_OBSERVATION_CHARS = 500
 KILL_POLL_SECONDS = 1.0
+
+# One line per stdout event is far more than a reader can use, and the record is
+# shared with the verdict: 40 tool calls a minute would bury it. A beat is held
+# until this much time has passed since the last one.
+PROGRESS_BEAT_SECONDS = 5.0
+MAX_BEAT_FILES = 4
+MAX_BEAT_NAME_CHARS = 40
+WRITE_TOOLS = frozenset({"Edit", "Write", "MultiEdit", "NotebookEdit"})
 STOP_CANCELLED = "MONITORING_CANCELLED_QODER_MAY_CONTINUE"
 KILL_SWITCH_CANCELLED = "MONITORING_CANCELLED_BY_KILL_SWITCH"
 MONITOR_ERROR = "MONITOR_UNAVAILABLE"
@@ -65,6 +79,136 @@ def redact_text(text):
 def bounded_observation(text):
     compact = " ".join(redact_text(text).split())
     return compact[:MAX_OBSERVATION_CHARS]
+
+
+def _number(value):
+    """A real number out of a stream field, or None.
+
+    The tally below is arithmetic and the stream is a third party's payload, so a
+    list or a word in a numeric slot has to be dropped rather than summed: the
+    fold runs on the reader thread, and an exception there would cost every
+    remaining beat of a run the user already paid for.
+    """
+    if type(value) not in (int, float):
+        return None
+    return value
+
+
+def _basename(path):
+    text = str(path or "").replace("\\", "/")
+    return text.rsplit("/", 1)[-1].strip()[:MAX_BEAT_NAME_CHARS]
+
+
+@dataclasses.dataclass
+class StreamProgress:
+    """What the live stdout has said about the run so far.
+
+    ``qodercli`` reports all of this itself, on its own terms: the model it was
+    handed on the opening line, the credits each reply billed, how full its
+    context was, the compactions it ran, and every file it wrote. Nothing here
+    judges the run; the numbers are copied out of the stream and rendered.
+    """
+
+    model: str = ""
+    replies: int = 0
+    tool_calls: int = 0
+    credits: float = 0.0
+    context_ratio: float = 0.0
+    pre_tokens: int = 0
+    post_tokens: int = 0
+    files: tuple = ()
+
+    def fold(self, text):
+        """Absorb one stdout line. True when the tally moved.
+
+        A line that is not stream JSON is not an error: the CLI has always
+        printed the odd human sentence, and the raw capture keeps those.
+        """
+        try:
+            payload = json.loads(text)
+        except (TypeError, ValueError):
+            return False
+        if not isinstance(payload, dict):
+            return False
+        kind = payload.get("type")
+        if kind == "system":
+            return self._fold_system(payload)
+        if kind != "assistant":
+            return False
+        message = payload.get("message")
+        if not isinstance(message, dict):
+            return False
+        self.replies += 1
+        usage = message.get("usage")
+        if isinstance(usage, dict):
+            credits = _number(usage.get("credits"))
+            if credits:
+                self.credits += credits
+            ratio = _number(usage.get("context_usage_ratio"))
+            if ratio is not None:
+                self.context_ratio = ratio
+        content = message.get("content")
+        if isinstance(content, list):
+            for block in content:
+                self._fold_tool(block)
+        return True
+
+    def _fold_system(self, payload):
+        subtype = payload.get("subtype")
+        if subtype == "init":
+            model = payload.get("model")
+            if isinstance(model, str) and model and model != self.model:
+                self.model = model[:MAX_BEAT_NAME_CHARS]
+                return True
+            return False
+        if subtype != "compact_boundary":
+            return False
+        meta = payload.get("compact_metadata")
+        if not isinstance(meta, dict):
+            return False
+        changed = False
+        for field in ("pre_tokens", "post_tokens"):
+            value = _number(meta.get(field))
+            if value is not None and int(value) != getattr(self, field):
+                setattr(self, field, int(value))
+                changed = True
+        return changed
+
+    def _fold_tool(self, block):
+        if not isinstance(block, dict) or block.get("type") != "tool_use":
+            return
+        self.tool_calls += 1
+        name = block.get("name")
+        args = block.get("input")
+        if name not in WRITE_TOOLS or not isinstance(args, dict):
+            return
+        path = _basename(args.get("file_path") or args.get("notebook_path")
+                        or args.get("path"))
+        if path and path not in self.files:
+            self.files = self.files + (path,)
+
+    def line(self):
+        """Render the tally, or nothing at all before the first real line."""
+        if not (self.model or self.replies or self.tool_calls or self.files
+                or self.credits or self.pre_tokens):
+            return ""
+        parts = [f"{self.credits:.1f} credits",
+                 f"{self.replies} replies",
+                 f"{self.tool_calls} tool calls"]
+        if self.context_ratio:
+            parts.append(f"context {round(self.context_ratio * 100)}%")
+        if self.files:
+            named = ", ".join(self.files[:MAX_BEAT_FILES])
+            extra = len(self.files) - MAX_BEAT_FILES
+            if extra > 0:
+                named = f"{named} (+{extra} more)"
+            parts.append(f"writing {named}")
+        if self.pre_tokens:
+            parts.append(f"compacted {self.pre_tokens} to "
+                         f"{self.post_tokens} tokens")
+        if self.model:
+            parts.append(f"model {self.model}")
+        return " | ".join(parts)
 
 
 def _failure_code(outcome):
@@ -118,6 +262,9 @@ class QoderMonitor:
         # caller can still inject a clock into whatever the run chooses to do.
         self._monotonic = monotonic or time.monotonic
         self._guard_released = False
+        self._stream_state = StreamProgress()
+        self._next_beat_at = 0.0
+        self._beat_closed = False
         self._thread = threading.Thread(
             target=self._run, name=f"qoder-monitor-{task_id}", daemon=True)
 
@@ -182,6 +329,44 @@ class QoderMonitor:
         except Exception:
             pass
 
+    def _on_stream_line(self, text):
+        """Take one stdout line from the runner and let the record show it.
+
+        The runner calls this from its reader thread for every line, so it is the
+        only place a run in flight can speak. The raw line still goes to the
+        turn's progress exactly as it always did; the new part is that the
+        delegation record gains a throttled beat the tasks panel can read.
+        """
+        try:
+            changed = self._stream_state.fold(text)
+        except Exception:
+            changed = False
+        self._report(text)
+        if changed:
+            self._beat()
+
+    def _beat(self):
+        """Write the running tally, at most once per beat interval.
+
+        The arm is moved before the write, so a ledger that refuses a beat still
+        cannot turn the stream into a write per line.
+        """
+        if self._beat_closed:
+            return
+        now = self._monotonic()
+        if now < self._next_beat_at:
+            return
+        self._next_beat_at = now + PROGRESS_BEAT_SECONDS
+        line = bounded_observation(self._stream_state.line())
+        if not line:
+            return
+        try:
+            self.ledger.update_delegation(self.task_id, "running", line)
+        except Exception:
+            # A beat is decoration. The terminal verdict is the record, and
+            # nothing on this path may spend it.
+            pass
+
     def _release_guard(self):
         if self._guard_released or self.release_guard is None:
             return
@@ -201,6 +386,10 @@ class QoderMonitor:
         change survives even when the run facts do not.
         """
         clipped = self._clip_facts(facts)
+        # From here on the run has an answer, and the reader thread can still be
+        # pumping for one poll interval. A beat that landed now would overwrite
+        # the verdict the user came back to read.
+        self._beat_closed = True
         if clipped and clipped != facts:
             self._report("Run facts were shortened to fit the delegation record.")
         write = dict(clipped or facts or {})
@@ -277,7 +466,7 @@ class QoderMonitor:
             context = SupervisorContext(
                 stop_event=self.stop_event,
                 kill_active=self._kill_switch_is_active,
-                report=self._report, timeout=MAX_DURATION_SECONDS)
+                report=self._on_stream_line, timeout=MAX_DURATION_SECONDS)
             try:
                 outcome = self.run(context)
             except RunnerUnavailable as exc:

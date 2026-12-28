@@ -400,6 +400,56 @@ class HeadlessPathTests(DelegationFixture):
         # "run this to prove it" line asking for output nobody will check.
         self.assertNotIn("Run this to prove the work", kwargs["task"])
 
+    def test_the_billed_tier_is_read_from_config_on_every_run(self):
+        # A delegation spends Qoder credits, so the tier it runs on has to be a
+        # value the human can change without editing the code that spawns it.
+        def peek(key, default=""):
+            return "Efficient" if key == "QODER_MODEL" else default
+
+        with self.patches():
+            with mock.patch.object(config, "get", side_effect=peek):
+                self.delegate()
+                self.wait_for_terminal()
+                self.wait_for_thread(self.monitors[0])
+        self.assertEqual(self.run.calls[0]["model"], "Efficient")
+
+    def test_an_unconfigured_tier_reaches_the_runner_as_blank(self):
+        # Blank is the answer, not a missing key: the runner turns a blank into
+        # no -m flag, which is how the CLI's own default keeps working.
+        with self.patches():
+            with mock.patch.object(config, "get", return_value=""):
+                self.delegate()
+                self.wait_for_terminal()
+                self.wait_for_thread(self.monitors[0])
+        self.assertEqual(self.run.calls[0]["model"], "")
+
+    def test_a_refusal_names_the_gate_that_denied_it(self):
+        # The live failure was unattributable because every denial — a gate that
+        # never drew a card, an expired countdown, a pressed Deny — returned the
+        # same sentence. The window writes the cause on the nested decision
+        # channel and the tool result has to carry it out.
+        def refuse(payload, **kwargs):
+            payload["decision"]["reason"] = (
+                "no agent turn was running, so no card was shown")
+            return False
+
+        self.runtime.request_approval = refuse
+        with self.patches():
+            result = self.delegate()
+        self.assertIn("no agent turn was running", result)
+        self.assertIn("nothing was submitted", result)
+        self.assertEqual(self.ledger.list_delegations(), {})
+
+    def test_a_bridge_that_never_answered_says_so(self):
+        def refuse(payload, **kwargs):
+            return False
+
+        self.runtime.request_approval = refuse
+        with self.patches():
+            result = self.delegate()
+        self.assertIn("no approval card answered", result)
+        self.assertEqual(self.ledger.list_delegations(), {})
+
     def test_the_approved_verify_cmd_is_stored_on_the_start_leg(self):
         # Ruling AM: delegate_task already reads the human-approved command off
         # the nested ref and hands it to the runner, but the ledger start leg
@@ -634,7 +684,8 @@ class HeadlessPathTests(DelegationFixture):
         with self.patches() as stack, mock.patch.object(
                 qd, "default_workspace", return_value=missing):
             result = self.delegate()
-        self.assertIn("not approved", result)
+        self.assertIn("refused", result)
+        self.assertIn("nothing was submitted", result)
         self.assertEqual(self.ledger.list_delegations(), {})
         self.assertEqual(self.run.calls, [])
         self.assertEqual(self.pre_calls, [])
@@ -779,6 +830,28 @@ class HeadlessPathTests(DelegationFixture):
         payload, kwargs = self.approvals[0]
         self.assertIs(payload["timeout_seconds"], marker)
         self.assertIs(kwargs["timeout"], marker)
+
+
+    def test_the_card_names_the_tier_the_run_bills(self):
+        # Approval is the only veto on a spend, so the line the human reads has
+        # to carry the tier the config asked for, not a silent default.
+        def peek(key, default=""):
+            return "Efficient" if key == "QODER_MODEL" else default
+
+        with self.patches(), mock.patch.object(config, "get", side_effect=peek):
+            self.delegate()
+            self.wait_for_terminal()
+            self.wait_for_thread(self.monitors[0])
+        line = self.approvals[0][0]["model"]
+        self.assertIn("Efficient", line)
+        self.assertIn("credits", line)
+
+    def test_an_unset_tier_is_named_as_the_cli_default_on_the_card(self):
+        with self.patches(), mock.patch.object(config, "get", return_value=""):
+            self.delegate()
+            self.wait_for_terminal()
+            self.wait_for_thread(self.monitors[0])
+        self.assertIn("default", self.approvals[0][0]["model"])
 
 
 class SetupCancellationTests(DelegationFixture):

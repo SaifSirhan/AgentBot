@@ -520,6 +520,23 @@ class EnvAndArgvTests(unittest.TestCase):
                           "--disallowed-tools", "--max-turns"):
             self.assertNotIn(forbidden, joined)
 
+    def test_a_named_model_is_passed_as_minus_m_last(self):
+        argv = qr.build_argv("t", "C:/ws", "cli.exe", "Efficient")
+        self.assertEqual(argv[-2:], ["-m", "Efficient"])
+        self.assertEqual(argv[:-2], qr.build_argv("t", "C:/ws", "cli.exe"))
+
+    def test_an_unset_model_passes_no_minus_m_at_all(self):
+        """Blank means "ask the CLI", and a bare -m would be a broken spawn."""
+        for model in ("", None, "   ", "\t\n"):
+            argv = qr.build_argv("t", "C:/ws", "cli.exe", model)
+            self.assertNotIn("-m", argv)
+            self.assertEqual(argv, qr.build_argv("t", "C:/ws", "cli.exe"))
+
+    def test_model_surrounding_whitespace_never_reaches_the_child(self):
+        self.assertEqual(
+            qr.build_argv("t", "C:/ws", "cli.exe", "  Efficient\t"),
+            qr.build_argv("t", "C:/ws", "cli.exe", "Efficient"))
+
     def test_resolve_cli_verifies_the_version_not_the_path(self):
         calls = []
 
@@ -652,6 +669,27 @@ class RunTaskTests(unittest.TestCase):
 
     def result_line(self):
         return json.dumps(result_event())
+
+    def test_a_configured_model_reaches_the_spawned_child(self):
+        """The knob is only real if it survives the trip through run_task."""
+        seen = {}
+
+        def popen(argv, **kwargs):
+            seen["argv"] = argv
+            return FakeProcess([self.result_line()])
+
+        self.run_with(None, popen=popen, model="Efficient")
+        self.assertEqual(seen["argv"][-2:], ["-m", "Efficient"])
+
+    def test_an_unconfigured_model_leaves_the_argv_on_the_cli_default(self):
+        seen = {}
+
+        def popen(argv, **kwargs):
+            seen["argv"] = argv
+            return FakeProcess([self.result_line()])
+
+        self.run_with(None, popen=popen)
+        self.assertNotIn("-m", seen["argv"])
 
     def test_environment_reaches_popen_scrubbed(self):
         seen = {}

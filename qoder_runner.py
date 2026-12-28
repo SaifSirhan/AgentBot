@@ -428,17 +428,25 @@ def resolve_cli(env, *, is_file=None, run=None):
     return path
 
 
-def build_argv(task, workspace, cli):
+def build_argv(task, workspace, cli, model=""):
     """R-I, measured here: snake_case mode literal, -w is --cwd, and this CLI
     version has no --max-turns, so the wall-clock deadline is the only bound.
 
     --strict-mcp-config keeps the delegated run off this machine's MCP
     servers. --dangerously-skip-permissions and --disallowed-tools are
     deliberately absent (R2, R-I).
+
+    A blank model passes no -m at all, which leaves the tier with the CLI. That
+    default measured `model auto` in the stream of a run that spent credits, so
+    a delegation aimed at a cheaper tier has to say so on the command line.
     """
-    return [str(cli), "-p", str(task), "-w", str(workspace),
+    argv = [str(cli), "-p", str(task), "-w", str(workspace),
             "-o", "stream-json", "--permission-mode", "bypass_permissions",
             "--strict-mcp-config"]
+    chosen = str(model or "").strip()
+    if chosen:
+        argv += ["-m", chosen]
+    return argv
 
 
 def _kill_switch_is_active(kill_active):
@@ -664,8 +672,9 @@ def decide_status(*, cancelled, changed_files, verify_cmd, verify_exit):
 
 
 def run_task(*, task, workspace, base_commit=None, verify_cmd=None, cli=None,
-             env=None, stop_event=None, kill_active=None, on_event=None,
-             timeout=RUN_TIMEOUT_SECONDS, poll=KILL_POLL_SECONDS, popen=None,
+             model="", env=None, stop_event=None, kill_active=None,
+             on_event=None, timeout=RUN_TIMEOUT_SECONDS,
+             poll=KILL_POLL_SECONDS, popen=None,
              sleep=time.sleep, monotonic=time.monotonic, measure=None,
              verify=None, raw_path=None):
     """Launch one headless run and return its facts.
@@ -685,11 +694,12 @@ def run_task(*, task, workspace, base_commit=None, verify_cmd=None, cli=None,
     through decide_status(). A cancelled run skips both probes and leaves the
     effect fields None. base_commit, verify_cmd, measure and verify are the
     seams: pass measure/verify to substitute the git probe and the verify
-    spend, exactly as the live caller will for tests.
+    spend, exactly as the live caller will for tests. `model` is the billed
+    tier, and a blank leaves that choice with the CLI.
     """
     environment = scrub_env(os.environ if env is None else env)
     cli_path = cli or resolve_cli(environment)
-    argv = build_argv(task, workspace, cli_path)
+    argv = build_argv(task, workspace, cli_path, model)
     popen = popen or subprocess.Popen
     capture = None
     if raw_path is not None:

@@ -4,6 +4,7 @@ No capture, no vision call, no real qodercli. The runner boundary is the
 ``run`` callable handed to ``QoderMonitor``, and every case below substitutes it.
 """
 import inspect
+import json
 import shutil
 import sys
 import tempfile
@@ -541,6 +542,189 @@ class SupervisorHelperTests(unittest.TestCase):
         long_text = "y " * 400
         self.assertEqual(len(qm.bounded_observation(long_text)),
                          qm.MAX_OBSERVATION_CHARS)
+
+
+INIT_LINE = json.dumps({
+    "type": "system", "subtype": "init", "model": "Auto",
+    "cwd": "C:\\ws", "permissionMode": "bypassPermissions",
+    "tools": ["Bash", "Edit", "Read"]})
+
+COMPACT_LINE = json.dumps({
+    "type": "system", "subtype": "compact_boundary",
+    "compact_metadata": {"trigger": "auto", "pre_tokens": 171925,
+                         "post_tokens": 23305, "messages_summarized": 120},
+    "usage": {"context_usage_ratio": 0.77401, "credits": 0.8245131801142858}})
+
+
+def assistant_line(credits=0.5, ratio=0.2, tools=(("Edit", r"C:\ws\os_control.py"),)):
+    return json.dumps({
+        "type": "assistant",
+        "message": {
+            "model": "auto",
+            "usage": {"input_tokens": 0, "output_tokens": 0,
+                      "cache_read_input_tokens": 0,
+                      "credits": credits, "context_usage_ratio": ratio},
+            "content": [{"type": "tool_use", "name": name,
+                         "input": {"file_path": path}}
+                        for name, path in tools]}})
+
+
+class StreamProgressTests(unittest.TestCase):
+    """What the live stream already says about itself, read back out.
+
+    The stream is the only witness while a run is in flight: `qodercli` reports
+    the model it was handed, per-reply credits, the context ratio, and every
+    file it writes. The record used to stay frozen on "Run started headless"
+    until the run ended, so a paid run looked exactly like a hung one.
+    """
+
+    def fold(self, *lines):
+        progress = qm.StreamProgress()
+        for line in lines:
+            progress.fold(line)
+        return progress.line()
+
+    def test_the_opening_line_names_the_model_running(self):
+        self.assertIn("Auto", self.fold(INIT_LINE))
+
+    def test_credits_accumulate_across_replies(self):
+        line = self.fold(assistant_line(credits=1.25), assistant_line(credits=0.75))
+        self.assertIn("2.0", line)
+
+    def test_a_written_file_is_named_in_the_beat(self):
+        self.assertIn("os_control.py", self.fold(assistant_line()))
+
+    def test_only_files_the_run_writes_are_listed(self):
+        line = self.fold(assistant_line(
+            tools=(("Read", r"C:\ws\agent.py"), ("Bash", r"C:\ws\x.py"))))
+        self.assertNotIn("agent.py", line)
+        self.assertNotIn("x.py", line)
+
+    def test_a_compaction_reports_the_context_it_removed(self):
+        line = self.fold(COMPACT_LINE)
+        self.assertIn("171925", line)
+        self.assertIn("23305", line)
+
+    def test_the_context_fill_is_reported_as_a_percentage(self):
+        self.assertIn("20%", self.fold(assistant_line(ratio=0.2)))
+
+    def test_a_line_that_is_not_stream_json_changes_nothing(self):
+        progress = qm.StreamProgress()
+        for junk in ("", "not json", "[1,2]", '{"type":"nope"}',
+                     '{"type":"assistant","message":null}'):
+            self.assertFalse(progress.fold(junk), junk)
+        self.assertEqual(progress.line(), "")
+
+    def test_a_spoofed_credit_count_cannot_become_a_string(self):
+        # A number-shaped field is the only thing allowed into an arithmetic
+        # tally: a list would raise inside the reader thread and lose the beat.
+        progress = qm.StreamProgress()
+        progress.fold('{"type":"assistant","message":{"usage":{"credits":[1],'
+                      '"context_usage_ratio":"wide"},"content":[]}}')
+        self.assertNotIn("[1]", progress.line())
+        self.assertNotIn("wide", progress.line())
+
+    def test_the_beat_stays_inside_the_ledger_observation_ceiling(self):
+        progress = qm.StreamProgress()
+        for index in range(300):
+            progress.fold(assistant_line(
+                tools=(("Edit", rf"C:\ws\module_number_{index}.py"),)))
+        self.assertLessEqual(len(progress.line()), qm.MAX_OBSERVATION_CHARS)
+
+
+class LiveBeatTests(unittest.TestCase):
+    """The running record moves while the run works, and stops when it ends."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.ledger = task_ledger.TaskLedger(Path(temporary.name) / "ledger.json")
+        task = self.ledger.add_task("Live beat task")
+        self.task_id = task["id"]
+        self.ledger.activate_task(task["id"])
+        self.ledger.start_delegation(
+            task["id"], "C:/workspace", "a" * 64, 10, "340ff99")
+        self.beats = []
+        real_update = self.ledger.update_delegation
+
+        def spy(task_id, status, last_observation, error=None):
+            self.beats.append((status, last_observation))
+            return real_update(task_id, status, last_observation, error)
+
+        self.patch = _replace_method(self.ledger, "update_delegation", spy)
+        self.patch.__enter__()
+        self.addCleanup(self.patch.__exit__)
+        self.now = 100.0
+        self.progress_lines = []
+
+    def monitor(self, run):
+        return qm.QoderMonitor(
+            self.ledger, self.task_id, "make it work", threading.Event(), run,
+            self.progress_lines.append, kill_active=lambda: False,
+            monotonic=lambda: self.now)
+
+    def test_a_stream_line_writes_a_running_beat_to_the_record(self):
+        def run(context):
+            context.report(INIT_LINE)
+            self.now += qm.PROGRESS_BEAT_SECONDS + 1
+            context.report(assistant_line(credits=3.5))
+            return outcome()
+
+        monitor = self.monitor(run)
+        monitor.start()
+        monitor.join(5)
+        self.assertTrue(any(status == "running" and "3.5" in observation
+                            and "Auto" in observation
+                            for status, observation in self.beats))
+        self.assertIn("os_control.py", self.beats[1][1])
+        self.assertEqual(self.ledger.get_delegation(self.task_id)["status"],
+                         "completed")
+
+    def test_the_verdict_still_wins_over_a_beat_that_arrives_late(self):
+        # The reader thread is only joined for one poll interval, so a line can
+        # surface after the verdict is written. The ledger would refuse such a
+        # write, but relying on that refusal means a record whose terminal write
+        # failed stays open to being overwritten by cheerful progress.
+        def run(context):
+            context.report(INIT_LINE)
+            return outcome()
+
+        monitor = self.monitor(run)
+        monitor.start()
+        monitor.join(5)
+        attempted = len(self.beats)
+        self.assertGreater(attempted, 0)
+        # Past the beat window, so only the closed-run guard can stop this one.
+        self.now += qm.PROGRESS_BEAT_SECONDS + 1
+        monitor._on_stream_line(assistant_line(credits=9.5))
+        self.assertEqual(len(self.beats), attempted,
+                         "a beat was still attempted after the run finished")
+        record = self.ledger.get_delegation(self.task_id)
+        self.assertEqual(record["status"], "completed")
+        self.assertIn("1 file changed", record["last_observation"])
+
+    def test_beats_are_spaced_rather_than_one_per_stream_line(self):
+        def run(context):
+            for index in range(40):
+                context.report(assistant_line(credits=0.1))
+            self.now += qm.PROGRESS_BEAT_SECONDS + 1
+            for index in range(40):
+                context.report(assistant_line(credits=0.1))
+            return outcome()
+
+        monitor = self.monitor(run)
+        monitor.start()
+        monitor.join(5)
+        # 80 stream lines, two beat windows. The verdict's own running beat is
+        # not a progress beat and is excluded on purpose.
+        self.assertEqual(len([beat for beat in self.beats
+                              if "credits" in beat[1]]), 2)
+
+    def test_a_run_that_reports_nothing_still_ends_quietly(self):
+        monitor = self.monitor(RecordingRun())
+        monitor.start()
+        monitor.join(5)
+        self.assertEqual([beat for beat in self.beats if "credits" in beat[1]], [])
 
 
 for _name in ("fresh_ledger", "wait_for_done", "wait_for"):
