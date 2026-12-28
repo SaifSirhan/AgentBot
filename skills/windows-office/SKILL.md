@@ -17,6 +17,15 @@ Never refuse an Office task just because rung 1 has no matching tool.
   NEW documents. It changes the Normal template, not the text in an open file.
 - `documents(action="edit", input="C:\path\file.xlsx|set cell B2 to 1500")` —
   python-docx, openpyxl, python-pptx and PDF edits; it backs the file up first.
+- `documents(action="edit_safe", input={"filepath": ..., "action": ...,
+  "data": {...}})` — the way to change a .docx body: `append_paragraph`,
+  `replace_text`, `add_table`, `add_table_row`. Locked and atomic, and it answers
+  `{"ok": true, ...}` or `{"ok": false, "error": {...}}`.
+- A table is structure, not prose. `add_table` takes `{"columns": [...],
+  "rows": [[...], [...]]}` and returns one styled table. Neither `edit` nor
+  `append_paragraph` writes a table you only describe: text that reads as an
+  instruction to build content is refused, so a document never ends up holding
+  the request instead of the result.
 
 Prefer these when they exist: fast, reversible, and they leave the user's
 screen alone.

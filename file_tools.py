@@ -61,9 +61,27 @@ def _read_docx(path):
         return "[DOCX reader not installed. Run: pip install python-docx]"
     try:
         doc = Document(path)
-        return "\n".join(p.text for p in doc.paragraphs if p.text.strip())
     except Exception as e:
         return f"[DOCX read failed: {e}]"
+    # Paragraphs alone hide the content of a logbook or a timesheet, where every
+    # row lives in a table. Reading the body in document order and rendering each
+    # table row as pipe-separated cells is what lets a turn confirm the row it
+    # added actually landed.
+    from docx.oxml.ns import qn
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
+    lines = []
+    for child in doc.element.body.iterchildren():
+        if child.tag == qn("w:p"):
+            text = Paragraph(child, doc).text
+            if text.strip():
+                lines.append(text)
+        elif child.tag == qn("w:tbl"):
+            for row in Table(child, doc).rows:
+                cells = [" ".join(cell.text.split()) for cell in row.cells]
+                if any(cells):
+                    lines.append(" | ".join(cells))
+    return "\n".join(lines)
 
 
 def _read_xlsx(path):

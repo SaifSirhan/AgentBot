@@ -539,5 +539,45 @@ class ConcurrencyTests(WorkspaceFixture):
         self.assertFalse(qd._task_delegation_is_active())
 
 
+class GitRefusalAttributionTests(WorkspaceFixture):
+    """A failed git leg has to say which leg failed.
+
+    Measured on the live workspace: a preflight leg returned non-zero with both
+    streams empty, and the only text the model received was "git command failed".
+    Six legs share that path, so the refusal could not be acted on. These cases
+    pin the command name, the tree and the exit status into the message, which is
+    the part that survives a silent git.
+    """
+
+    def test_a_silent_git_exit_still_names_the_leg(self):
+        quiet = mock.Mock(returncode=128, stdout="", stderr="")
+        with mock.patch.object(qd, "_git_result", mock.Mock(return_value=quiet)):
+            with self.assertRaises(qd.DelegateError) as caught:
+                qd._git(self.workspace, "rev-parse", "HEAD")
+        message = str(caught.exception)
+        self.assertIn("rev-parse HEAD", message)
+        self.assertIn("AgentBot-qoder-workspace", message)
+        self.assertIn("128", message)
+        self.assertIn("no reason", message)
+
+    def test_git_keeps_its_own_words_when_it_has_any(self):
+        loud = mock.Mock(returncode=128, stdout="",
+                         stderr="fatal: not a git repository\n")
+        with mock.patch.object(qd, "_git_result", mock.Mock(return_value=loud)):
+            with self.assertRaises(qd.DelegateError) as caught:
+                qd._git(self.workspace, "branch", "--show-current")
+        message = str(caught.exception)
+        self.assertIn("branch --show-current", message)
+        self.assertIn("not a git repository", message)
+
+    def test_a_preflight_leg_carries_the_attribution_to_the_caller(self):
+        """The refusal the model reads is the one built here, not a bare status."""
+        quiet = mock.Mock(returncode=1, stdout="", stderr="")
+        with mock.patch.object(qd, "_git_result", mock.Mock(return_value=quiet)):
+            with self.assertRaises(qd.DelegateError) as caught:
+                qd.preflight_workspace(self.repo, self.workspace)
+        self.assertIn("rev-parse --show-toplevel", str(caught.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
