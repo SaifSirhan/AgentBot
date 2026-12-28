@@ -572,6 +572,46 @@ class OSControlTests(unittest.TestCase):
             "left": -1600, "top": -300, "width": 1600, "height": 900})
         self.assertIn("Focus: not found (Stremio)", inline)
 
+    def test_chosen_display_capture_is_the_crop_that_display_holds(self):
+        primary, secondary, union = self._two_display_setup()
+        shots = {
+            (primary["width"], primary["height"]): FakeShot(size=(1920, 1080)),
+            (secondary["width"], secondary["height"]): FakeShot(size=(1600, 900)),
+            (union["width"], union["height"]): FakeShot(size=(3520, 1380)),
+        }
+        base = self.fake_mss.sct
+
+        class PerMonitorSCT(FakeSCT):
+            def grab(self, monitor):
+                self.grabs.append(dict(monitor))
+                return shots[(monitor["width"], monitor["height"])]
+
+        per_monitor = PerMonitorSCT(FakeShot())
+        per_monitor.monitors = base.monitors
+        self.fake_mss.sct = per_monitor
+
+        def saved_bytes(report):
+            path = report.splitlines()[0].split("Screenshot saved: ", 1)[1]
+            return Path(path).read_bytes()
+
+        with mock.patch.object(oc.time, "sleep"):
+            second = oc.screenshot_background("@2")
+            second_png = saved_bytes(second)
+            first = oc.screenshot_background("@1")
+            first_png = saved_bytes(first)
+            every = oc.screenshot_background("@all")
+            every_png = saved_bytes(every)
+
+        self.assertEqual(second_png, b"PNG:(1600, 900)")
+        self.assertEqual(first_png, b"PNG:(1920, 1080)")
+        self.assertEqual(every_png, b"PNG:(3520, 1380)")
+        self.assertIn("Image: 1600x900 pixels (display 2 at -1600,-300)", second)
+        self.assertEqual(per_monitor.grabs, [
+            {"left": -1600, "top": -300, "width": 1600, "height": 900},
+            {"left": 0, "top": 0, "width": 1920, "height": 1080},
+            {"left": -1600, "top": -300, "width": 3520, "height": 1380},
+        ])
+
     def test_capture_all_displays_uses_virtual_desktop_rect(self):
         _, _, union = self._two_display_setup()
         self.fake_mss.sct.shot = FakeShot(size=(3520, 1380))
@@ -612,6 +652,17 @@ class OSControlTests(unittest.TestCase):
              mock.patch.object(oc.pyautogui, "click"):
             oc.click_coordinates("100,50 @2")
             move.assert_called_once_with(-1500, -250, duration=0.1)
+
+    def test_another_point_on_the_second_display_maps_to_its_virtual_spot(self):
+        self._two_display_setup()
+        self.focus_calls.clear()
+        with mock.patch.object(oc.time, "sleep"),              mock.patch.object(oc.pyautogui, "moveTo") as move,              mock.patch.object(oc.pyautogui, "click") as click:
+            out = oc.click_coordinates("@2 1200,700")
+
+        move.assert_called_once_with(-400, 400, duration=0.1)
+        click.assert_called_once()
+        self.assertEqual(self.focus_calls, [("", -400, 400)])
+        self.assertIn("(-400, 400)", out)
 
     def test_click_accepts_negative_absolute_second_display_coordinates(self):
         self._two_display_setup()

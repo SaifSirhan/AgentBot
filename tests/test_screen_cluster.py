@@ -25,7 +25,7 @@ from tool_registry import (
     effective_effect_class, effective_is_polling,
 )
 
-READ_ONLY_ACTIONS = ("read", "describe", "dump_tree")
+READ_ONLY_ACTIONS = ("read", "describe", "dump_tree", "displays")
 # Both capture the screen: they hide the Kestrel GUI, write a PNG and read it
 # back through a vision model, so neither is a plain observation.
 CAPTURE_ACTIONS = ("analyze", "screenshot")
@@ -91,6 +91,10 @@ class ScreenBatchTests(unittest.TestCase):
 
     def test_two_read_actions_in_one_cluster_batch_in_parallel(self):
         self.assertEqual(self.mode(_call("read"), _call("describe")),
+                         BATCH_PARALLEL)
+
+    def test_the_display_list_batches_beside_another_read(self):
+        self.assertEqual(self.mode(_call("displays"), _call("read")),
                          BATCH_PARALLEL)
 
     def test_a_write_action_in_the_same_cluster_forces_sequential(self):
@@ -198,6 +202,13 @@ class ScreenAliasTests(unittest.TestCase):
                 agent._execute_tool_impl(_call("dump_tree", "Notepad")),
                 "tree:Notepad")
 
+    def test_the_cluster_reaches_the_display_list_handler(self):
+        with mock.patch.object(agent, "list_displays",
+                               side_effect=lambda: "Displays (2):"):
+            self.assertEqual(
+                agent._execute_tool_impl(_call("displays")),
+                "Displays (2):")
+
     def test_an_unknown_action_is_refused_before_any_handler_runs(self):
         result = agent._execute_tool_impl(_call("teleport"))
         self.assertTrue(str(result).startswith("ERROR:"), result)
@@ -280,6 +291,10 @@ class ScreenVerificationTests(unittest.TestCase):
                          frozenset({"save", "create"}))
         self.assertNotIn("read", agent_verification_actions("screenshot"))
 
+    def test_the_display_list_evidences_reading_only(self):
+        self.assertEqual(
+            agent_verification_actions("displays"), frozenset({"read"}))
+
     def test_an_unrecognised_action_evidences_nothing(self):
         self.assertEqual(agent_verification_actions("teleport"), frozenset())
 
@@ -322,7 +337,8 @@ class ScreenTurnBehaviourTests(unittest.TestCase):
             agent._is_screen_read_call({"tool": "read_screen", "input": ""}))
 
     def test_the_rule_does_not_fire_for_other_screen_actions(self):
-        for action in ("describe", "analyze", "save", "screenshot", "dump_tree"):
+        for action in ("describe", "analyze", "save", "screenshot", "dump_tree",
+                       "displays"):
             self.assertFalse(agent._is_screen_read_call(_call(action)), action)
 
 
@@ -408,6 +424,49 @@ class ScreenAutonomousCatalogTests(unittest.TestCase):
                 {"tool": "screen", "args": {"action": "read"}})
         self.assertEqual(result, "OCR")
         self.assertEqual(seen, [1])
+
+
+class ScreenDisplayListingTests(unittest.TestCase):
+    """`screen(displays)` exposes the multi-monitor inventory to the model."""
+
+    TWO_DISPLAYS = [
+        {"index": 1, "left": 0, "top": 0, "width": 1920, "height": 1080,
+         "scale": 1.0},
+        {"index": 2, "left": -1600, "top": -300, "width": 1600, "height": 900,
+         "scale": 1.5},
+    ]
+
+    def test_the_handler_lists_both_displays_with_position_and_scale(self):
+        fake = mock.Mock()
+        fake.list_displays.return_value = self.TWO_DISPLAYS
+        del fake.format_displays
+        with mock.patch.object(agent, "_os_control_module", return_value=fake):
+            report = agent.list_displays()
+        self.assertIn("Displays (2):", report)
+        self.assertIn("[1] 1920x1080 at (0,0), 100% scale", report)
+        self.assertIn("[2] 1600x900 at (-1600,-300), 150% scale", report)
+
+    def test_the_handler_prefers_the_os_control_formatter(self):
+        fake = mock.Mock()
+        fake.list_displays.return_value = self.TWO_DISPLAYS
+        fake.format_displays.return_value = "formatted displays"
+        with mock.patch.object(agent, "_os_control_module", return_value=fake):
+            self.assertEqual(agent.list_displays(), "formatted displays")
+        fake.format_displays.assert_called_once_with(self.TWO_DISPLAYS)
+
+    def test_an_empty_display_list_is_reported_not_hidden(self):
+        fake = mock.Mock()
+        fake.list_displays.return_value = []
+        del fake.format_displays
+        with mock.patch.object(agent, "_os_control_module", return_value=fake):
+            self.assertEqual(agent.list_displays(), "No displays found.")
+
+    def test_os_control_failure_is_returned_as_an_error(self):
+        with mock.patch.object(agent, "_os_control_module",
+                               side_effect=RuntimeError("no mss")):
+            report = agent.list_displays()
+        self.assertTrue(report.startswith("ERROR:"), report)
+        self.assertIn("no mss", report)
 
 
 if __name__ == "__main__":

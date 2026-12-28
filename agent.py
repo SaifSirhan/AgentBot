@@ -7497,6 +7497,28 @@ def _capture_and_describe(title="", question=None, display=None):
     return f"{result}\nVISION:\n{description}"
 
 
+def list_displays():
+    """Every display with its index, position, size and DPI scale."""
+    try:
+        os_control = _os_control_module()
+        displays = os_control.list_displays()
+        formatter = getattr(os_control, "format_displays", None)
+        if callable(formatter):
+            rendered = formatter(displays)
+            if isinstance(rendered, str):
+                return rendered
+    except Exception as exc:
+        return f"ERROR: OS control unavailable: {exc}"
+    if not displays:
+        return "No displays found."
+    lines = [f"Displays ({len(displays)}):"]
+    for row in displays:
+        lines.append(
+            f"  [{row['index']}] {row['width']}x{row['height']} at "
+            f"({row['left']},{row['top']}), {row['scale']:.0%} scale")
+    return "\n".join(lines)
+
+
 def screenshot_background(input_str=""):
     """Hide GUI, focus an optional app, capture, and describe with vision.
 

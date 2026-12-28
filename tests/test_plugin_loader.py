@@ -189,14 +189,16 @@ class ScreenToolFileTests(unittest.TestCase):
     """
 
     DESCRIPTION = (
-        "See the desktop: read/describe = text, analyze = vision "
-        "answer, screenshot = app capture (GUI hidden), save = PNG, "
-        "dump_tree = a window's UIA elements.")
-    ACTIONS: ClassVar = ["analyze", "describe", "dump_tree", "read", "save", "screenshot"]
+        "See the desktop: read/describe = text, analyze = vision, "
+        "screenshot = app capture (GUI hidden), save = PNG, "
+        "dump_tree = window UIA, displays = every monitor.")
+    ACTIONS: ClassVar = ["analyze", "describe", "displays", "dump_tree", "read",
+                         "save", "screenshot"]
     EFFECTS: ClassVar = {
         "read": "read_only",
         "describe": "read_only",
         "dump_tree": "read_only",
+        "displays": "read_only",
         "save": "write",
         "analyze": "system_control",
         "screenshot": "system_control",

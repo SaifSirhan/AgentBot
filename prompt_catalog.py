@@ -119,9 +119,10 @@ DESCRIPTIONS = {
     "screen": (
         "Look at the desktop with one action: read or describe the screen, "
         "capture it for a vision answer, save a PNG, hide the GUI and shoot an "
-        "app, or list a window's UI Automation elements. Input: "
-        '{"action": read|describe|analyze|screenshot|save|dump_tree, '
-        '"input": optional window title or question}.'),
+        "app, list every display with its index, position and scale, or list a "
+        "window's UI Automation elements. Prefix captures with @2 or @all. Input: "
+        '{"action": read|describe|analyze|screenshot|save|dump_tree|displays, '
+        '"input": optional window title, question or @display}.'),
     "screen_copilot": (
         "Operate one open desktop window from a natural-language goal; asks for "
         "one inline approval before a bounded adaptive plan."),
