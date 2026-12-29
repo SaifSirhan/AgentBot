@@ -103,6 +103,7 @@ from PySide6.QtWidgets import (
     QToolTip,
     QVBoxLayout,
     QWidget,
+    QWidgetAction,
 )
 
 try:
@@ -243,6 +244,11 @@ FADE_MS = 150
 
 INPUT_LINE_H = 22     # single-line height for the input field
 INPUT_MAX_LINES = 6   # starting auto-grow ceiling (~150px)
+
+# A menu sizes itself to its longest line, and the tray's status lines are
+# sentences, so they wrap inside this column instead of pushing the popup past
+# the width of the screen.
+TRAY_STATUS_W = 340
 
 SCHEDULED_QUEUE_CAP = 5   # pending scheduled triggers before oldest is dropped
 
@@ -5881,11 +5887,24 @@ class AgentWindow(QMainWindow):
         Disabled on purpose. A menu item that looks clickable and does nothing reads as a
         bug, and this is a status, not a command. `before` keeps the block above Quit rather
         than growing downward each time the menu is repainted.
+
+        The sentence goes on a wrapped label rather than straight on the item: a plain
+        QAction makes the popup as wide as its longest line, and these are sentences that
+        run past the edge of the screen. The action still carries the text, so what the
+        menu says is readable without reaching into the widget it is drawn with.
         """
         for line in self._clock_status_lines():
-            action = QAction(line, menu)
+            action = QWidgetAction(menu)
+            action.setText(line)
             action.setObjectName("tray-clock")
             action.setEnabled(False)
+            label = QLabel(line)
+            label.setWordWrap(True)
+            label.setStyleSheet(f'QLabel {{ color: {COLOR_TEXT_LOW}; '
+                                f'font-family: "{FONT_UI}"; font-size: 10px; '
+                                f'padding: 2px 12px; background: transparent; }}')
+            zoom_fixed_width(label, TRAY_STATUS_W)
+            action.setDefaultWidget(label)
             if before is None:
                 menu.addAction(action)
             else:

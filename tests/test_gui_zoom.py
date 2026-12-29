@@ -373,5 +373,84 @@ class StartupTests(unittest.TestCase):
                 g.INPUT_LINES_DEFAULT)
 
 
+class TrayColumnTests(unittest.TestCase):
+    """The tray's status lines wrap, so the popup stays a column.
+
+    These lines are sentences, and a menu item sizes the whole popup to its
+    longest line: unwrapped, the tray readout was wider than the screen. The
+    column has to follow the zoom like everything else does.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        import startup
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        self.store = root / "config.json"
+        self.store.write_text("{}", encoding="utf-8")
+        # A dead Startup entry is the longest sentence the menu carries, so the
+        # test has the real code write it rather than inventing a string.
+        for patcher in (
+            mock.patch.object(config, "CONFIG_PATH", str(self.store)),
+            mock.patch.object(config, "APP_DIR", str(root)),
+            mock.patch.object(config, "load_config", return_value={
+                **config.DEFAULTS, "AGENT_MEMORY_DIR": str(root)}),
+            mock.patch.object(startup, "stale_entries",
+                              return_value=[Path("Agent.bat")]),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.addCleanup(g.apply_zoom, 1.0, False)
+        self.window = g.AgentWindow(
+            task_ledger_path=root / "task_ledger.json")
+        self.menu = g.QMenu(self.window)
+        self.addCleanup(self.menu.deleteLater)
+        self.window._add_clock_menu_lines(self.menu)
+        self.lines = self.window._clock_status_lines()
+        self.longest = max(self.lines, key=len)
+
+    def test_a_sentence_does_not_widen_the_popup(self):
+        unwrapped = self.window.fontMetrics().horizontalAdvance(self.longest)
+        self.assertGreater(len(self.longest), 100, self.longest)
+        self.assertLess(self.menu.sizeHint().width(), unwrapped,
+                        f"the popup is still a line wide: "
+                        f"{self.menu.sizeHint().width()} vs {unwrapped}")
+        self.assertLessEqual(self.menu.sizeHint().width(),
+                             g.zoom_px(g.TRAY_STATUS_W) + 60)
+
+    def measure(self, factor):
+        """The width the popup opens with, through the repaint it runs on show."""
+        self.window._tray_menu = self.menu
+        self.window._tray_quit_action = None
+        g.apply_zoom(factor, persist=False)
+        self.window._repaint_clock_menu()
+        return self.menu.sizeHint().width()
+
+    def test_the_popup_width_follows_the_zoom(self):
+        design = self.measure(1.0)
+        small = self.measure(g.ZOOM_MIN)
+        big = self.measure(g.ZOOM_MAX)
+        self.measure(1.0)
+        self.assertLess(small, design)
+        self.assertGreater(big, design)
+        self.assertEqual(self.menu.sizeHint().width(), design)
+
+    def test_the_line_still_says_what_it_said(self):
+        """The wrapped widget is how it reads, not where the sentence lives."""
+        clock = [a for a in self.menu.actions()
+                 if a.objectName() == "tray-clock"]
+        self.assertEqual([a.text() for a in clock], self.lines)
+        self.assertTrue(all(a.isEnabled() is False for a in clock),
+                        "a status line must not look like a command")
+        for action in clock:
+            label = action.defaultWidget()
+            self.assertTrue(label.wordWrap(), action.text())
+            self.assertEqual(label.width(), g.zoom_px(g.TRAY_STATUS_W))
+
+
 if __name__ == "__main__":
     unittest.main()
