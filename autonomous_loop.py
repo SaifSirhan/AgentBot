@@ -272,6 +272,43 @@ class AutonomousLoop:
         """
         return name in self.tools or resolve_alias(name) in self.tools
 
+    def _declared_actions(self, tool):
+        """The actions a cluster's schema declares, or None when it is not a cluster.
+
+        The schema's enum is the authority, not the effect map: a declared action
+        without an effect row is still a call the dispatcher accepts.
+        """
+        if self.tool_registry is None:
+            return None
+        try:
+            spec = self.tool_registry.get(tool)
+            if spec is None:
+                return None
+            declared = tuple(spec._declared_actions())
+        except Exception:
+            return None
+        return declared or tuple(getattr(spec, "action_effects", {}) or {}) or None
+
+    def _undeclared_action(self, tool, args):
+        """True when a cluster is called with a verb its schema never listed."""
+        declared = self._declared_actions(tool)
+        if declared is None:
+            return False
+        action = args.get("action") if isinstance(args, dict) else None
+        return action not in declared
+
+    def _undeclared_action_note(self, tool, args):
+        declared = ", ".join(self._declared_actions(tool) or ())
+        action = args.get("action") if isinstance(args, dict) else None
+        if action is None:
+            problem = f"needs one of its actions: [{declared}]"
+        else:
+            problem = (f"has no action {action!r}. "
+                       f"Its actions: [{declared}]")
+        return (f"Tool '{tool}' {problem}. Re-issue the call with one of those, "
+                "another tool, request_tool for a tool you have not been granted, "
+                "or DONE.")
+
     def _execute_batch_item(self, item):
         outcome = self.execute_tool(
             item["tool"], deepcopy(item["args"]), self.stop_event)
@@ -667,6 +704,21 @@ class AutonomousLoop:
                         f"{error} request_tool is unavailable; cannot request it.",
                     )
                 observe(f"{error} Use request_tool to request '{unavailable}' first.")
+                continue
+
+            # An undeclared action is answered the way an ungranted tool is: told,
+            # not denied. The permission gate fails closed on it further down, and a
+            # gate denial ends the task with "Permission denied for <tool>; no retry"
+            # — which is how a guessed verb (`screen[move]`) both killed the turn and
+            # read to the operator as a refused permission.
+            mischosen = next(
+                (item for item in actions
+                 if self._undeclared_action(item["tool"], item["args"])),
+                None,
+            )
+            if mischosen is not None:
+                observe(self._undeclared_action_note(
+                    mischosen["tool"], mischosen["args"]))
                 continue
 
             batch_mode = None

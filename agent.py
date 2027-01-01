@@ -11133,14 +11133,20 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
                 spec = TOOL_REGISTRY.get(tool)
                 if spec is not None and spec.action_effects:
                     # A cluster is addressed by its action, so the generic
-                    # single-key rule would deny every call it advertises. The
-                    # allowlist is the gate that belongs here. The envelope's
-                    # *shape* is answered one layer down, by the dispatcher, which
-                    # validates before it dispatches and then names the actions it
-                    # accepts. Refusing a bad action here instead ended the whole
-                    # task with "Permission denied for screen; no retry" — a line
-                    # that reads as a human refusal of a call nobody was ever
-                    # asked to approve, for a request that only had the wrong verb.
+                    # single-key rule would deny every call it advertises. The action
+                    # is still checked here: the gate must fail closed on a verb the
+                    # schema never declares, or a made-up action would be waved
+                    # through on the strength of the tool's allowlist alone.
+                    # A wrong verb is normally not a permission event, and it is not
+                    # answered here — the loop names the actions that exist before
+                    # authorization runs, because refusing one here used to end whole
+                    # tasks with "Permission denied for screen; no retry".
+                    declared = (tuple(spec._declared_actions())
+                                or tuple(spec.action_effects))
+                    action = (args.get("action")
+                              if isinstance(args, dict) else None)
+                    if action not in declared:
+                        return False
                     return tool in VALID_TOOLS and _tool_allowed(tool)
                 if set(args) != {"input"}:
                     return False

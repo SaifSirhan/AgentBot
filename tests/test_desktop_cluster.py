@@ -373,9 +373,11 @@ class DesktopDispatchTests(unittest.TestCase):
                 self.assertIn("ERROR", out)
                 self.assertIn("desktop", out)
 
-    def test_the_unknown_action_refusal_lists_the_three_actions(self):
-        # The dispatcher's own text. The schema arm is covered by the enum leg in
-        # DesktopRegistryTests, and both must agree: three acts, no `minimize`.
+    def test_the_unknown_action_refusal_lists_the_four_actions(self):
+        # The dispatcher's own text, and the reason a wrong verb stopped being a
+        # permission event: it names the acts that exist. The schema arm is covered
+        # by the enum leg in DesktopRegistryTests, and both must agree: four acts,
+        # no `minimize`.
         out = agent.desktop_tool(_call("minimize", TITLE))
         for action in ACTIONS:
             with self.subTest(action=action):

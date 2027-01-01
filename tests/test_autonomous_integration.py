@@ -12,6 +12,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import agent
+import tool_registry
 from autonomous_loop import RecordedAction
 
 
@@ -504,6 +505,138 @@ class AutonomousPermissionTests(unittest.TestCase):
         self.assertEqual(result.status, "error")
         self.assertEqual(result.steps, 1)
         self.assertIn("Tool registry unavailable", result.message)
+
+
+class AutonomousClusterActionTests(unittest.TestCase):
+    """How the engine answers a cluster call whose verb does not exist.
+
+    The permission gate fails closed on an undeclared action, so the verb has to be
+    settled before it gets there: a gate denial ends the task with
+    "Permission denied for <tool>; no retry". That is what a guessed `screen[move]`
+    did — it killed the turn and read to the operator as someone refusing a
+    permission, when the only fault was an invented verb.
+    """
+
+    ACTIONS = ("list", "focus", "close", "move")
+
+    def setUp(self):
+        self.execute = mock.Mock(return_value="Moved window: Opera -> display 2")
+        self.judge = mock.Mock()
+        self.prompts = []
+
+    def _desktop_spec(self):
+        # A real spec, not a Mock: the check reads the schema's action enum and the
+        # loop guard reads the effect map, and a Mock answers both as something
+        # truthy — which would test the fake rather than the cluster.
+        return tool_registry.ToolSpec(
+            name="desktop",
+            description="Windows on the desktop.",
+            input_schema={
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": list(self.ACTIONS)},
+                    "input": {"type": "string"},
+                },
+                "required": ["action"],
+                "additionalProperties": False,
+            },
+            effect_class="system_control",
+            timeout=45,
+            func=lambda *_: "ok",
+            action_effects={name: "system_control" for name in self.ACTIONS},
+        )
+
+    def run_desktop_loop(self, reply, authorize=None):
+        spec = self._desktop_spec()
+        registry = mock.Mock()
+        registry.get = lambda name: spec if name == "desktop" else None
+
+        def llm(messages):
+            self.prompts.append(list(messages))
+            return reply
+
+        loop = agent.autonomous_engine.AutonomousLoop(
+            llm=llm,
+            execute_tool=self.execute,
+            verify_goal=self.judge,
+            authorize=authorize or (lambda *_: True),
+            tool_descriptions={"desktop": "Windows on the desktop."},
+            tool_registry=registry,
+            max_steps=2,
+        )
+        return loop.run("move opera to the second screen")
+
+    def test_an_undeclared_verb_is_answered_with_the_verbs_that_exist(self):
+        result = self.run_desktop_loop(
+            '{"tool":"desktop","args":{"action":"teleport","input":"Opera | 2"}}')
+        self.assertNotEqual(result.status, "denied")
+        self.execute.assert_not_called()
+        # The model was asked again, and the answer named every verb the cluster has.
+        self.assertGreaterEqual(len(self.prompts), 2)
+        seen = json.dumps(self.prompts[-1])
+        self.assertIn("has no action 'teleport'", seen)
+        for verb in self.ACTIONS:
+            self.assertIn(verb, seen)
+
+    def test_a_cluster_call_with_no_action_asks_for_one(self):
+        # The envelope can arrive without a verb at all. That is a sentence to fix,
+        # not a permission to refuse, and the wording must not read "no action None".
+        result = self.run_desktop_loop(
+            '{"tool":"desktop","args":{"input":"Opera"}}')
+        self.assertNotEqual(result.status, "denied")
+        self.execute.assert_not_called()
+        seen = json.dumps(self.prompts[-1])
+        self.assertIn("needs one of its actions", seen)
+        self.assertNotIn("has no action None", seen)
+
+    def test_a_declared_verb_reaches_the_gate_with_its_action(self):
+        asked = []
+
+        def authorize(tool, args):
+            asked.append((tool, dict(args)))
+            return True
+
+        result = self.run_desktop_loop(
+            '{"tool":"desktop","args":{"action":"move","input":"Opera | 2"}}',
+            authorize=authorize)
+        self.assertNotEqual(result.status, "denied")
+        self.assertEqual(asked[0],
+                         ("desktop", {"action": "move", "input": "Opera | 2"}))
+        self.execute.assert_called()
+
+
+class ChatPathClusterActionTests(unittest.TestCase):
+    """The chat turn answers a guessed verb at the tool boundary, not a gate.
+
+    `_run_agent_turn_impl` hands a tool call straight to `execute_tool`, so this
+    path has no authorization step to deny it. The reply has to come from the
+    cluster's own schema and read as a call the model can correct — the same verb
+    must not produce "Permission denied ... no retry" here either.
+    """
+
+    def declared(self):
+        return tuple(agent.TOOL_REGISTRY.get("desktop")._declared_actions())
+
+    def refusal_for(self, verb):
+        # The allowlist check runs first inside `execute_tool`; pinning it open
+        # keeps this about the verb rather than about this process's turn context.
+        with mock.patch.object(agent, "_tool_allowed", return_value=True):
+            return agent.execute_tool(
+                {"tool": "desktop", "input": {"action": verb, "title": "Opera"}})
+
+    def test_an_undeclared_verb_returns_the_verbs_that_exist(self):
+        declared = self.declared()
+        guess = next(name for name in ("teleport", "resize", "shuffle")
+                     if name not in declared)
+        reply = self.refusal_for(guess)
+        self.assertTrue(reply.startswith("ERROR: Invalid input for desktop"), reply)
+        for verb in declared:
+            self.assertIn(verb, reply)
+
+    def test_a_wrong_verb_does_not_read_as_a_permission_denial(self):
+        reply = self.refusal_for("teleport").lower()
+        self.assertNotIn("permission denied", reply)
+        self.assertNotIn("no retry", reply)
 
 
 class AutoRoutingTests(unittest.TestCase):
