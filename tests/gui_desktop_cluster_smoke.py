@@ -251,9 +251,9 @@ try:
           True)
 
     # 7. A real turn closes the window it named. The claim is deliberately not worded
-    #    as a completion: no desktop act carries an evidence row — here or in the tree
-    #    before the collapse — so "done" would be rejected for a reason this cluster
-    #    does not touch. Leg 9 pins that parity instead of tripping over it.
+    #    as a completion: `close` carries no evidence row — here or in the tree before
+    #    the collapse — so "done" would be rejected for a reason this cluster does not
+    #    touch. Leg 9 pins that parity instead of tripping over it.
     steps = drive(
         f"Close the window called {SENTINEL}", call("close", SENTINEL),
         finish={"tool": "done", "input": f"The close handler named {SENTINEL}."})
@@ -267,12 +267,15 @@ try:
         pump(5)
     check("turn_closed_the_sentinel", SENTINEL in " | ".join(titles()), False)
 
-    # 8. Evidence parity: none of the three acts ever carried a row, and the
-    #    collapse must not invent one. `list` is now declared read_only, which the
-    #    next leg measures as the widening it is.
+    # 8. Evidence parity: `list` is declared read_only and `move` now carries a row
+    #    because a placement is readable back off the window; `focus` and `close` never
+    #    carried one and the collapse must not invent one.
     check("close_carries_no_evidence_row",
           sorted(verification_adapter._actions_for(
               "desktop", {"action": "close", "input": SENTINEL})), [])
+    check("move_carries_its_own_row",
+          sorted(verification_adapter._actions_for(
+              "desktop", {"action": "move", "input": SENTINEL + " | 2"})), ["move"])
     check("read_act_is_now_read_only",
           verification_adapter.tool_is_read_only("desktop", call("list")), True)
     check("retired_listing_is_read_only_too",

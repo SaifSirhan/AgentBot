@@ -256,6 +256,15 @@ DOMAIN_ACTION_EVIDENCE = {
     # file it promised. Listed here because a non-read_only class removes it
     # from tool_is_read_only's fallback, and that fallback is not evidence.
     ("screen", "analyze"): frozenset({READ_ACTION}),
+    # The `desktop` cluster. One row, for the one act whose receipt states the
+    # effect it checked: `move` re-reads the window's rectangle and only names the
+    # display when the window is inside it, so a non-error line is a placement the
+    # machine measured rather than a request it sent. `close` and `focus` keep no
+    # row — neither retired name ever had one, and `close`/`focus` are not verbs in
+    # the engine's vocabulary at all, so "I closed it" was never a claim the
+    # verifier could test. `list` needs none: it declares read_only and falls
+    # through to `read`.
+    ("desktop", "move"): frozenset({"move"}),
     # The `files` cluster: each entry is the verb its retired name already had,
     # carried onto the resolved action so a collapse cannot silently widen or
     # lose a claim. `open_folder` has none, exactly as the standalone name had

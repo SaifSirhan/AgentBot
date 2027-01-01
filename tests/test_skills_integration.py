@@ -63,7 +63,10 @@ root = Path(__file__).resolve().parent.parent
 # verb list either -- the row has to say that a blank value hands the choice back to
 # the CLI, because a run nobody priced landed on the priciest tier and billed 9.92
 # credits, and because the key is worth nothing unless the reader knows it is settable.
-MANUAL_BASELINE_CHARS = 43_105   # measured 2026-12-28, skills/core_tools/SKILL.md
+MANUAL_BASELINE_CHARS = 43_412   # measured 2027-01-01; +64 for the `desktop[move]`
+                                 # route, which has to carry the display-index
+                                 # grammar because the act takes "Opera | 2", not a
+                                 # bare title
 
 
 def write_skill(root, name, description, body):

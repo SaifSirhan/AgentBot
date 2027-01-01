@@ -5,6 +5,7 @@ No real screen capture, mouse movement, or typing occurs.
 Run: python -m pytest tests/test_os_control.py -v
 Or:  python tests/test_os_control.py
 """
+import ctypes
 import re
 import shutil
 import sys
@@ -552,6 +553,46 @@ class OSControlTests(unittest.TestCase):
         self.assertEqual(oc.list_monitors(), displays)
         report = oc.format_displays(displays)
         self.assertIn("[2] 1600x900 at (-1600,-300), 150% scale", report)
+
+    def test_the_secondary_monitor_reports_its_own_dpi_scale(self):
+        # The bug this pins: the EnumDisplayMonitors callback was constructed with no
+        # function behind it, so the enumeration recorded nothing, the lookup returned
+        # 0.0 for every display, and each one fell back to the primary's scale — a
+        # 96-DPI second screen reached the model as 125%.
+        handles = {(0, 0, 1920, 1080): 0x11, (-1440, 123, 0, 1023): 0x22}
+        dpis = {0x11: 120, 0x22: 96}
+
+        def enumerate_monitors(_hmon, _hdc, callback, _data):
+            for rect, handle in handles.items():
+                found = oc._RECT()
+                found.left, found.top, found.right, found.bottom = rect
+                callback(handle, 0, ctypes.byref(found), 0)
+            return 1
+
+        def get_dpi(handle, _flags, dpi_x, dpi_y):
+            dpi_x._obj.value = dpis[handle]
+            return 0
+
+        windll = mock.Mock()
+        windll.user32.EnumDisplayMonitors.side_effect = enumerate_monitors
+        windll.shcore.GetDpiForMonitor.side_effect = get_dpi
+        with mock.patch.object(oc.ctypes, "windll", windll):
+            self.assertEqual(
+                oc._dpi_scale_for_monitor_rect(-1440, 123, 1440, 900), 1.0)
+            self.assertEqual(
+                oc._dpi_scale_for_monitor_rect(0, 0, 1920, 1080), 1.25)
+            # A rect that is no monitor stays unknown; the caller's fallback is
+            # correct only when the machine genuinely has nothing to say.
+            self.assertEqual(oc._dpi_scale_for_monitor_rect(9999, 9999, 10, 10), 0.0)
+
+    def test_a_monitor_with_no_reported_scale_uses_its_own_win32_scale(self):
+        # The mss fixtures above carry a `scale`, so they never reach this path. It is
+        # the one a real machine takes, and it must not borrow the primary's number.
+        raw = {"left": -1440, "top": 123, "width": 1440, "height": 900}
+        with mock.patch.object(oc, "_dpi_scale_for_monitor_rect",
+                               return_value=1.0), \
+                mock.patch.object(oc, "get_dpi_scale", return_value=1.25):
+            self.assertEqual(oc._monitor_scale(raw, 2), 1.0)
 
     def test_capture_chosen_display_grabs_that_displays_rect(self):
         self._two_display_setup()

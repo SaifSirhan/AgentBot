@@ -117,8 +117,9 @@ DESCRIPTIONS = {
     "desktop": (
         "Work on desktop windows with one action: list returns the open window "
         "titles, focus activates the first window whose title contains the text, "
-        "close shuts that window. Input: {\"action\": one of those, \"input\": "
-        "a window title}."),
+        "close shuts that window, move sends it to another display. Input: "
+        "{\"action\": one of those, \"input\": a window title, or \"Opera | 2\" "
+        "for move (the display index comes from screen[displays])."),
     "screen": (
         "Look at the desktop with one action: read or describe the screen, "
         "capture it for a vision answer, save a PNG, hide the GUI and shoot an "

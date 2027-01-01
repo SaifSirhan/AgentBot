@@ -15,6 +15,7 @@ commit, so the cluster has three members and both figures are corrected here.
 """
 import json
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -40,7 +41,7 @@ MANUAL = ROOT / "skills" / "core_tools" / "SKILL.md"
 STREMIO_MANUAL = ROOT / "skills" / "stremio" / "SKILL.md"
 AGENT_PY = ROOT / "agent.py"
 
-ACTIONS = ("list", "focus", "close")
+ACTIONS = ("list", "focus", "close", "move")
 
 # Every retired name, and the action it must resolve to.
 RETIRED = {
@@ -54,6 +55,11 @@ HANDLERS = {
     "list": "list_windows",
     "focus": "focus_window",
     "close": "close_window",
+    # `move` is not a retired member; it is the act the cluster gained when the
+    # display list arrived in `screen`. Nothing could put a window on another
+    # monitor, so a "move Opera to the second screen" turn had no verb to ask for
+    # and the model reached for `screen[move]` instead.
+    "move": "move_window",
 }
 
 # The class each act keeps. `focus` and `close` activate or kill a window, which
@@ -69,6 +75,7 @@ EFFECTS = {
     "list": "read_only",
     "focus": "system_control",
     "close": "system_control",
+    "move": "system_control",
 }
 
 # The one place this collapse refuses where the branch did not. Measured on this
@@ -78,11 +85,11 @@ EFFECTS = {
 # `close_window("")` closed one. Neither handler checked. The floor is the fix,
 # and because ALIASES resolves before dispatch it binds the old spellings too.
 # `list` has no floor because it takes no argument at all.
-FLOORS = {"list": 0, "focus": 1, "close": 1}
+FLOORS = {"list": 0, "focus": 1, "close": 1, "move": 1}
 
 # One representative input per action, in the format its handler parses.
 TITLE = "Untitled - Kestrel Smoke"
-SAMPLE = {"list": "", "focus": TITLE, "close": TITLE}
+SAMPLE = {"list": "", "focus": TITLE, "close": TITLE, "move": TITLE + " | 2"}
 
 # Counts this cluster must move. All three members were inline dispatcher branches
 # with no spec, so this collapse *adds* a registration: the census goes 23 to 24,
@@ -259,7 +266,8 @@ class DesktopRegistryTests(unittest.TestCase):
         # TypeError inside the turn, which is why the table carries the flag.
         flags = {action: row[1]
                  for action, row in agent.DESKTOP_ACTIONS.items()}
-        self.assertEqual(flags, {"list": False, "focus": True, "close": True})
+        self.assertEqual(flags, {"list": False, "focus": True, "close": True,
+                                 "move": True})
 
 
 class DesktopAliasTests(unittest.TestCase):
@@ -604,14 +612,33 @@ class DesktopGuardTests(unittest.TestCase):
 
 
 class DesktopVerificationTests(unittest.TestCase):
-    def test_no_desktop_action_has_an_evidence_row(self):
-        # Parity, and it is the reason this collapse is thin: none of the three
-        # names ever held a `TOOL_EVIDENCE` row, so carrying nothing onto the
-        # cluster is what keeps "I closed it" exactly as provable as it was.
-        for action in ACTIONS:
+    def test_only_the_move_act_carries_an_evidence_row(self):
+        # The three collapsed names never held a `TOOL_EVIDENCE` row, so carrying
+        # none onto them keeps "I closed it" exactly as provable as it was — and
+        # `close`/`focus` are not even verbs in the engine's vocabulary. `move` is
+        # the one act with a row because its handler reads the window's rectangle
+        # back before it names a display, so a receipt is a measured placement.
+        self.assertEqual(
+            verification_adapter._actions_for(
+                "desktop", {"action": "move", "input": TITLE + " | 2"}),
+            frozenset({"move"}))
+        for action in ("list", "focus", "close"):
             with self.subTest(action=action):
                 self.assertNotIn(("desktop", action),
                                  verification_adapter.DOMAIN_ACTION_EVIDENCE)
+
+    def test_a_move_receipt_supports_a_move_claim_and_a_refusal_does_not(self):
+        placed = verification_adapter.build_engine([
+            ("desktop", {"action": "move", "input": "Opera | 2"},
+             "Moved window: Opera -> display 2 (1440x900 at -1440,123). "
+             "Now at (-1440,123) 1440x900.")])
+        self.assertTrue(verification_adapter.reply_is_supported(
+            placed, "I moved Opera to the second screen."))
+        refused = verification_adapter.build_engine([
+            ("desktop", {"action": "move", "input": "Opera | 9"},
+             "ERROR: no display 9. Available: [1, 2].")])
+        self.assertFalse(verification_adapter.reply_is_supported(
+            refused, "I moved Opera to the second screen."))
 
     def test_no_retired_name_has_a_flat_evidence_row(self):
         for old in RETIRED:
@@ -731,7 +758,7 @@ class DesktopPromptTests(unittest.TestCase):
         self.assertEqual(len(row), 1, row)
         # The advertised effect class, member count and timeout, all measured:
         # `close` is system_control, three actions (no `window_*` fourth), 45s.
-        self.assertIn("[system_control, 3 actions, 45s]", row[0])
+        self.assertIn("[system_control, 4 actions, 45s]", row[0])
         for old in RETIRED:
             with self.subTest(name=old):
                 self.assertNotIn(old, prompt)
@@ -819,9 +846,11 @@ class DesktopSurfaceTests(unittest.TestCase):
                    if name.startswith("window_")]
         self.assertEqual(matches, [])
 
-    def test_the_group_has_three_members_not_five(self):
+    def test_the_group_has_three_retired_members_not_five(self):
         self.assertEqual(len(RETIRED), 3)
-        self.assertEqual(len(agent.DESKTOP_ACTIONS), 3)
+        # Four acts, three retired names: `move` arrived with the display list in
+        # `screen` and has no standalone spelling to collapse.
+        self.assertEqual(len(agent.DESKTOP_ACTIONS), 4)
 
     def test_the_valid_tools_gained_exactly_the_cluster(self):
         self.assertEqual(len(agent.VALID_TOOLS), VALID_TOOLS_AFTER)
@@ -899,10 +928,231 @@ class DesktopSurfaceTests(unittest.TestCase):
             sizes[rel] = len(json.loads(
                 (ROOT / rel).read_text(encoding="utf-8"))["cases"])
         self.assertEqual(sizes, {"evals_suites/selection_v1.json": 60,
-                                 "evals_suites/selection_v2.json": 61})
+                                 # 62 since `screen[displays]` added its selection
+                                 # case; `test_input_control_cluster` moved with it
+                                 # and this leg was left behind, so the red here was
+                                 # the stale pin, not the fixture.
+                                 "evals_suites/selection_v2.json": 62})
 
     def test_the_cluster_is_not_in_the_autonomous_control_set(self):
         self.assertNotIn("desktop", autonomous_control_names())
+
+
+class DesktopMoveActTests(unittest.TestCase):
+    """The act the cluster gained: put a window on another display.
+
+    Still no real window is touched. The rectangle lives on a fake whose `moveTo`
+    writes it, which is what lets these legs tell a placement the handler measured
+    from a placement it merely asked for — the difference the whole act rests on,
+    because `screen[displays]` already existed and the model had nothing to spend
+    it on.
+    """
+
+    DISPLAYS = [
+        {"index": 1, "left": 0, "top": 0, "width": 1920, "height": 1080,
+         "scale": 1.25},
+        {"index": 2, "left": -1440, "top": 123, "width": 1440, "height": 900,
+         "scale": 1.25},
+    ]
+
+    class Window:
+        def __init__(self, left=100, top=100, width=1900, height=1000,
+                     movable=True, maximized=False):
+            self._hWnd = 4242
+            self.left, self.top = left, top
+            self.width, self.height = width, height
+            self.movable = movable
+            self.isMinimized = False
+            self.isMaximized = maximized
+            self.calls = []
+
+        def restore(self):
+            self.calls.append("restore")
+            self.isMinimized = self.isMaximized = False
+
+        def resizeTo(self, width, height):
+            self.calls.append(("resizeTo", width, height))
+            self.width, self.height = width, height
+
+        def moveTo(self, left, top):
+            self.calls.append(("moveTo", left, top))
+            if self.movable:
+                self.left, self.top = left, top
+
+    class CrossingWindow(Window):
+        """A window that Windows rescales when it crosses into another DPI.
+
+        `moveTo` is the call that crosses, so the size is rewritten there. This is
+        the half of a real cross-monitor move the plain `Window` cannot show: the
+        machine measured here sent 800x900 into a 96-DPI monitor and read 640x720
+        back, so fitting before the crossing is not fitting after it.
+        """
+
+        def __init__(self, scale=1.25, **kw):
+            super().__init__(**kw)
+            self.scale = scale
+            self.asked = None
+            self.crossed = False
+
+        def resizeTo(self, width, height):
+            super().resizeTo(width, height)
+            self.asked = (width, height)
+
+        def moveTo(self, left, top):
+            super().moveTo(left, top)
+            if self.crossed:
+                return
+            self.crossed = True
+            self.width, self.height = (round(self.asked[0] * self.scale),
+                                       round(self.asked[1] * self.scale))
+
+    class FixedSizeWindow(Window):
+        """A window that ignores a resize, the way a fixed-size dialog does."""
+
+        def resizeTo(self, width, height):
+            self.calls.append(("resizeTo", width, height))
+
+    def run_move(self, text, win=None):
+        win = win if win is not None else self.Window()
+        with mock.patch.object(agent, "_os_control_module",
+                               lambda: mock.Mock(
+                                   list_displays=lambda: self.DISPLAYS)), \
+                mock.patch.object(agent.gw, "getWindowsWithTitle",
+                                  lambda title: [win]):
+            return agent.execute_tool(_call("move", text)), win
+
+    def test_the_window_lands_inside_the_named_display(self):
+        out, win = self.run_move(f"{TITLE} | 2")
+        self.assertTrue(out.startswith("Moved window:"), out)
+        self.assertEqual((win.left, win.top), (-1440, 123))
+        self.assertIn("display 2", out)
+
+    def test_a_window_wider_than_the_target_is_shrunk_to_fit(self):
+        out, win = self.run_move(f"{TITLE} | 2")
+        self.assertEqual((win.width, win.height), (1440, 900), out)
+
+    def test_a_maximised_window_is_restored_before_it_is_moved(self):
+        # A maximised window ignores a position change, so the restore has to come
+        # first or the act reports a move that never happened.
+        out, win = self.run_move(f"{TITLE} | 2", self.Window(maximized=True))
+        self.assertEqual(win.calls[0], "restore")
+        self.assertTrue(out.startswith("Moved window:"), out)
+
+    def test_a_window_that_ignores_the_move_is_not_reported_as_moved(self):
+        out, win = self.run_move(f"{TITLE} | 2", self.Window(movable=False))
+        self.assertTrue(out.startswith("ERROR:"), out)
+        self.assertNotIn("Moved window", out)
+        self.assertEqual((win.left, win.top), (100, 100))
+
+    def test_a_window_the_target_monitor_grew_is_refitted_and_still_lands(self):
+        # 1300x800 fits the 1440x900 display before the crossing, then arrives
+        # 1625x1000 because the display's DPI is higher. The act has to fit against
+        # the rectangle that landed, not the one it asked for.
+        out, win = self.run_move(f"{TITLE} | 2", self.CrossingWindow(
+            scale=1.25, width=1300, height=800))
+        self.assertTrue(win.crossed, "the fake never crossed a DPI")
+        self.assertTrue(out.startswith("Moved window:"), out)
+        self.assertEqual((win.width, win.height), (1440, 900), out)
+        self.assertIn("1440x900", out)
+
+    def test_a_window_too_big_to_fit_is_not_reported_as_moved(self):
+        out, win = self.run_move(f"{TITLE} | 2",
+                                 self.FixedSizeWindow(width=2000, height=1200))
+        self.assertTrue(out.startswith("ERROR:"), out)
+        self.assertNotIn("Moved window", out)
+        self.assertIn("2000x1200", out)
+
+    def test_no_target_display_is_refused_and_nothing_moves(self):
+        out, win = self.run_move(TITLE)
+        self.assertTrue(out.startswith("ERROR:"), out)
+        self.assertIn("screen[displays]", out)
+        self.assertEqual(win.calls, [])
+
+    def test_an_index_with_no_display_names_the_indexes_that_exist(self):
+        out, win = self.run_move(f"{TITLE} | 9")
+        self.assertTrue(out.startswith("ERROR:"), out)
+        self.assertIn("[1, 2]", out)
+        self.assertEqual(win.calls, [])
+
+    def test_the_display_can_lead_the_input_instead_of_trailing_it(self):
+        # The capture idiom the model already knows (`@2` on a screenshot) and the
+        # spelled-out selector must reach the same place as the `| 2` grammar.
+        for text in (f"@2 | {TITLE}", f"{TITLE} | display 2", f"{TITLE}|2"):
+            with self.subTest(text=text):
+                out, win = self.run_move(text)
+                self.assertTrue(out.startswith("Moved window:"), out)
+                self.assertEqual((win.left, win.top), (-1440, 123))
+
+    def test_a_missing_window_is_refused(self):
+        with mock.patch.object(agent, "_os_control_module",
+                               lambda: mock.Mock(
+                                   list_displays=lambda: self.DISPLAYS)), \
+                mock.patch.object(agent.gw, "getWindowsWithTitle",
+                                  lambda title: []):
+            out = agent.execute_tool(_call("move", f"No Such Window | 2"))
+        self.assertTrue(out.startswith("ERROR: no window matching"), out)
+
+
+class DesktopCloseVerificationTests(unittest.TestCase):
+    """`close` asks; it does not kill, so the receipt has to say which happened."""
+
+    class Window:
+        def __init__(self, survives=True):
+            self._hWnd = 777
+            self.survives = survives
+            self.isMinimized = False
+
+        def close(self):
+            pass
+
+    def run_close(self, win, enumeration):
+        """`enumeration` is what the desktop reports after the close was asked for."""
+        state = {"calls": 0}
+
+        def fake_get(title):
+            state["calls"] += 1
+            return [win] if state["calls"] == 1 or enumeration() else []
+
+        with mock.patch.object(agent.gw, "getWindowsWithTitle", fake_get):
+            return agent.close_window("Qoder IDE")
+
+    def test_a_window_that_really_went_reports_closed(self):
+        out = self.run_close(self.Window(), lambda: False)
+        self.assertEqual(out, "Closed window: Qoder IDE")
+
+    def test_a_window_held_by_a_confirmation_dialog_is_not_reported_closed(self):
+        # The Qoder IDE case: WM_CLOSE is answered with "Stop active tasks and quit
+        # Qoder?" and the window stays. The old line claimed the close anyway, and
+        # the turn then had nothing to show the verifier.
+        out = self.run_close(self.Window(), lambda: True)
+        self.assertTrue(out.startswith("ERROR:"), out)
+        self.assertIn("could not confirm", out)
+
+    def test_a_second_window_that_still_matches_is_named_in_the_receipt(self):
+        # `getWindowsWithTitle` is a case-insensitive substring match, so an app with
+        # several windows answers a close of one and keeps the rest. Reporting a bare
+        # "Closed" over those is the false success this act exists to remove.
+        win, other = self.Window(), self.Window()
+        other._hWnd = 999
+        seen = {"first": True}
+
+        def fake_get(title):
+            if seen["first"]:
+                seen["first"] = False
+                return [win]
+            return [other]
+
+        with mock.patch.object(agent.gw, "getWindowsWithTitle", fake_get):
+            out = agent.close_window("Qoder")
+        self.assertIn("Closed window: Qoder", out)
+        self.assertIn("still match", out)
+
+    def test_the_close_check_is_bounded(self):
+        # The poll must not hang a turn: it gives up inside its own deadline.
+        started = time.time()
+        self.run_close(self.Window(), lambda: True)
+        self.assertLess(time.time() - started,
+                        agent.CLOSE_VERIFY_SECONDS + 1.0)
 
 
 def agent_module_special_targets():

@@ -74,6 +74,12 @@ class _RECT(ctypes.Structure):
                 ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
 
 
+# EnumDisplayMonitors(HMONITOR, HDC, MONITORENUMPROC, LPARAM).
+_MONITORENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p,
+                                      ctypes.c_void_p,
+                                      ctypes.POINTER(_RECT), ctypes.c_void_p)
+
+
 def _dpi_scale_for_monitor_rect(left: int, top: int,
                                 width: int, height: int) -> float:
     """Per-monitor scale for an exact real monitor rect, or 0.0 if unknown."""
@@ -85,19 +91,25 @@ def _dpi_scale_for_monitor_rect(left: int, top: int,
         user32 = ctypes.windll.user32
         found = []
 
-        class _MONITORENUMPROC(ctypes.WINFUNCTYPE(
-                ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p,
-                ctypes.POINTER(_RECT), ctypes.c_void_p)):
-            def __call__(self, hmon, hdc, rect_ptr, data):
-                rect = rect_ptr.contents
-                found.append((
-                    (int(rect.left), int(rect.top),
-                     int(rect.right), int(rect.bottom)),
-                    int(hmon or 0),
-                ))
+        def on_monitor(hmon, hdc, rect_ptr, data):
+            if not rect_ptr:
                 return 1
+            rect = ctypes.cast(rect_ptr, ctypes.POINTER(_RECT)).contents
+            found.append((
+                (int(rect.left), int(rect.top),
+                 int(rect.right), int(rect.bottom)),
+                int(hmon or 0),
+            ))
+            return 1
 
-        user32.EnumDisplayMonitors(0, 0, _MONITORENUMPROC(), 0)
+        # The callback has to be *bound to the function*. Subclassing WINFUNCTYPE and
+        # defining `__call__` compiles a trampoline with nothing behind it: the OS
+        # calls the pointer, the subclass is never entered, `found` stays empty, and
+        # every caller silently fell back to the primary monitor's scale — so a 96-DPI
+        # second display was reported to the model at the primary's 125%. The instance
+        # also has to stay referenced for the whole call or ctypes frees the trampoline.
+        monitor_enum = _MONITORENUMPROC(on_monitor)
+        user32.EnumDisplayMonitors(0, 0, monitor_enum, 0)
         for rect, hmon in found:
             if rect != target or not hmon:
                 continue

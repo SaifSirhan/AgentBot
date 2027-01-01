@@ -253,7 +253,8 @@ B. WHICH TOOL?
  12. PC/system action → the most specific matching PC tool.
  13. Screen/clipboard → screen (read / describe / analyze),
      skills[clipboard_read] or skills[clipboard_write].
- 14. Windows → desktop[list], desktop[focus] or desktop[close].
+ 14. Windows → desktop[list], desktop[focus], desktop[close] or desktop[move]
+     ("Opera | 2", display index from screen[displays]).
  15. Reminder → tasks[add], tasks[remind], tasks[remind_at] or tasks[reminders].
  16. Persistent personal fact → memory[remember] or memory[forget], per
      sensitive-data rules.

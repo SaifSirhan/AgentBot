@@ -4293,6 +4293,35 @@ def focus_window(title):
         return f"ERROR: {e}"
 
 
+# How long to wait for a window to disappear after a close is *requested*.
+# `PostMessage(WM_CLOSE)` is an ask, not a kill: an application with a quit
+# confirmation (Qoder IDE's "Stop active tasks and quit Qoder?") answers the ask
+# with a dialog and keeps its window, so the old unconditional success line was a
+# claim the machine had not checked.
+CLOSE_VERIFY_SECONDS = 1.5
+
+
+def _window_closed(win, title, timeout=CLOSE_VERIFY_SECONDS):
+    """True once the closed window is off the desktop.
+
+    Re-enumeration rather than a cached flag: pygetwindow's list is built from
+    `IsWindowVisible`, so a window that closes — or withdraws to the tray — drops
+    out of it, and the handle we were given is compared by `_hWnd`.
+    """
+    deadline = time.time() + timeout
+    while True:
+        try:
+            alive = any(other._hWnd == win._hWnd
+                        for other in gw.getWindowsWithTitle(title))
+        except Exception:
+            return False
+        if not alive:
+            return True
+        if time.time() >= deadline:
+            return False
+        time.sleep(0.15)
+
+
 def close_window(title):
     if not PYGETWINDOW_AVAILABLE:
         return "ERROR: pygetwindow not installed."
@@ -4309,9 +4338,95 @@ def close_window(title):
             win.activate()
             time.sleep(0.3)
             _heavy("pyautogui").hotkey('alt', 'f4')
-        return f"Closed window: {title}"
+        if _window_closed(win, title, CLOSE_VERIFY_SECONDS):
+            # `getWindowsWithTitle` is a case-insensitive substring match, so an
+            # application with several windows (an IDE and its editor windows) can
+            # answer a close of one while the others stay. Saying only "Closed"
+            # over those repeats the false-success this check exists to stop.
+            left = len(gw.getWindowsWithTitle(title))
+            if left:
+                return (f"Closed window: {title} — {left} window(s) still match "
+                        f"'{title}'.")
+            return f"Closed window: {title}"
+        return (f"ERROR: could not confirm that '{title}' closed — it may be "
+                "waiting on a confirmation dialog it has not been answered. "
+                "Do not claim the window shut.")
     except Exception as e:
         return f"ERROR: {e}"
+
+
+def _place_on_display(win, row):
+    """Size the window to a display and pin its corner to that display's origin."""
+    win.resizeTo(min(win.width, row["width"]), min(win.height, row["height"]))
+    win.moveTo(row["left"], row["top"])
+
+
+def _lands_on_display(win, row):
+    """True when the whole window rectangle is inside the display's rectangle."""
+    return (row["left"] <= win.left and row["top"] <= win.top
+            and win.left + win.width <= row["left"] + row["width"]
+            and win.top + win.height <= row["top"] + row["height"])
+
+
+# Moving a window into a monitor with a different DPI makes Windows rescale it to
+# keep its logical size, so the size asked for before the crossing is not the size
+# that arrives. Measured on this machine: 800x900 sent from a 120-DPI monitor
+# arrived on the 96-DPI one as 640x720. A window crossing *up* grows, so fitting
+# before the move is not enough — the rectangle that landed has to be fitted again.
+def move_window(input_str):
+    """Move a window onto another display: "Opera | 2".
+
+    Input: a window title and the display index from `screen[displays]`, split by
+    `|` ("Opera | 2"). The inline capture idiom works too ("@2 | Opera"). The
+    window is restored first because a maximised or minimised window ignores a
+    position change, and it is shrunk to fit the display it is sent to — twice if
+    the display's own DPI rescaled it on arrival. The act reports the placement
+    read back from the window, and only when the whole window is inside it.
+    """
+    if not PYGETWINDOW_AVAILABLE:
+        return "ERROR: pygetwindow not installed."
+    text = str(input_str or "").strip()
+    head, sep, tail = text.partition("|")
+    index = _normalize_display_selector(tail.strip()) if tail.strip() else None
+    if sep and isinstance(index, int):
+        title = head.strip()
+    else:
+        parts, index = _split_display_selector_input(text)
+        title = (parts[0] if parts else "").strip()
+    if not title:
+        return ('ERROR: desktop \'move\' needs a window title, e.g. '
+                '{"action": "move", "input": "Opera | 2"}.')
+    if not isinstance(index, int) or index < 1:
+        return ('ERROR: desktop \'move\' needs a target display, e.g. '
+                '"Opera | 2". Run screen[displays] for the indexes.')
+    try:
+        displays = _os_control_module().list_displays()
+    except Exception as exc:
+        return f"ERROR: OS control unavailable: {exc}"
+    row = next((d for d in displays if d["index"] == index), None)
+    if row is None:
+        return (f"ERROR: no display {index}. "
+                f"Available: {[d['index'] for d in displays]}.")
+    try:
+        matches = gw.getWindowsWithTitle(title)
+        if not matches:
+            return f"ERROR: no window matching '{title}'."
+        win = matches[0]
+        if win.isMinimized or win.isMaximized:
+            win.restore()
+        _place_on_display(win, row)
+        if not _lands_on_display(win, row):
+            _place_on_display(win, row)
+        landed = _lands_on_display(win, row)
+    except Exception as e:
+        return f"ERROR: {e}"
+    if not landed:
+        return (f"ERROR: '{title}' did not land inside display {index}; it is at "
+                f"({win.left},{win.top}) {win.width}x{win.height}. Nothing was "
+                "verified.")
+    return (f"Moved window: {title} -> display {index} "
+            f"({row['width']}x{row['height']} at {row['left']},{row['top']}). "
+            f"Now at ({win.left},{win.top}) {win.width}x{win.height}.")
 
 
 # ---------------------------
@@ -8803,6 +8918,7 @@ DESKTOP_ACTIONS = {
     "list": ("list_windows", False, 0, ""),
     "focus": ("focus_window", True, 1, "a window title to switch to"),
     "close": ("close_window", True, 1, "a window title to close"),
+    "move": ("move_window", True, 1, "'Opera | 2' — a window and a display index"),
 }
 
 DESKTOP_ACTION_EFFECTS = {
@@ -8813,6 +8929,9 @@ DESKTOP_ACTION_EFFECTS = {
     "list": "read_only",
     "focus": "system_control",
     "close": "system_control",
+    # `move` relocates a live window across displays, so it is the same class as
+    # the two acts above rather than a new one.
+    "move": "system_control",
 }
 
 
@@ -10163,8 +10282,10 @@ def _build_tool_registry():
             description=(
                 "Work on desktop windows with one action: list returns the open "
                 "window titles, focus activates the first window whose title "
-                "contains the text, close shuts that window. Input: "
-                "{\"action\": one of those, \"input\": a window title}."),
+                "contains the text, close shuts that window, move sends it to "
+                "another display. Input: {\"action\": one of those, \"input\": a "
+                "window title, or \"Opera | 2\" for move (the display index "
+                "comes from screen[displays])."),
             input_schema={
                 "type": "object",
                 "properties": {
@@ -11013,12 +11134,13 @@ def _run_autonomous_goal(goal, on_step=None, stop_event=None, conversation_histo
                 if spec is not None and spec.action_effects:
                     # A cluster is addressed by its action, so the generic
                     # single-key rule would deny every call it advertises. The
-                    # schema is the gate: it names the actions and forbids the
-                    # rest.
-                    try:
-                        spec.validate(args)
-                    except InputValidationError:
-                        return False
+                    # allowlist is the gate that belongs here. The envelope's
+                    # *shape* is answered one layer down, by the dispatcher, which
+                    # validates before it dispatches and then names the actions it
+                    # accepts. Refusing a bad action here instead ended the whole
+                    # task with "Permission denied for screen; no retry" — a line
+                    # that reads as a human refusal of a call nobody was ever
+                    # asked to approve, for a request that only had the wrong verb.
                     return tool in VALID_TOOLS and _tool_allowed(tool)
                 if set(args) != {"input"}:
                     return False
